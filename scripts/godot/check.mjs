@@ -3,10 +3,14 @@
  * `npm run godot:check`: loads the built Godot export through the real server
  * in Chromium and fails unless it stays inside its budget (no console error
  * or warning, every response compressed, the payload and first frame under
- * their limits) and draws the same office as the current client: every frame
- * it shows, at the fitted view, at each zoom step and panned to the office
- * edges, must equal the current client's office rasterised by
- * loadReferenceOffice, every office pixel a whole block of screen pixels.
+ * their limits) and draws the office its reference draws: every frame it
+ * shows, at the fitted view, at each zoom step and panned to the office
+ * edges, must equal the office loadReferenceOffice rasterises, every office
+ * pixel a whole block of screen pixels. With characters placed through its
+ * hook, it must also resolve occlusion by depth: a sitter on every sittable
+ * item, characters behind and in front of chairs and one walking around a
+ * desk, every frame equal to the reference and the occlusion it shows held
+ * to what the issue asks.
  * Needs `npm run build` and `npm run godot:export` first.
  */
 import { spawn } from 'node:child_process';
@@ -28,6 +32,7 @@ import {
   mapOffset,
 } from '../../webview-ui/src/office/projection.js';
 import { everyFurnitureLayout } from './everyFurnitureLayout.mjs';
+import { occlusionScene, WALK_STEP_PX } from './occlusionScene.mjs';
 import { loadReferenceOffice } from './officeReference.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
@@ -35,12 +40,15 @@ const DIST_ROOT = path.join(REPO_ROOT, 'dist');
 const CLI = path.join(DIST_ROOT, 'cli.js');
 const EXPORT_DIR = path.join(DIST_ROOT, 'godot');
 const MANIFEST = path.join(DIST_ROOT, 'assets', 'office-manifest.json');
-/** Where a frame that differs from the current client's is saved, one directory per view. */
+/** Where a frame that differs from the reference is saved, one directory per view. */
 const FRAMES_DIR = path.join(REPO_ROOT, 'test-results', 'godot-check');
 const ROUTE = '/godot/';
 const FIRST_FRAME_MARK = 'terrarium:first-frame';
 /** The Godot office's VIEW_HOOK: the zoom and the pixel the office's iso origin sits on. */
 const VIEW_HOOK = '__terrariumGodot';
+/** office.gd's character hooks: place characters, and the count of placements on screen. */
+const PLACE_CHARACTERS_HOOK = '__terrariumGodotPlaceCharacters';
+const CHARACTERS_SHOWN_HOOK = '__terrariumGodotCharactersShown';
 const MAX_PAYLOAD_BYTES = 25 * 1000 * 1000;
 const MAX_FIRST_FRAME_MS = 4000;
 const LOAD_TIMEOUT_MS = 30_000;
@@ -282,13 +290,26 @@ async function drag(page, dx, dy) {
  * where the reference's top layer is translucent.
  */
 async function compareFrame(page, reference, view, label) {
+  return (await captureFrame(page, reference, view, label)).failures;
+}
+
+/**
+ * compareFrame with `characters` placed, returning the reference's raster
+ * and the Godot frame (GODOT_FRAME pixels) along with the failures.
+ */
+async function captureFrame(page, reference, view, label, characters = []) {
   const shot = PNG.sync.read(await page.locator('canvas').screenshot());
   if (shot.width !== BROWSER_VIEWPORT.width || shot.height !== BROWSER_VIEWPORT.height) {
-    return [
-      `${label}: the canvas is ${shot.width} × ${shot.height}, not ${BROWSER_VIEWPORT.width} × ${BROWSER_VIEWPORT.height}`,
-    ];
+    return {
+      failures: [
+        `${label}: the canvas is ${shot.width} × ${shot.height}, not ${BROWSER_VIEWPORT.width} × ${BROWSER_VIEWPORT.height}`,
+      ],
+    };
   }
-  const expected = reference.render({ ...view, ...GODOT_FRAME, background: CLEAR_COLOR });
+  const expected = reference.render(
+    { ...view, ...GODOT_FRAME, background: CLEAR_COLOR },
+    characters,
+  );
   let blurred = 0;
   let mismatched = 0;
   const actual = new PNG(GODOT_FRAME);
@@ -312,18 +333,22 @@ async function compareFrame(page, reference, view, label) {
     }
   }
   console.log(
-    `[godot:check] ${label}: zoom ${view.zoom}, origin (${view.offsetX}, ${view.offsetY}), ${mismatched} pixels off the current client, ${blurred} blurred`,
+    `[godot:check] ${label}: zoom ${view.zoom}, origin (${view.offsetX}, ${view.offsetY}), ${mismatched} pixels off the reference, ${blurred} blurred`,
   );
-  if (mismatched === 0 && blurred === 0) return [];
+  if (mismatched === 0 && blurred === 0) return { failures: [], expected, frame: actual };
   const dir = path.join(FRAMES_DIR, label.replaceAll(/[^\w-]+/g, '-'));
   fs.mkdirSync(dir, { recursive: true });
   const want = new PNG(GODOT_FRAME);
   want.data.set(expected.data);
   fs.writeFileSync(path.join(dir, 'godot.png'), PNG.sync.write(actual));
-  fs.writeFileSync(path.join(dir, 'current-client.png'), PNG.sync.write(want));
-  return [
-    `${label}: ${mismatched} pixels differ from the current client and ${blurred} screen pixels are blurred (frames in ${dir})`,
-  ];
+  fs.writeFileSync(path.join(dir, 'reference.png'), PNG.sync.write(want));
+  return {
+    failures: [
+      `${label}: ${mismatched} pixels differ from the reference and ${blurred} screen pixels are blurred (frames in ${dir})`,
+    ],
+    expected,
+    frame: actual,
+  };
 }
 
 /**
@@ -583,6 +608,183 @@ async function checkEveryFurniture(browser) {
   });
 }
 
+/** Places `specs` through office.gd's hook and waits until they are on screen. */
+async function placeCharacters(page, specs) {
+  await page.waitForFunction((hook) => typeof window[hook] === 'function', PLACE_CHARACTERS_HOOK, {
+    timeout: VIEW_TIMEOUT_MS,
+  });
+  const shown = await page.evaluate((hook) => window[hook] ?? 0, CHARACTERS_SHOWN_HOOK);
+  await page.evaluate(
+    ([hook, json]) => window[hook](json),
+    [PLACE_CHARACTERS_HOOK, JSON.stringify(specs)],
+  );
+  await page.waitForFunction(
+    ([hook, count]) => (window[hook] ?? 0) > count,
+    [CHARACTERS_SHOWN_HOOK, shown],
+    {
+      timeout: VIEW_TIMEOUT_MS,
+    },
+  );
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+}
+
+/**
+ * The opaque screen pixels of standing sprite `index` that another sprite
+ * covers in `raster`, each as the covering sprite's label and the box of its
+ * volume the pixel's ray hit (-1 when it missed them all).
+ */
+function coveredPixels(raster, view, index) {
+  const { sprite, x, y } = raster.sprites[index];
+  const covered = [];
+  sprite.forEach((row, sy) =>
+    row.forEach((hex, sx) => {
+      if (hex === '' || hex.length > 7) return;
+      for (let dy = 0; dy < view.zoom; dy++) {
+        for (let dx = 0; dx < view.zoom; dx++) {
+          const px = view.offsetX + (x + sx) * view.zoom + dx;
+          const py = view.offsetY + (y + sy) * view.zoom + dy;
+          if (px < 0 || py < 0 || px >= raster.width || py >= raster.height) continue;
+          const pixel = py * raster.width + px;
+          const owner = raster.owner[pixel];
+          if (owner !== index) {
+            covered.push({
+              by: owner < 0 ? null : raster.sprites[owner].label,
+              box: raster.ownerBox[pixel],
+            });
+          }
+        }
+      }
+    }),
+  );
+  return covered;
+}
+
+/** The index of the first character in a raster: walls and furniture come first. */
+function firstCharacter(raster, characterCount) {
+  return raster.sprites.length - characterCount;
+}
+
+/**
+ * A sitter facing the camera is covered by nothing of its own chair, and one
+ * facing away on a chair with a backrest is covered by that backrest (the
+ * box after the seat, or a pixel missing both, which the backrest takes).
+ */
+function seatedFailures(raster, view, scene) {
+  const failures = [];
+  const first = firstCharacter(raster, scene.seated.length);
+  scene.seated.forEach(({ spec, chair, orientation, backrest }, i) => {
+    const byChair = coveredPixels(raster, view, first + i).filter((c) => c.by === chair);
+    const where = `sitter on ${chair} at (${spec.seat.col}, ${spec.seat.row})`;
+    const facesAway = orientation === 'back' || orientation === 'left';
+    if (!facesAway && byChair.length > 0) {
+      failures.push(
+        `${where} faces the camera but its chair covers ${byChair.length} of its pixels`,
+      );
+    }
+    if (facesAway && backrest && !byChair.some((c) => c.box !== 0)) {
+      failures.push(`${where} faces away but its backrest covers none of its pixels`);
+    }
+  });
+  return failures;
+}
+
+/** A character behind a chair's backrest is covered by it, one in front by nothing of the chair. */
+function standingFailures(raster, view, { chair, position }) {
+  const byChair = coveredPixels(raster, view, firstCharacter(raster, 1)).filter(
+    (c) => c.by === chair,
+  );
+  if (position === 'behind' && !byChair.some((c) => c.box !== 0)) {
+    return [`a character behind ${chair} is not covered by its backrest`];
+  }
+  if (position !== 'behind' && byChair.length > 0) {
+    return [`a character in front of ${chair} has ${byChair.length} pixels covered by it`];
+  }
+  return [];
+}
+
+/**
+ * The walk around the desk: covered by the desk at the start, uncovered at
+ * the end, and never more than a moving edge's worth of pixels changing
+ * hands between two steps, which a whole-sprite draw order swap would.
+ */
+function walkFailures(hiddenByStep, frameSize) {
+  const failures = [];
+  const popLimit = WALK_STEP_PX * frameSize.height + frameSize.width;
+  if (hiddenByStep[0] === 0)
+    failures.push('the character walking behind the desk starts uncovered');
+  if (hiddenByStep.at(-1) !== 0) {
+    failures.push(
+      `the character walking in front of the desk ends with ${hiddenByStep.at(-1)} pixels covered`,
+    );
+  }
+  hiddenByStep.forEach((hidden, step) => {
+    const change = step === 0 ? 0 : Math.abs(hidden - hiddenByStep[step - 1]);
+    if (change > popLimit) {
+      failures.push(
+        `walking around the desk, step ${step} changes ${change} covered pixels at once (at most ${popLimit})`,
+      );
+    }
+  });
+  return failures;
+}
+
+async function checkOcclusion(browser) {
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
+  const scene = occlusionScene(manifest);
+  return withServer(scene.layout, async (url) => {
+    const office = await openOffice(browser, url, { throttled: false });
+    const reference = await loadReferenceOffice(DIST_ROOT, scene.layout);
+    const failures = office.consoleProblems.map((problem) => `console ${problem}`);
+    const { page } = office;
+    const view = await settledView(
+      page,
+      (v) => sameView(v, fittedView(scene.layout)),
+      'occlusion fit',
+    );
+    const capture = async (specs, label) => {
+      await placeCharacters(page, specs);
+      const result = await captureFrame(page, reference, view, label, specs);
+      failures.push(...result.failures);
+      return result;
+    };
+
+    const seatedSpecs = scene.seated.map((s) => s.spec);
+    const seated = await capture(seatedSpecs, 'occlusion: a sitter on every seat');
+    if (seated.expected) failures.push(...seatedFailures(seated.expected, view, scene));
+
+    for (const stander of scene.standing) {
+      const standing = await capture(
+        [stander.spec],
+        `occlusion: standing ${stander.position} ${stander.chair}`,
+      );
+      if (standing.expected) failures.push(...standingFailures(standing.expected, view, stander));
+    }
+
+    const hiddenByStep = [];
+    for (const [step, spec] of scene.walk.entries()) {
+      const walked = await capture([spec], `occlusion: walking around the desk, step ${step}`);
+      if (!walked.expected) break;
+      const covered = coveredPixels(walked.expected, view, firstCharacter(walked.expected, 1));
+      hiddenByStep.push(covered.filter((c) => scene.deskLabels.includes(c.by)).length);
+    }
+    if (hiddenByStep.length === scene.walk.length) {
+      failures.push(...walkFailures(hiddenByStep, manifest.characters.frameSize));
+    }
+    console.log(
+      `[godot:check] occlusion: desk covers ${hiddenByStep.join(' ')} pixels along the walk`,
+    );
+
+    const repeated = await capture(seatedSpecs, 'occlusion: the sitters again');
+    if (seated.frame && repeated.frame && !seated.frame.data.equals(repeated.frame.data)) {
+      failures.push('placing the same sitters twice drew two different frames');
+    }
+    failures.push(...lateConsoleFailures(office));
+    return failures;
+  });
+}
+
 function defaultLayoutFile() {
   const assets = path.join(DIST_ROOT, 'assets');
   const newest = fs
@@ -602,7 +804,11 @@ fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
 const browser = await chromium.launch({ args: CHROMIUM_ARGS });
 let failures;
 try {
-  failures = [...(await checkDefaultLayout(browser)), ...(await checkEveryFurniture(browser))];
+  failures = [
+    ...(await checkDefaultLayout(browser)),
+    ...(await checkEveryFurniture(browser)),
+    ...(await checkOcclusion(browser)),
+  ];
 } finally {
   await browser.close();
 }

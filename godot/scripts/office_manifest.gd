@@ -1,8 +1,9 @@
 class_name OfficeManifest
 extends RefCounted
 
-## The parts of assets/office-manifest.json the static office needs: the
-## projection, the tile textures and every furniture frame a layout may place.
+## The parts of assets/office-manifest.json the office needs: the projection,
+## the tile textures, every furniture frame a layout may place and the
+## character sheets.
 
 const SCHEMA_VERSION := 1
 
@@ -21,6 +22,7 @@ var carpet_grid_columns: int
 var carpet_corner_bits: Dictionary[String, int] = {}
 ## Catalog id → FurnitureFrame.
 var furniture: Dictionary[String, FurnitureFrame] = {}
+var characters: Characters
 
 
 class FurnitureFrame:
@@ -30,6 +32,26 @@ class FurnitureFrame:
 	var category: String
 	var placement: String
 	var orientation: String
+	## Height of the item's highest surface above the floor, in px.
+	var height_z: int
+	## Seat surface height of a sittable item, or -1.
+	var seat_z: int
+	## Height above which a backrest stands, or -1 for an item without one.
+	var occlusion_split_z: int
+
+
+class Characters:
+	var frame_size: Vector2i
+	## The frame pixel on the floor under a standing character's feet.
+	var anchor: Vector2i
+	## The frame pixel on the seat point of a seated character.
+	var seated_anchor: Vector2i
+	## Frame name → column in a sheet.
+	var frame_columns: Dictionary[String, int] = {}
+	## Facing → [sheet row, mirrored].
+	var facings: Dictionary[String, Array] = {}
+	## Sheet id → file.
+	var sheet_files: Dictionary[String, String] = {}
 
 
 ## Null, with the reason logged, when the text is not a manifest this client reads.
@@ -73,4 +95,22 @@ func _read(document: Dictionary) -> void:
 				entry.category = item.category
 				entry.placement = item.placement
 				entry.orientation = variant.orientation if variant.orientation != null else ""
+				entry.height_z = int(item.heightZ)
+				entry.seat_z = int(item.seatZ) if item.seatZ != null else -1
+				entry.occlusion_split_z = int(item.occlusionSplitZ) if item.occlusionSplitZ != null else -1
 				furniture[frame.id] = entry
+	characters = _read_characters(document.characters)
+
+
+static func _read_characters(document: Dictionary) -> Characters:
+	var result := Characters.new()
+	result.frame_size = Vector2i(int(document.frameSize.width), int(document.frameSize.height))
+	result.anchor = Vector2i(int(document.anchor.x), int(document.anchor.y))
+	result.seated_anchor = Vector2i(int(document.seatedAnchor.x), int(document.seatedAnchor.y))
+	for column in document.frameNames.size():
+		result.frame_columns[document.frameNames[column]] = column
+	for facing: Dictionary in document.facings:
+		result.facings[facing.facing] = [int(facing.row), bool(facing.mirrored)]
+	for sheet: Dictionary in document.sheets:
+		result.sheet_files[sheet.id] = sheet.file
+	return result
