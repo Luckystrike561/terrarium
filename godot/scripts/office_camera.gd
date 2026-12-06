@@ -18,6 +18,11 @@ const PAN_BUTTONS := MOUSE_BUTTON_MASK_MIDDLE
 ## the web export turns every DOM wheel event into a wheel press, and a
 ## trackpad swipe sends dozens of them.
 const WHEEL_GESTURE_GAP_MS := 150
+## The same gap in frames at 60 Hz, which must also pass before a wheel event
+## starts a new gesture. The browser hands wheel events to the page only
+## between frames, so below 60 fps the events of one swipe arrive a frame or
+## more apart, and a gap in milliseconds alone would zoom once per frame.
+const WHEEL_GESTURE_GAP_FRAMES := 9
 ## Distance kept between the camera's planes and the nearest and farthest depth the office writes.
 const DEPTH_CLEARANCE := 16.0
 
@@ -28,6 +33,7 @@ var _distance := 0.0
 ## Viewport px the map is moved off its centred position, kept clamped.
 var _pan := Vector2.ZERO
 var _last_wheel_ms := -WHEEL_GESTURE_GAP_MS
+var _last_wheel_frame := -WHEEL_GESTURE_GAP_FRAMES
 
 
 func attach(world: OfficeWorld) -> void:
@@ -67,8 +73,13 @@ func _unhandled_input(event: InputEvent) -> void:
 ## Zooms one step on the first wheel event of a gesture.
 func _wheel_at(step: int, anchor: Vector2) -> void:
 	var now := Time.get_ticks_msec()
-	var starts_gesture := now - _last_wheel_ms >= WHEEL_GESTURE_GAP_MS
+	var frame := Engine.get_process_frames()
+	var starts_gesture := (
+		now - _last_wheel_ms >= WHEEL_GESTURE_GAP_MS
+		and frame - _last_wheel_frame >= WHEEL_GESTURE_GAP_FRAMES
+	)
 	_last_wheel_ms = now
+	_last_wheel_frame = frame
 	if starts_gesture:
 		_zoom_at(zoom + step, anchor)
 
