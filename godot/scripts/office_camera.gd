@@ -1,11 +1,12 @@
 class_name OfficeCamera
-extends Node
+extends Camera3D
 
-## Places the office map in the viewport the way the current client places
-## its world layer: the grid centred, then panned, both in whole pixels, at a
-## whole-number zoom. Fits the office on load, zooms one step per wheel notch
-## or trackpad swipe around the cursor, pans by dragging, and never pans past
-## the office edge.
+## Frames the office the way the current client places its world layer: the
+## grid centred, then panned, both in whole pixels, at a whole-number zoom.
+## Fits the office on load, zooms one step per wheel notch or trackpad swipe
+## around the cursor, pans by dragging, and never pans past the office edge.
+## An orthographic camera at the projection's angle, moved in its own plane
+## and scaled so that an iso pixel is `zoom` viewport pixels.
 
 signal view_changed(zoom: int, offset: Vector2i)
 
@@ -17,31 +18,47 @@ const PAN_BUTTONS := MOUSE_BUTTON_MASK_MIDDLE
 ## the web export turns every DOM wheel event into a wheel press, and a
 ## trackpad swipe sends dozens of them.
 const WHEEL_GESTURE_GAP_MS := 150
+## The same gap in frames at 60 Hz, which must also pass before a wheel event
+## starts a new gesture. The browser hands wheel events to the page only
+## between frames, so below 60 fps the events of one swipe arrive a frame or
+## more apart, and a gap in milliseconds alone would zoom once per frame.
+const WHEEL_GESTURE_GAP_FRAMES := 9
+## Distance kept between the camera's planes and the nearest and farthest depth the office writes.
+const DEPTH_CLEARANCE := 16.0
 
 var zoom := ZOOM_MIN
-var _map: OfficeMap
+var _world: OfficeWorld
+## Distance of the camera from the plane through the world origin facing it.
+var _distance := 0.0
 ## Viewport px the map is moved off its centred position, kept clamped.
 var _pan := Vector2.ZERO
 var _last_wheel_ms := -WHEEL_GESTURE_GAP_MS
+var _last_wheel_frame := -WHEEL_GESTURE_GAP_FRAMES
 
 
-func attach(map: OfficeMap) -> void:
-	_map = map
+func attach(world: OfficeWorld) -> void:
+	_world = world
+	var span := world.depth_span()
+	projection = PROJECTION_ORTHOGONAL
+	keep_aspect = KEEP_HEIGHT
+	_distance = span.y + DEPTH_CLEARANCE
+	near = DEPTH_CLEARANCE / 2
+	far = _distance - span.x + DEPTH_CLEARANCE
 	fit()
 
 
 ## The largest whole zoom at which the whole office shows, centred.
 func fit() -> void:
 	var canvas := _canvas_size()
-	var size := _map.view_rect.size
-	zoom = clampi(floori(minf(canvas.x / size.x, canvas.y / size.y)), ZOOM_MIN, ZOOM_MAX)
-	var center := _map.view_rect.get_center()
+	var office := _world.view_rect.size
+	zoom = clampi(floori(minf(canvas.x / office.x, canvas.y / office.y)), ZOOM_MIN, ZOOM_MAX)
+	var center := _world.view_rect.get_center()
 	_pan = _clamped(canvas / 2 - center * zoom - _base(zoom))
 	_apply()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _map == null:
+	if _world == null:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -56,8 +73,13 @@ func _unhandled_input(event: InputEvent) -> void:
 ## Zooms one step on the first wheel event of a gesture.
 func _wheel_at(step: int, anchor: Vector2) -> void:
 	var now := Time.get_ticks_msec()
-	var starts_gesture := now - _last_wheel_ms >= WHEEL_GESTURE_GAP_MS
+	var frame := Engine.get_process_frames()
+	var starts_gesture := (
+		now - _last_wheel_ms >= WHEEL_GESTURE_GAP_MS
+		and frame - _last_wheel_frame >= WHEEL_GESTURE_GAP_FRAMES
+	)
 	_last_wheel_ms = now
+	_last_wheel_frame = frame
 	if starts_gesture:
 		_zoom_at(zoom + step, anchor)
 
@@ -73,10 +95,16 @@ func _zoom_at(next_zoom: int, anchor: Vector2) -> void:
 	_apply()
 
 
+## Puts the office's iso origin on viewport pixel `_offset()` at `zoom`.
 func _apply() -> void:
 	var offset := _offset()
-	_map.position = Vector2(offset)
-	_map.scale = Vector2(zoom, zoom)
+	var canvas := _canvas_size()
+	var px_per_unit := zoom * IsoProjection.SCREEN_PX_PER_UNIT
+	size = canvas.y / px_per_unit
+	var centre_from_origin := Vector2(canvas.x / 2 - offset.x, offset.y - canvas.y / 2) / px_per_unit
+	transform = Transform3D(
+		IsoProjection.CAMERA_BASIS,
+		IsoProjection.CAMERA_BASIS * Vector3(centre_from_origin.x, centre_from_origin.y, _distance))
 	view_changed.emit(zoom, offset)
 
 
@@ -84,10 +112,10 @@ func _canvas_size() -> Vector2:
 	return get_viewport().get_visible_rect().size
 
 
-## Where the map's origin lands at this zoom with the grid centred.
+## Where the office's iso origin lands at this zoom with the grid centred.
 func _base(at_zoom: int) -> Vector2:
 	var canvas := _canvas_size()
-	var center := _map.grid_rect.get_center()
+	var center := _world.grid_rect.get_center()
 	return Vector2(floorf(canvas.x / 2 - center.x * at_zoom), floorf(canvas.y / 2 - center.y * at_zoom))
 
 
@@ -102,7 +130,7 @@ func _offset() -> Vector2i:
 func _clamped(pan: Vector2) -> Vector2:
 	var canvas := _canvas_size()
 	var base := _base(zoom)
-	var view := _map.view_rect
+	var view := _world.view_rect
 	return Vector2(
 		_clamp_axis(pan.x, canvas.x, base.x, view.position.x, view.end.x),
 		_clamp_axis(pan.y, canvas.y, base.y, view.position.y, view.end.y))

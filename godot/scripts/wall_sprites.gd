@@ -65,16 +65,51 @@ func sprite(tiles: TileGrid, col: int, row: int, base_color: Color) -> Image:
 		if not _cache.has(solid_key):
 			_cache[solid_key] = _solid(base_color)
 		return _cache[solid_key]
-	var along_cols := tiles.is_wall(col - 1, row) or tiles.is_wall(col + 1, row)
-	var along_rows := tiles.is_wall(col, row - 1) or tiles.is_wall(col, row + 1)
+	var along_cols := _runs_along_cols(tiles, col, row)
+	var along_rows := _runs_along_rows(tiles, col, row)
 	var glass_key := "glass:%s%s" % [along_cols, along_rows]
 	if not _cache.has(glass_key):
 		_cache[glass_key] = _glass(along_cols, along_rows)
 	return _cache[glass_key]
 
 
+## The tile-local boxes the wall tile's sprite is traced from, in px (x along
+## +col, y along +row, z up): the whole tile for a back wall, its panes for
+## a glass partition.
+func boxes(tiles: TileGrid, col: int, row: int) -> Array[AABB]:
+	if tiles.is_back_wall(col, row):
+		return [_solid_box()]
+	return _pane_boxes(_runs_along_cols(tiles, col, row), _runs_along_rows(tiles, col, row))
+
+
 func height(tiles: TileGrid, col: int, row: int) -> int:
 	return _solid_height if tiles.is_back_wall(col, row) else _glass_height
+
+
+static func _runs_along_cols(tiles: TileGrid, col: int, row: int) -> bool:
+	return tiles.is_wall(col - 1, row) or tiles.is_wall(col + 1, row)
+
+
+static func _runs_along_rows(tiles: TileGrid, col: int, row: int) -> bool:
+	return tiles.is_wall(col, row - 1) or tiles.is_wall(col, row + 1)
+
+
+func _solid_box() -> AABB:
+	return AABB(Vector3.ZERO, Vector3(_tile, _tile, _solid_height))
+
+
+## Thin panes along the wall's run: along cols when a wall neighbours it
+## left or right, along rows when one neighbours it above or below, both at
+## a junction, and a short post when it stands alone.
+func _pane_boxes(along_cols: bool, along_rows: bool) -> Array[AABB]:
+	var low := _tile / 2 - PANE_HALF_THICKNESS_PX
+	var thickness := PANE_HALF_THICKNESS_PX * 2
+	var panes: Array[AABB] = []
+	if along_cols or not along_rows:
+		panes.append(AABB(Vector3(0, low, 0), Vector3(_tile, thickness, _glass_height)))
+	if along_rows:
+		panes.append(AABB(Vector3(low, 0, 0), Vector3(thickness, _tile, _glass_height)))
+	return panes
 
 
 func _solid(base: Color) -> Image:
@@ -91,18 +126,19 @@ func _solid(base: Color) -> Image:
 			return right_base if face == Face.RIGHT else left_base
 		var plaster := (_hash3(along, z, 2 if face == Face.RIGHT else 1) - 0.5) * 2 * PLASTER_NOISE_AMOUNT
 		return _shade(right if face == Face.RIGHT else left, 1 + plaster)
-	return _trace([Box.new([0, 0, 0], [_tile, _tile, _solid_height], paint)], _solid_height)
+	return _trace([_box(_solid_box(), paint)], _solid_height)
 
 
 func _glass(along_cols: bool, along_rows: bool) -> Image:
-	var low := _tile / 2 - PANE_HALF_THICKNESS_PX
-	var high := _tile / 2 + PANE_HALF_THICKNESS_PX
-	var boxes: Array[Box] = []
-	if along_cols or not along_rows:
-		boxes.append(Box.new([0, low, 0], [_tile, high, _glass_height], _glass_paint(_tile)))
-	if along_rows:
-		boxes.append(Box.new([low, 0, 0], [high, _tile, _glass_height], _glass_paint(_tile)))
-	return _trace(boxes, _glass_height)
+	var traced: Array[Box] = []
+	for pane in _pane_boxes(along_cols, along_rows):
+		traced.append(_box(pane, _glass_paint(_tile)))
+	return _trace(traced, _glass_height)
+
+
+static func _box(volume: AABB, paint: Callable) -> Box:
+	var end := volume.end
+	return Box.new([volume.position.x, volume.position.y, volume.position.z], [end.x, end.y, end.z], paint)
 
 
 func _glass_paint(length: float) -> Callable:

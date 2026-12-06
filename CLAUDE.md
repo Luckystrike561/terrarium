@@ -149,9 +149,12 @@ site/                                GitHub Pages website source (index.html tem
 
 godot/                               Godot 4 client (static office until cutover), web export served at /godot/
   project.godot, export_presets.cfg  Pixel-art rendering settings, the single-threaded Web preset
-  scenes/, scripts/                  office.tscn + office.gd (load, first frame), office_feed.gd (/ws layout), office_assets.gd, server_origin.gd,
-                                     office_manifest.gd, office_layout.gd, tile_grid.gd, office_map.gd, office_camera.gd, and the current
-                                     client's ports colorize, wall_sprites, carpet_sprites, iso_sort, iso_projection
+  scenes/, scripts/                  office.tscn + office.gd (load, first frame, check hooks), office_feed.gd (/ws layout), office_assets.gd,
+                                     server_origin.gd, office_manifest.gd, office_layout.gd, tile_grid.gd, office_world.gd (the 3D scene),
+                                     sprite_batch.gd (atlas + one mesh per batch), occlusion_volume.gd (depth per pixel), office_characters.gd,
+                                     output_encoding.gd, office_camera.gd (orthographic Camera3D), and the current client's ports colorize,
+                                     wall_sprites, carpet_sprites, iso_projection
+  shaders/                           sprite_opaque, sprite_translucent and their shared sprite_depth and sprite_color includes
   web-export.sha256                  Committed checksums of the files Godot exports (siblings excluded), which must reproduce byte for byte
 
 e2e/                                 Playwright, Chromium only
@@ -178,7 +181,7 @@ scripts/
   iso-art/                           Generators for furniture, characters, floors, the default layout and the office manifest
   validate-assets.ts                 Validates the office manifest against every sprite sheet
   asset-manager.html, wall-tile-editor.html, jsonl-viewer.html
-  godot/                             pin.mjs (pinned Godot + hashes), export.mjs (godot:export), check.mjs (godot:check), officeReference.ts (its parity reference), everyFurnitureLayout.mjs (its every-furniture layout), zip.mjs
+  godot/                             pin.mjs (pinned Godot + hashes), export.mjs (godot:export), check.mjs (godot:check), officeReference.ts (its reference office), officeVolumes.ts (the occlusion volumes it reimplements), everyFurnitureLayout.mjs (its every-furniture layout), occlusionScene.mjs (its occlusion layout and characters), zip.mjs
 
 eslint-rules/terrarium-rules.mjs  no-inline-colors, pixel-shadow, pixel-font
 Dockerfile                           Standalone server image (herdr + omp)
