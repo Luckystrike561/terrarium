@@ -7,6 +7,8 @@
  * it shows, at the fitted view, at each zoom step and panned to the office
  * edges, must equal the current client's office rasterised by
  * loadReferenceOffice, every office pixel a whole block of screen pixels.
+ * Its characters must sit on every seat, play every animation and walk as
+ * castCheck works them out from the office manifest, frames included.
  * Needs `npm run build` and `npm run godot:export` first.
  */
 import { spawn } from 'node:child_process';
@@ -27,6 +29,7 @@ import {
   gridRect,
   mapOffset,
 } from '../../webview-ui/src/office/projection.js';
+import { checkAnimations, checkSeats, checkWalk, withDistinctSeatHeights } from './castCheck.js';
 import { everyFurnitureLayout } from './everyFurnitureLayout.mjs';
 import { loadReferenceOffice } from './officeReference.js';
 
@@ -137,8 +140,14 @@ async function withServer(layout, scenario) {
   }
 }
 
-async function openOffice(browser, url, { throttled }) {
+/** Opens the office, on the budget's LAN when `throttled`, serving `manifest` for the built office manifest when given. */
+async function openOffice(browser, url, { throttled, manifest = null }) {
   const page = await browser.newPage({ viewport: BROWSER_VIEWPORT });
+  if (manifest) {
+    await page.route(`**/assets/${path.basename(MANIFEST)}`, (route) =>
+      route.fulfill({ json: manifest }),
+    );
+  }
   if (throttled) {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Network.enable');
@@ -276,19 +285,22 @@ async function drag(page, dx, dy) {
 }
 
 /**
- * Compares the canvas with the reference office at `view`. Every Godot frame
- * pixel must be one uniform STRETCH × STRETCH block on screen (no filtering,
- * no half-pixel offset) and equal the reference, within CHANNEL_TOLERANCE only
- * where the reference's top layer is translucent.
+ * Compares the canvas with the reference office holding `characters` at
+ * `view`. Every Godot frame pixel must be one uniform STRETCH × STRETCH block
+ * on screen (no filtering, no half-pixel offset) and equal the reference,
+ * within CHANNEL_TOLERANCE only where the reference's top layer is translucent.
  */
-async function compareFrame(page, reference, view, label) {
+async function compareFrame(page, reference, view, label, characters = []) {
   const shot = PNG.sync.read(await page.locator('canvas').screenshot());
   if (shot.width !== BROWSER_VIEWPORT.width || shot.height !== BROWSER_VIEWPORT.height) {
     return [
       `${label}: the canvas is ${shot.width} × ${shot.height}, not ${BROWSER_VIEWPORT.width} × ${BROWSER_VIEWPORT.height}`,
     ];
   }
-  const expected = reference.render({ ...view, ...GODOT_FRAME, background: CLEAR_COLOR });
+  const expected = reference.render(
+    { ...view, ...GODOT_FRAME, background: CLEAR_COLOR },
+    characters,
+  );
   let blurred = 0;
   let mismatched = 0;
   const actual = new PNG(GODOT_FRAME);
@@ -406,8 +418,8 @@ function draggedView(layout, view, dx, dy) {
   return { zoom: view.zoom, offsetX, offsetY };
 }
 
-/** Drags the office as far as it goes in each diagonal and compares every edge view. */
-async function checkEdges(page, reference, layout, zoom, label) {
+/** Drags the office as far as it goes in each diagonal and compares every edge view, with `characters` in the office. */
+async function checkEdges(page, reference, layout, zoom, label, characters = []) {
   const failures = [];
   for (const direction of [
     { x: 1, y: 1 },
@@ -424,7 +436,7 @@ async function checkEdges(page, reference, layout, zoom, label) {
         (v) => sameView(v, expected),
         `${name}, expected ${JSON.stringify(expected)}`,
       );
-      failures.push(...(await compareFrame(page, reference, view, name)));
+      failures.push(...(await compareFrame(page, reference, view, name, characters)));
     } catch (error) {
       failures.push(error.message);
     }
@@ -558,19 +570,53 @@ async function checkDefaultLayout(browser) {
     const office = await openOffice(browser, url, { throttled: true });
     const reference = await loadReferenceOffice(DIST_ROOT, null);
     const layout = JSON.parse(fs.readFileSync(defaultLayoutFile(), 'utf8'));
-    return [
+    const failures = [
       ...budgetFailures({ ...office, transfers: await transfersOf(office.responses) }),
       ...(await checkFit(office.page, reference, layout, 'default layout')),
       ...(await checkZoomSteps(office.page, reference, layout)),
       ...lateConsoleFailures(office),
     ];
+    await office.page.close();
+    return [...failures, ...(await checkDefaultCast(browser, url, reference, layout))];
   });
 }
 
+/** Characters in the default layout, on a second page left at the fitted view, where the whole office shows. */
+async function checkDefaultCast(browser, url, reference, layout) {
+  const office = await openOffice(browser, url, { throttled: false });
+  const fitted = fittedView(layout);
+  const check = {
+    page: office.page,
+    manifest: JSON.parse(fs.readFileSync(MANIFEST, 'utf8')),
+    layout: reference.layout,
+    compare: async (label, characters) => {
+      const view = await readView(office.page);
+      if (!view || !sameView(view, fitted)) {
+        return [`${label}: the view is ${JSON.stringify(view)}, not ${JSON.stringify(fitted)}`];
+      }
+      return compareFrame(office.page, reference, view, label, characters);
+    },
+  };
+  const failures = office.consoleProblems.map((problem) => `console ${problem}`);
+  failures.push(...(await checkSeats(check, 'default layout')));
+  failures.push(...(await checkAnimations(check)));
+  failures.push(...(await checkWalk(check)));
+  failures.push(...lateConsoleFailures(office));
+  await office.page.close();
+  return failures;
+}
+
+/**
+ * Every furniture frame, then a sitter on every seat. The page reads a
+ * manifest giving each sittable item its own seat height, which the static
+ * office does not use.
+ */
 async function checkEveryFurniture(browser) {
-  const layout = everyFurnitureLayout(JSON.parse(fs.readFileSync(MANIFEST, 'utf8')));
+  const builtManifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
+  const manifest = withDistinctSeatHeights(builtManifest);
+  const layout = everyFurnitureLayout(builtManifest);
   return withServer(layout, async (url) => {
-    const office = await openOffice(browser, url, { throttled: false });
+    const office = await openOffice(browser, url, { throttled: false, manifest });
     const reference = await loadReferenceOffice(DIST_ROOT, layout);
     const failures = office.consoleProblems.map((problem) => `console ${problem}`);
     if (reference.unknownFurniture.length > 0) {
@@ -578,6 +624,14 @@ async function checkEveryFurniture(browser) {
     }
     failures.push(...(await checkFit(office.page, reference, layout, 'every furniture')));
     failures.push(...(await checkEdges(office.page, reference, layout, 1, 'every furniture')));
+    const check = {
+      page: office.page,
+      manifest,
+      layout: reference.layout,
+      compare: (label, characters) =>
+        checkEdges(office.page, reference, layout, 1, label, characters),
+    };
+    failures.push(...(await checkSeats(check, 'every furniture')));
     failures.push(...lateConsoleFailures(office));
     return failures;
   });
