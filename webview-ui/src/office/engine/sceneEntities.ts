@@ -15,14 +15,11 @@ import { CharacterState, TILE_SIZE, TileType } from '../types.js';
 import { wallColorToHex } from '../wallTiles.js';
 import { getCharacterSprite } from './characters.js';
 import type { SortBox } from './isoSort.js';
-import { isoDrawOrder, SortLayer } from './isoSort.js';
+import { actorSortBox, isoDrawOrder } from './isoSort.js';
 import { drawMatrixEffect } from './matrixEffect.js';
 import { getPetSpriteData } from './petEntity.js';
 import { getOrCreateGraphics, getOrCreateSprite, pruneStale } from './scenePools.js';
 import type { FloorRenderState } from './sceneRenderer.js';
-
-/** Half-extent (tiles) of a character's or pet's sort box around its feet. */
-const ACTOR_SORT_HALF = 0.01;
 
 export interface EntityPools {
   furniture: Map<string, Sprite>;
@@ -41,18 +38,6 @@ export function createEntityPools(): EntityPools {
     outline: new Map(),
     matrix: new Map(),
     pet: new Map(),
-  };
-}
-
-function actorBox(x: number, y: number): SortBox {
-  const col = x / TILE_SIZE;
-  const row = y / TILE_SIZE;
-  return {
-    minCol: col - ACTOR_SORT_HALF,
-    minRow: row - ACTOR_SORT_HALF,
-    maxCol: col + ACTOR_SORT_HALF,
-    maxRow: row + ACTOR_SORT_HALF,
-    layer: SortLayer.ACTOR,
   };
 }
 
@@ -118,7 +103,7 @@ export function updateEntities(
     const anchor = worldToIso(ch.x, ch.y);
     const localX = Math.round(anchor.x - texture.width / 2);
     const localY = Math.round(anchor.y + sittingOffset - texture.height);
-    const box = actorBox(ch.x, ch.y);
+    const box = actorSortBox(ch.x / TILE_SIZE, ch.y / TILE_SIZE);
 
     if (ch.matrixEffect) {
       liveMatrix.add(ch.id);
@@ -171,7 +156,7 @@ export function updateEntities(
     );
     sprite.scale.set(1, 1);
     sprite.visible = true;
-    drawables.push({ box: actorBox(pet.x, pet.y), nodes: [sprite] });
+    drawables.push({ box: actorSortBox(pet.x / TILE_SIZE, pet.y / TILE_SIZE), nodes: [sprite] });
   }
 
   let z = 0;
