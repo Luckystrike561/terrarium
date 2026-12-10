@@ -634,6 +634,7 @@ async function checkDefaultCast(browser, url, reference, layout) {
  * mapped to, and the first agent has a saved seat.
  */
 async function checkLive(browser) {
+  // The seat rules the plan is drawn from read the furniture catalog the reference loads.
   await loadReferenceOffice(DIST_ROOT, null);
   const plan = planLiveOffice(JSON.parse(fs.readFileSync(defaultLayoutFile(), 'utf8')));
   return withServer(

@@ -410,7 +410,7 @@ async function checkResync(
     );
     expected.settle(state);
     console.log(
-      `[godot:check] live: cut off for ${Math.round((restoredAt - droppedAt) / 1000)} s, ${missed} server messages missed, resynchronised ${at - restoredAt} ms after the server was back (${proxy.connections - connections} connection)`,
+      `[godot:check] live: cut off for ${Math.round((restoredAt - droppedAt) / 1000)} s, ${missed} server messages missed, resynchronised ${at - restoredAt} ms after the server was back, new connections: ${proxy.connections - connections}`,
     );
     return [];
   } catch {
