@@ -12,24 +12,24 @@ Code, paths and commands use the Terrarium name too: the npm package and CLI `te
 
 ## Where to look
 
-| Topic                                                                                                      | Document                                                                                                                                  |
-| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| User setup: per-provider quick start, Docker mounts, connections, troubleshooting                          | [docs/guide.md](docs/guide.md). The website's per-agent cards come from `AGENT_COVERAGE` in `scripts/build-site.ts`, so keep both in step |
-| Agent, multiplexer and quota source modules, routing, one agent one character, adding a module             | [docs/architecture/providers.md](docs/architecture/providers.md)                                                                          |
-| AgentRuntime, store, router, HTTP/WS server, persistence                                                   | [docs/architecture/server-runtime.md](docs/architecture/server-runtime.md)                                                                |
-| Claude transcripts, hooks vs heuristics, timers, idle detection                                            | [docs/architecture/status-tracking.md](docs/architecture/status-tracking.md)                                                              |
-| Claude teams, teammates, background agents, sub-agents                                                     | [docs/architecture/claude-teams.md](docs/architecture/claude-teams.md)                                                                    |
-| Hooks consent, the hook installer, the Claude status line, the `/ws` privilege gate                        | [docs/architecture/consent.md](docs/architecture/consent.md)                                                                              |
-| Context gauge                                                                                              | [docs/architecture/context-usage.md](docs/architecture/context-usage.md)                                                                  |
-| Pixi iso renderer, UI styling, characters, CTO queue, seats, layout                                        | [docs/architecture/renderer.md](docs/architecture/renderer.md)                                                                            |
-| Godot client: project, office, characters, camera, pinned export, `/godot/` route, budget and parity check | [docs/architecture/godot-client.md](docs/architecture/godot-client.md)                                                                    |
-| Assets, generated art, catalog, office manifest, load order                                                | [docs/architecture/assets.md](docs/architecture/assets.md)                                                                                |
-| Test tiers, mocks, inventory, drift checks                                                                 | [docs/architecture/testing.md](docs/architecture/testing.md)                                                                              |
-| Consent revision rule (ADR)                                                                                | [docs/adr/0001-…](docs/adr/0001-consent-choices-send-immediately-and-revise-as-absolute-state.md)                                         |
-| Art direction                                                                                              | [docs/art-direction.md](docs/art-direction.md)                                                                                            |
-| Claude spawn formats research                                                                              | [docs/research/claude-harness-spawn-formats.md](docs/research/claude-harness-spawn-formats.md)                                            |
-| E2E rules and inventory                                                                                    | [e2e/README.md](e2e/README.md)                                                                                                            |
-| The original, unbuilt design                                                                               | [docs/history/original-plan.md](docs/history/original-plan.md)                                                                            |
+| Topic                                                                                                                   | Document                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| User setup: per-provider quick start, Docker mounts, connections, troubleshooting                                       | [docs/guide.md](docs/guide.md). The website's per-agent cards come from `AGENT_COVERAGE` in `scripts/build-site.ts`, so keep both in step |
+| Agent, multiplexer and quota source modules, routing, one agent one character, adding a module                          | [docs/architecture/providers.md](docs/architecture/providers.md)                                                                          |
+| AgentRuntime, store, router, HTTP/WS server, persistence                                                                | [docs/architecture/server-runtime.md](docs/architecture/server-runtime.md)                                                                |
+| Claude transcripts, hooks vs heuristics, timers, idle detection                                                         | [docs/architecture/status-tracking.md](docs/architecture/status-tracking.md)                                                              |
+| Claude teams, teammates, background agents, sub-agents                                                                  | [docs/architecture/claude-teams.md](docs/architecture/claude-teams.md)                                                                    |
+| Hooks consent, the hook installer, the Claude status line, the `/ws` privilege gate                                     | [docs/architecture/consent.md](docs/architecture/consent.md)                                                                              |
+| Context gauge                                                                                                           | [docs/architecture/context-usage.md](docs/architecture/context-usage.md)                                                                  |
+| Pixi iso renderer, UI styling, characters, CTO queue, seats, layout                                                     | [docs/architecture/renderer.md](docs/architecture/renderer.md)                                                                            |
+| Godot client: project, office, characters, live agents, camera, pinned export, `/godot/` route, budget and parity check | [docs/architecture/godot-client.md](docs/architecture/godot-client.md)                                                                    |
+| Assets, generated art, catalog, office manifest, load order                                                             | [docs/architecture/assets.md](docs/architecture/assets.md)                                                                                |
+| Test tiers, mocks, inventory, drift checks                                                                              | [docs/architecture/testing.md](docs/architecture/testing.md)                                                                              |
+| Consent revision rule (ADR)                                                                                             | [docs/adr/0001-…](docs/adr/0001-consent-choices-send-immediately-and-revise-as-absolute-state.md)                                         |
+| Art direction                                                                                                           | [docs/art-direction.md](docs/art-direction.md)                                                                                            |
+| Claude spawn formats research                                                                                           | [docs/research/claude-harness-spawn-formats.md](docs/research/claude-harness-spawn-formats.md)                                            |
+| E2E rules and inventory                                                                                                 | [e2e/README.md](e2e/README.md)                                                                                                            |
+| The original, unbuilt design                                                                                            | [docs/history/original-plan.md](docs/history/original-plan.md)                                                                            |
 
 ## Architecture
 
@@ -147,13 +147,14 @@ webview-ui/                          React 19 HUD + PixiJS (WebGL) office
 
 site/                                GitHub Pages website source (index.html template + style.css), built by scripts/build-site.ts
 
-godot/                               Godot 4 client (office and characters, no live data yet), web export served at /godot/
+godot/                               Godot 4 client (office, characters and live agents), web export served at /godot/
   project.godot, export_presets.cfg  Pixel-art rendering settings, the single-threaded Web preset
-  scenes/, scripts/                  office.tscn + office.gd (load, first frame), office_feed.gd (/ws layout), office_assets.gd, server_origin.gd,
-                                     office_manifest.gd, office_layout.gd, tile_grid.gd, office_map.gd, office_camera.gd, office_seats.gd,
-                                     office_cast.gd + office_character.gd + character_animator.gd (characters), cast_check_hook.gd
-                                     (godot:check's handle on them), and the current client's ports colorize, wall_sprites, carpet_sprites,
-                                     iso_sort, iso_projection
+  scenes/, scripts/                  office.tscn + office.gd (load, first frame), office_feed.gd (/ws held open, reconnect, resync), office_assets.gd,
+                                     server_origin.gd, office_manifest.gd, office_layout.gd, tile_grid.gd, office_map.gd, office_camera.gd,
+                                     office_seats.gd, office_cast.gd + office_character.gd + character_animator.gd (characters),
+                                     office_live.gd + agent_roster.gd + agent_seating.gd (live agents drawn as characters),
+                                     cast_check_hook.gd + live_check_hook.gd (godot:check's handles on them), and the current client's ports
+                                     colorize, wall_sprites, carpet_sprites, iso_sort, iso_projection
   web-export.sha256                  Committed checksums of the files Godot exports (siblings excluded), which must reproduce byte for byte
 
 e2e/                                 Playwright, Chromium only
@@ -180,7 +181,7 @@ scripts/
   iso-art/                           Generators for furniture, characters, floors, the default layout and the office manifest
   validate-assets.ts                 Validates the office manifest against every sprite sheet
   asset-manager.html, wall-tile-editor.html, jsonl-viewer.html
-  godot/                             pin.mjs (pinned Godot + hashes), export.mjs (godot:export), check.mjs (godot:check), officeReference.ts (its parity reference), castCheck.ts (its character checks), everyFurnitureLayout.mjs (its every-furniture layout), zip.mjs
+  godot/                             pin.mjs (pinned Godot + hashes), export.mjs (godot:export), check.mjs (godot:check), officeReference.ts (its parity reference), castCheck.ts (its character checks), liveCheck.ts (its live state checks), everyFurnitureLayout.mjs (its every-furniture layout), zip.mjs
 
 eslint-rules/terrarium-rules.mjs  no-inline-colors, pixel-shadow, pixel-font
 Dockerfile                           Standalone server image (herdr + omp)

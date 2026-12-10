@@ -1,6 +1,6 @@
 # Godot client
 
-The Godot client is the office renderer that replaces the Pixi one at cutover. Until then it is a second, independent web build served next to the current client: the current client keeps `/`, the Godot export lives under `/godot/`. Today it draws the first floor's office (floor, carpets, walls and furniture) with the current client's camera rules, and holds characters faced, animated and seated from the office manifest. Live data comes in a later issue, so until then only `godot:check` puts characters in the office.
+The Godot client is the office renderer that replaces the Pixi one at cutover. Until then it is a second, independent web build served next to the current client: the current client keeps `/`, the Godot export lives under `/godot/`. Today it draws the first floor's office (floor, carpets, walls and furniture) with the current client's camera rules, and every agent of that floor as a character faced, animated and seated from the office manifest, live from the server's `/ws`.
 
 ## Layout
 
@@ -10,19 +10,23 @@ godot/                       Godot 4 project (open this directory in the editor)
   export_presets.cfg         The one "Web" preset: single-threaded, no GDExtension, no PWA
   icon.png, icon.png.import  The tab icon (a copy of the repo's icon.png) and its import settings, uid included
   scenes/office.tscn         Main scene: Office (root) → OfficeMap, Camera, Feed, Assets
-  scripts/office.gd          Loads manifest, layout and sheets, builds the map, starts the cast, marks the first frame, publishes the view
-  scripts/office_feed.gd     The layout, from the /ws handshake (webviewReady → layoutLoaded)
+  scripts/office.gd          Loads manifest, layout and sheets, builds the map, starts the cast and the live state, marks the first frame, publishes the view
+  scripts/office_feed.gd     The /ws connection, held open: webviewReady on every connection, reconnect with backoff, the first layout
   scripts/office_assets.gd   The office manifest and sprite sheets, from /assets/
   scripts/server_origin.gd   The server's origin: the page's in the export, npm run dev's in the editor
   scripts/office_manifest.gd The office manifest: projection, tile textures, furniture frames, anchors and seat heights, character frames, facings and animations
   scripts/office_layout.gd   The layout, with the current client's legacy migrations
   scripts/tile_grid.gd       Tile values on the grid: walls, void, back walls, content bounds
   scripts/office_map.gd      Builds the map: slab, floor and carpet TileMapLayers, walls, furniture and characters in draw order
-  scripts/office_seats.gd    The layout's seats: seat point and facing
-  scripts/office_cast.gd     The characters by id, stepped every frame, their sheets fetched when first used
+  scripts/office_seats.gd    The layout's seats: the current client's seat id, seat point and facing
+  scripts/office_cast.gd     The characters by id, stepped every frame, their sheets fetched when first used, hue-shifted when asked
   scripts/office_character.gd One character: standing, seated or walking a route, drawn from its sheet
   scripts/character_animator.gd Plays a manifest animation, each frame for its duration
   scripts/cast_check_hook.gd godot:check's handle on the cast
+  scripts/office_live.gd     The live agents drawn as characters: spawn, despawn, what each plays
+  scripts/agent_roster.gd    The agents as the server last reported them, read from its messages
+  scripts/agent_seating.gd   The current client's rule for the seat or tile of an agent that joins
+  scripts/live_check_hook.gd godot:check's view of the live state
   scripts/office_camera.gd   Fit, wheel zoom, drag pan, pan clamp
   scripts/colorize.gd, wall_sprites.gd, carpet_sprites.gd, iso_sort.gd, iso_projection.gd
                              Ports of the current client's colouring, wall tracer, carpet autotiling, draw order and projection
@@ -33,6 +37,7 @@ scripts/godot/
   check.mjs                  npm run godot:check
   officeReference.ts         The current client's office and character frames rasterised in Node, the reference godot:check compares against
   castCheck.ts               The check's characters: where each must be and which frame it shows, from the manifest
+  liveCheck.ts               The check's live agents: omp sessions, a /ws proxy, what the office must show
   everyFurnitureLayout.mjs   The check's layout with every furniture frame of the manifest
   zip.mjs                    Reads single ZIP members, from a buffer or by HTTP range
 ```
@@ -57,7 +62,7 @@ The camera angle is the office manifest's projection: a tile is a 32 × 16 diamo
 
 Nothing about the office is authored twice. The client reads what the server already serves the current client:
 
-- **Layout.** It opens `/ws`, sends `webviewReady` and takes the first floor's layout from the `layoutLoaded` reply, then closes the socket. That is `~/.terrarium/layout.json` when it exists, otherwise the bundled default, in the same JSON, migrated the way the current client migrates it (`OfficeLayout`). The handshake also carries every sprite as hex strings in messages of several MB, so the peer's inbound buffer is sized for them. Other floors, characters and live state are not read yet.
+- **Layout.** It opens `/ws`, sends `webviewReady` and takes the first floor's layout from the first `layoutLoaded` reply. That is `~/.terrarium/layout.json` when it exists, otherwise the bundled default, in the same JSON, migrated the way the current client migrates it (`OfficeLayout`). The handshake also carries every sprite as hex strings in messages of several MB, so the peer's inbound buffer is sized for them. The office is drawn once, so a layout changed on the server shows after a reload. Other floors are not read.
 - **Geometry and art.** `assets/office-manifest.json` (schema version 1, anything else is refused) and the PNG sheets it names, fetched from `/assets/`. Only the sheets the layout uses are fetched at load, and a character sheet when the first character drawn from it joins. Pixels under the server decoder's alpha threshold (2) are cleared, as the server clears them.
 
 `OfficeMap` builds the static office once, in iso pixels with the top vertex of tile (0, 0) at its origin, in the current client's order: the floor slab, the floor (one `TileMapLayer` on an isometric `TileSet` whose atlas holds each colourised floor diamond once), the carpets (one `TileMapLayer` per stacking order at a corner, marching-squares pieces in their two colours), then walls and furniture as `Sprite2D`s in the iso draw order of their footprint boxes. A furniture frame stands at `tileCorner(col, row) - anchor`, its anchor and footprint read from the manifest. Walls are traced per pixel as the current client traces them, and the colours they and the slab use mirror the webview's constants. Furniture types the manifest lacks are skipped with a warning, as the current client skips types its catalog lacks. Animated furniture shows the frame the layout places.
@@ -88,7 +93,25 @@ Nor is mirrored furniture. The current client flips an instance whose asset sets
 - **Walking.** A route is a list of tiles, each adjacent to the one before, starting next to the tile the character is on. It walks from tile centre to tile centre at the current client's `WALK_SPEED_PX_PER_SEC` (48, so one tile every third of a second), and a step that overruns a tile carries into the next one, so the tiles go by at that cadence at any frame rate. The current client drops that overrun instead, so its walk runs up to one frame per tile slower than its speed. The tile a walking character is on is the last one it reached.
 - **Draw order.** Characters sort among walls and furniture by the current client's rule, each a tiny `ACTOR` box around its point. `IsoSort.Relations` compares the walls and furniture with each other once, at load, and the order is redone only when a character moved, joined or left.
 
-Live data will place characters through `OfficeCast`. Until then nothing does but `godot:check`, through `CastCheckHook`: a page function that takes one command (replace the cast, walk, play, step the clock) and publishes every character's state once the frame showing it is drawn. Its first command stops the frame clock, so the check alone moves time on.
+Live state places the agents' characters through `OfficeCast` (below). `godot:check` places its own through `CastCheckHook`: a page function that takes one command (replace the cast, walk, play, step the clock) and publishes every character's state once the frame showing it is drawn. Its first command stops the frame clock, so the check alone moves time on.
+
+## Live state
+
+The client follows the agents over the same `/ws` the current client holds, with no change to the protocol.
+
+- **Connection.** `OfficeFeed` keeps the socket open. Every connection opens with `webviewReady`, which the server answers as it answers the current client: the whole office state (`existingAgents`, the layout), then a replay of what each agent is doing (its tools, a finished turn), then every change as it happens. So a connection that comes back resynchronises the office. A closed connection is retried after `RETRY_MIN_SEC` (0.25 s), the delay doubling up to `RETRY_MAX_SEC` (4 s). It starts over only once a connection delivered a message, so a server that accepts and drops at once is retried ever more slowly. The current client's transport backs off from 1 s to 30 s instead.
+- **Roster.** `AgentRoster` reads the agent messages as the current client does. `existingAgents` replaces the whole roster: an agent it does not list is gone, and one it keeps starts its activity over, since the replay after it says again what each is doing. `agentCreated` and `agentClosed` add and remove one agent. `agentStatus`, `agentToolStart`, `agentToolsClear`, `agentToolPermission` and `agentToolPermissionClear` say what it does, with one reason to wait on the human at a time and a permission request outranking waiting for input, as the current client's CTO queue keeps it. `providerCapabilities` says which tools read and `areaMappingsLoaded` which areas a folder's agents prefer. A frame that is not a JSON object with a string `type` is dropped by the feed. A message with a field of the wrong type, and a stale one about an agent the roster does not hold (it left, or never joined), change nothing and log nothing. A second `agentCreated` for an agent held already is ignored, so no agent is drawn twice.
+- **Characters.** `OfficeLive` brings the cast in step with the roster in the frame a message arrives. A character is placed when its agent joins, in the order agents join, by the current client's rule for a joining agent (`AgentSeating`): its saved seat (`existingAgents` carries it) when that is free, unless it is a lounge seat while a desk is free, else a free desk, else a free lounge seat, either in one of the agent's areas first, then in no area, then anywhere, at random among those, and with every seat taken a random walkable tile. A desk is a seat facing electronics up to three tiles ahead, a lounge seat one facing none. Nothing in the CTO's office (the room around the first `EXEC_CHAIR`, up to its doorways) is handed out. The character is drawn from its palette's sheet (palette `p` is the `p`-th sheet of role `agent`, counting round), its hue turned by the agent's hue shift, once that sheet is fetched. Seated, it plays `typing`, `reading` while its tool is one the agent modules read with, `rest` once its turn is done, `raiseHandSeated` while waiting for input and `holdFormSeated` on a permission request. Standing, it plays `idle`, `raiseHand` or `holdForm`. It despawns when its agent leaves or the server gives the agent another palette. Agents of other floors are held but not drawn.
+
+The current client does more with the same messages, which this client does not do yet:
+
+- It walks a done agent to the lounge, an agent that waits on the human to the CTO queue, lets idle ones wander and walks an active one back to its desk. Here a character stays where it was placed and shows the inactive form by what it plays.
+- It draws sub-agents, seats a teammate next to its lead in the lead's palette, and plays the spawn and despawn effect.
+- It saves seat assignments (`saveAgentSeats`). This client sends nothing but `webviewReady`, so a seat it picks lasts until the page reloads.
+
+The replay a reconnect gets carries neither a pending permission request nor the waiting-for-input flag (`agentStatus` replays `waiting` alone), so after a reconnect both clients show such an agent as done until its next change.
+
+`LiveCheckHook` publishes, once the frame showing each change is drawn, how many snapshots the roster took and every agent's character on screen: its sheet, hue shift, seat, tile and animation.
 
 ## Building the export
 
@@ -133,5 +156,15 @@ It holds the characters to the office manifest the same way. Through `CastCheckH
 - **Seats.** A sitter on every seat of the default layout, cycling through every sheet and every seated animation, at the fitted view, which shows the whole office. Then a sitter on every seat of every sittable item in the every-furniture layout, dragged to each corner. The seats are every footprint tile of every item the manifest gives a `seatZ`, and they must be exactly the current client's seats first. The every-furniture page reads a manifest in which every sittable item declares its own seat height (the built one gives every seat 6), served in place of the built one, so a client seating everyone at one height fails.
 - **Animations.** Every animation but the walk, switched to in turn on a sitter or on a standing character drawn from the CTO's sheet and facing the manifest's first mirrored facing (`left`): the switch must show the new animation's first frame in the frame it happens, then two loops of clock steps must show each frame for exactly its duration, every step checked. Then the sitter walks off its seat onto a neighbouring tile: the walk's first frame must stand on the floor in the frame the walk starts, and every step after it is checked down to `idle`.
 - **Walk.** A round trip along the current client's paths, from the first walkable tile to the nearest walkable tile at least three tiles away along both axes and back, so it steps in all four directions. Every step's tile, point, facing and walk frame is checked, the tiles must be crossed in route order, every facing the manifest declares must be used, and a frame is compared every four steps, down to the walker idling where it ends.
+
+It follows live agents end to end (`scripts/godot/liveCheck.ts`). The agents are omp sessions written into the server's `HOME` as a running omp writes them, and that `HOME` also holds the default layout with two desks in an area, a config mapping one folder to that area, and a saved seat for the agent whose session is there before the server starts. The page's `/ws` runs through a proxy (Playwright's `routeWebSocket`) that forwards every frame, notes when each server message reached the page, sends frames of its own and can cut the page off. With the frame clock stopped by the cast check hook's first command, every character must sit on a seat the current client's rule allows (from the current client's own `layoutToSeats`, `computeRestSeats`, `computeOfficeTiles` and `seatZone`) and on that seat's tile, or stand on a walkable tile when no seat is left, be drawn from its palette's sheet at its hue shift, and play what its agent does:
+
+- **Changes.** The agent there before the page on its saved seat, an agent joining on a desk of its area, an agent starting to read and agents ending their turn, each drawn within 2 s of the server's message reaching the page.
+- **Malformed and stale frames.** 32 frames no server sends (not JSON, not an object, no string `type`, an unknown type, fields of the wrong type, malformed snapshots, a binary frame) or about agents the office does not hold: the office must stay as it was, and the next real change must still be drawn in time.
+- **Agents the server never reported.** One on another floor, never drawn, and on this floor enough to take every seat left and two more, the first hue-shifted: each must take a seat of the class the rule has reached by its turn (unzoned desks, zoned desks, unzoned lounge seats, zoned lounge seats), and the last two stand.
+- **Resync.** The page is cut off for 8 s while the server drops one agent, adopts another and puts a third to work, then let back: on one new connection the office must show the server's agents and only them, each once, with what they do now, the agents the server never reported gone.
+- **Departure.** An agent whose session is deleted, gone within 2 s of `agentClosed`.
+
+After the agents the server never reported join, after the resync and after the departure, the canvas at the fitted view must equal the reference holding exactly the characters the cast reports, drawn from the current client's own frames at their hue shift.
 
 The LAN is emulated: the check loads `/godot/` from `127.0.0.1` and throttles it, and browsers treat loopback as a secure context. A browser on another machine that reaches the server over plain HTTP (`--host 0.0.0.0`, as the Docker image runs) does not run the export yet. The web shell stops at its feature check with `Secure Context - Check web server configuration (use HTTPS)`, and past that check the engine's audio driver needs `AudioWorklet`, which browsers expose only in a secure context. The Godot client has to run for a plain-HTTP LAN browser before cutover.
