@@ -32,7 +32,7 @@ const STATE_HOOK = '__terrariumGodotCastState';
 const COMMAND_TIMEOUT_MS = 15_000;
 /**
  * Clock steps are whole binary fractions of a second, so elapsed time, walk
- * progress and positions add up exactly, in GDScript's doubles and here.
+ * progress and positions add up exactly, in GDScript and here.
  */
 const ANIMATION_STEP_SEC = 1 / 32;
 const WALK_STEP_SEC = 1 / 16;
@@ -105,7 +105,6 @@ interface ExpectedCharacter {
   tile: Tile;
   point: { x: number; y: number; z: number };
   facing: Facing;
-  seated: boolean;
   animation: string;
   /** Clock steps since the animation started, each `stepSec` long. */
   animationSteps: number;
@@ -167,9 +166,10 @@ export async function checkSeats(check: CastCheck, label: string): Promise<strin
 }
 
 /**
- * Every animation but the walk, one after another on a sitter or a stander:
- * the switch shows the new animation's first frame at once, and stepping the
- * clock shows each frame for the manifest's duration.
+ * Every animation but the walk, one after another on a sitter or on a
+ * stander facing a mirrored row: the switch shows the new animation's first
+ * frame at once, and stepping the clock shows each frame for the manifest's
+ * duration.
  */
 export async function checkAnimations(check: CastCheck): Promise<string[]> {
   const { manifest, layout } = check;
@@ -180,6 +180,8 @@ export async function checkAnimations(check: CastCheck): Promise<string[]> {
   const firstSeated = animations.find((a) => a.seated);
   const firstStanding = animations.find((a) => !a.seated);
   if (!firstSeated || !firstStanding) return ['animations: none seated or none standing'];
+  const { facings } = manifest.characters;
+  const mirrored = facings.find((f) => f.mirrored) ?? facings[0];
   const sitter: CharacterSpec = {
     id: 'sitter',
     sheet: manifest.characters.sheets[0].id,
@@ -191,7 +193,7 @@ export async function checkAnimations(check: CastCheck): Promise<string[]> {
     sheet: ctoSheet(manifest),
     animation: firstStanding.name,
     tile: firstWalkableTile(layout),
-    facing: 'left',
+    facing: mirrored.facing,
   };
   const cast = new ExpectedCast(manifest, ANIMATION_STEP_SEC);
   cast.sit(sitter, DIRECTION_FACINGS[seat.facingDir], seatHeights.get(tileKey(sitter.seat)) ?? 0);
@@ -235,10 +237,10 @@ export async function checkWalk(check: CastCheck): Promise<string[]> {
   if (plan.route.length === 0) return ['walk: no round trip found in the layout'];
   const walker: CharacterSpec = {
     id: 'walker',
-    sheet: manifest.characters.sheets[1].id,
+    sheet: manifest.characters.sheets[0].id,
     animation: ARRIVAL_ANIMATION,
     tile: plan.from,
-    facing: 'down',
+    facing: manifest.characters.facings[0].facing,
   };
   const cast = new ExpectedCast(manifest, WALK_STEP_SEC);
   cast.stand(walker);
@@ -403,7 +405,6 @@ class ExpectedCast {
       tile: spec.seat,
       point: { ...tileCentre(spec.seat), z: seatZ },
       facing,
-      seated: true,
       animation: spec.animation,
       animationSteps: 0,
       walk: null,
@@ -418,7 +419,6 @@ class ExpectedCast {
       tile: spec.tile,
       point: { ...tileCentre(spec.tile), z: 0 },
       facing: spec.facing,
-      seated: false,
       animation: spec.animation,
       animationSteps: 0,
       walk: null,
@@ -435,7 +435,6 @@ class ExpectedCast {
   walk(id: string, route: Tile[]): void {
     const ch = this.get(id);
     ch.walk = { from: ch.tile, route, steps: 0 };
-    ch.seated = false;
     ch.point = { ...tileCentre(ch.tile), z: 0 };
     ch.facing = facingOfStep(ch.tile, route[0]);
     this.play(id, WALK_ANIMATION);
