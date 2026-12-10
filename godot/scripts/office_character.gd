@@ -72,8 +72,8 @@ func sit(on: OfficeSeats.Seat, animation_name: String) -> bool:
 ## Switches to another animation of the posture it is in. Walking plays the
 ## walk animation on its own.
 func play(animation_name: String) -> void:
-	if is_walking() or animation_name == WALK_ANIMATION:
-		push_error("[Godot] a character plays %s exactly while it walks, so not %s now" % [WALK_ANIMATION, animation_name])
+	if is_walking():
+		push_error("[Godot] a walking character plays %s, not %s" % [WALK_ANIMATION, animation_name])
 		return
 	if _can_play(animation_name, seat != null):
 		_play(animation_name)
@@ -139,10 +139,14 @@ func _walk_on(seconds: float) -> void:
 	point = from + (to - from) * _step_progress
 
 
+## Whether a character standing or seated, and not walking, may play `animation_name`.
 func _can_play(animation_name: String, seated: bool) -> bool:
 	var animation: OfficeManifest.CharacterAnimation = _characters.animations.get(animation_name)
 	if animation == null:
 		push_error("[Godot] the office manifest has no character animation %s" % animation_name)
+		return false
+	if animation_name == WALK_ANIMATION:
+		push_error("[Godot] a character plays %s exactly while it walks" % WALK_ANIMATION)
 		return false
 	if animation.seated != seated:
 		push_error("[Godot] %s is a %s animation, the character is %s" % [
