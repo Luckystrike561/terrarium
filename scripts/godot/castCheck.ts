@@ -126,13 +126,27 @@ export function withDistinctSeatHeights(manifest: OfficeManifest): OfficeManifes
   };
 }
 
-/** A sitter on every seat of the layout, each sheet and seated animation in turn. */
+/**
+ * A sitter on every seat of the layout, each sheet and seated animation in
+ * turn. The seats are the tiles of every item the manifest gives a seat
+ * height, which must be the current client's seats too.
+ */
 export async function checkSeats(check: CastCheck, label: string): Promise<string[]> {
   const { manifest, layout } = check;
   const seatHeights = seatHeightsByTile(manifest, layout);
   const seated = manifest.characters.animations.filter((a) => a.seated);
   const sheets = manifest.characters.sheets;
   const seats = [...layoutToSeats(layout.furniture).values()];
+  const currentClientSeats = new Set(seats.map((seat) => tileKey([seat.seatCol, seat.seatRow])));
+  const disagreeing = [
+    ...[...seatHeights.keys()].filter((tile) => !currentClientSeats.has(tile)),
+    ...[...currentClientSeats].filter((tile) => !seatHeights.has(tile)),
+  ];
+  if (disagreeing.length > 0) {
+    return [
+      `${label}: the manifest's sittable items and the current client's seats disagree on ${disagreeing.join(' ')}`,
+    ];
+  }
   const specs: CharacterSpec[] = seats.map((seat, i) => ({
     id: `sitter${i}`,
     sheet: sheets[i % sheets.length].id,
@@ -141,9 +155,8 @@ export async function checkSeats(check: CastCheck, label: string): Promise<strin
   }));
   const cast = new ExpectedCast(manifest, ANIMATION_STEP_SEC);
   for (const [i, seat] of seats.entries()) {
-    const z = seatHeights.get(tileKey([seat.seatCol, seat.seatRow]));
-    if (z === undefined) return [`${label}: no sittable item under seat ${seat.uid}`];
-    cast.sit(specs[i], DIRECTION_FACINGS[seat.facingDir], z);
+    const seatZ = seatHeights.get(tileKey([seat.seatCol, seat.seatRow])) ?? 0;
+    cast.sit(specs[i], DIRECTION_FACINGS[seat.facingDir], seatZ);
   }
   const state = await sendCommand(check.page, { op: 'cast', characters: specs });
   const failures = cast.mismatches(state.characters, `${label}: ${specs.length} sitters`);
@@ -177,7 +190,7 @@ export async function checkAnimations(check: CastCheck): Promise<string[]> {
     id: 'stander',
     sheet: ctoSheet(manifest),
     animation: firstStanding.name,
-    tile: walkPlan(layout).from,
+    tile: firstWalkableTile(layout),
     facing: 'left',
   };
   const cast = new ExpectedCast(manifest, ANIMATION_STEP_SEC);
@@ -334,10 +347,9 @@ function seatHeightsByTile(manifest: OfficeManifest, layout: OfficeLayout): Map<
 function walkPlan(layout: OfficeLayout): { from: Tile; route: Tile[] } {
   const tileMap = layoutToTileMap(layout);
   const blocked = getBlockedTiles(layout.furniture);
-  const walkable = getWalkableTiles(tileMap, blocked);
-  const from: Tile = [walkable[0].col, walkable[0].row];
+  const from = firstWalkableTile(layout);
   let route: Tile[] = [];
-  for (const target of walkable) {
+  for (const target of getWalkableTiles(tileMap, blocked)) {
     if (
       Math.abs(target.col - from[0]) < WALK_MIN_SPAN_TILES ||
       Math.abs(target.row - from[1]) < WALK_MIN_SPAN_TILES
@@ -351,6 +363,13 @@ function walkPlan(layout: OfficeLayout): { from: Tile; route: Tile[] } {
     if (route.length === 0 || trip.length < route.length) route = trip;
   }
   return { from, route };
+}
+
+/** The first tile, row by row, the current client lets a character walk on. */
+function firstWalkableTile(layout: OfficeLayout): Tile {
+  const [first] = getWalkableTiles(layoutToTileMap(layout), getBlockedTiles(layout.furniture));
+  if (!first) throw new Error('the layout has no walkable tile');
+  return [first.col, first.row];
 }
 
 function ctoSheet(manifest: OfficeManifest): string {
