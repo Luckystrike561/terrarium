@@ -21,7 +21,11 @@ import {
   layoutToSeats,
   layoutToTileMap,
 } from '../../webview-ui/src/office/layout/layoutSerializer.js';
-import { findPath, getWalkableTiles } from '../../webview-ui/src/office/layout/tileMap.js';
+import {
+  findPath,
+  getWalkableTiles,
+  isWalkable,
+} from '../../webview-ui/src/office/layout/tileMap.js';
 import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
 import { Direction } from '../../webview-ui/src/office/types.js';
 import type { ReferenceCharacter } from './officeReference.js';
@@ -222,6 +226,36 @@ export async function checkAnimations(check: CastCheck): Promise<string[]> {
       `[godot:check] ${label}: ${animation.frames.length} frames of ${animation.frameDurationSec} s, ${steps} clock steps`,
     );
   }
+  failures.push(...(await checkGettingUp(check, cast, sitter.id, [seat.seatCol, seat.seatRow])));
+  return failures;
+}
+
+/**
+ * A sitter walks off its seat onto a neighbouring tile: the walk's first frame
+ * stands on the floor in the frame the walk starts, and the step plays out
+ * to idle at the walking speed.
+ */
+async function checkGettingUp(
+  check: CastCheck,
+  cast: ExpectedCast,
+  id: string,
+  seat: Tile,
+): Promise<string[]> {
+  const exit = walkableNeighbour(check.layout, seat);
+  if (!exit) return [`getting up: no walkable tile next to seat ${tileKey(seat)}`];
+  cast.walk(id, [exit]);
+  const started = await sendCommand(check.page, { op: 'walk', id, route: [exit] });
+  const failures = cast.mismatches(started.characters, 'getting up, first frame');
+  failures.push(...(await check.compare('getting up first frame', cast.reference())));
+  const steps = Math.ceil(TILE_SIZE / WALK_SPEED_PX_PER_SEC / ANIMATION_STEP_SEC);
+  const stepped = await sendCommand(check.page, {
+    op: 'advance',
+    seconds: ANIMATION_STEP_SEC,
+    steps,
+  });
+  failures.push(...cast.traceMismatches(stepped.trace, 'getting up'));
+  failures.push(...(await check.compare('getting up arrived', cast.reference())));
+  console.log(`[godot:check] getting up: from seat ${tileKey(seat)} to ${tileKey(exit)}`);
   return failures;
 }
 
@@ -372,6 +406,16 @@ function firstWalkableTile(layout: OfficeLayout): Tile {
   const [first] = getWalkableTiles(layoutToTileMap(layout), getBlockedTiles(layout.furniture));
   if (!first) throw new Error('the layout has no walkable tile');
   return [first.col, first.row];
+}
+
+/** The first tile next to `tile`, looking along each facing in turn, the current client lets a character walk on. */
+function walkableNeighbour(layout: OfficeLayout, [col, row]: Tile): Tile | null {
+  const tileMap = layoutToTileMap(layout);
+  const blocked = getBlockedTiles(layout.furniture);
+  for (const [dc, dr] of Object.values(FACING_STEPS)) {
+    if (isWalkable(col + dc, row + dr, tileMap, blocked)) return [col + dc, row + dr];
+  }
+  return null;
 }
 
 function ctoSheet(manifest: OfficeManifest): string {
