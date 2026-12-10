@@ -4,15 +4,18 @@ extends Node
 ## Fetches the office manifest and sprite sheets the server already serves
 ## to the current client under /assets/.
 
-signal _batch_finished
-
 const ASSETS_PATH := "/assets/"
 const MANIFEST_FILE := "office-manifest.json"
 ## Pixels below this alpha are transparent, as the server's PNG decoder reads them.
 const ALPHA_THRESHOLD := 2
 
-var _pending := 0
-var _images: Dictionary[String, Image] = {}
+
+## The images of one fetch_images call, so calls that overlap never share a count.
+class ImageBatch:
+	signal finished
+
+	var pending: int
+	var images: Dictionary[String, Image] = {}
 
 
 func fetch_manifest() -> OfficeManifest:
@@ -24,26 +27,26 @@ func fetch_manifest() -> OfficeManifest:
 
 ## File → decoded image, for every file that loaded. Missing files are logged.
 func fetch_images(files: PackedStringArray) -> Dictionary[String, Image]:
-	_images = {}
-	_pending = files.size()
+	var batch := ImageBatch.new()
+	batch.pending = files.size()
 	for file in files:
-		_fetch_image(file)
-	if _pending > 0:
-		await _batch_finished
-	return _images
+		_fetch_image(file, batch)
+	if batch.pending > 0:
+		await batch.finished
+	return batch.images
 
 
-func _fetch_image(file: String) -> void:
+func _fetch_image(file: String, batch: ImageBatch) -> void:
 	var body := await _fetch(file)
 	if not body.is_empty():
 		var image := Image.new()
 		if image.load_png_from_buffer(body) == OK:
-			_images[file] = _thresholded(image)
+			batch.images[file] = _thresholded(image)
 		else:
 			push_error("[Godot] %s is not a PNG" % file)
-	_pending -= 1
-	if _pending == 0:
-		_batch_finished.emit()
+	batch.pending -= 1
+	if batch.pending == 0:
+		batch.finished.emit()
 
 
 func _fetch(file: String) -> PackedByteArray:
