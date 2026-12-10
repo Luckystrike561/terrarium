@@ -77,12 +77,13 @@ func _replace_characters(specs: Array) -> void:
 	for spec: Variant in specs:
 		if not spec is Dictionary:
 			push_error("[Godot] character %s is not a JSON object" % [spec])
-		elif spec.has("seat"):
-			_cast.add_seated(str(spec.get("id")), str(spec.get("sheet")), _tile(spec.get("seat")), str(spec.get("animation")))
+			continue
+		var look := OfficeCast.Look.new(str(spec.get("sheet")))
+		if spec.has("seat"):
+			_cast.add_seated(str(spec.get("id")), look, _tile(spec.get("seat")), str(spec.get("animation")))
 		else:
 			_cast.add_standing(
-				str(spec.get("id")), str(spec.get("sheet")), _tile(spec.get("tile")), str(spec.get("facing")),
-				str(spec.get("animation")))
+				str(spec.get("id")), look, _tile(spec.get("tile")), str(spec.get("facing")), str(spec.get("animation")))
 
 
 func _advance(seconds: float, steps: int) -> Array:
