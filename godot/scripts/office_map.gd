@@ -2,8 +2,8 @@ class_name OfficeMap
 extends Node2D
 
 ## One floor of the office in iso pixels, the top vertex of tile (0, 0) at
-## the origin: the floor slab, floor tiles, carpets, then walls and furniture
-## in iso draw order.
+## the origin: the floor slab, floor tiles, carpets, then walls, furniture
+## and characters in iso draw order.
 
 const FLOOR_SLAB_PX := 5
 ## Exposed slab faces: left is the +row face, right the +col face.
@@ -20,6 +20,15 @@ var grid_rect: Rect2
 var _manifest: OfficeManifest
 var _projection: IsoProjection
 var _textures: Dictionary[Image, ImageTexture] = {}
+## Holds walls, furniture and characters as children, in draw order.
+var _entities: Node2D
+## Wall and furniture sprites and the order of their boxes, which never move.
+var _fixed_sprites: Array[Sprite2D] = []
+var _fixed: IsoSort.Relations
+var _characters: Array[OfficeCharacter] = []
+## The characters' points the entities were last sorted with.
+var _sorted_points := PackedVector3Array()
+var _is_sorted := false
 
 
 ## A wall or furniture sprite and the box the iso sort orders it by.
@@ -187,7 +196,7 @@ func _wall_entities(layout: OfficeLayout, tiles: TileGrid) -> Array[Entity]:
 			var origin := _projection.tile_sprite_origin(col, row, walls.height(tiles, col, row))
 			entities.append(Entity.new(
 				_sprite("Wall%d_%d" % [col, row], walls.sprite(tiles, col, row, base), origin),
-				IsoSort.SortBox.new(Vector2(col, row), Vector2(col + 1, row + 1), IsoSort.Layer.FLOOR)))
+				IsoSort.SortBox.new(col, row, col + 1, row + 1, IsoSort.Layer.FLOOR)))
 	return entities
 
 
@@ -209,22 +218,56 @@ func _furniture_entities(layout: OfficeLayout, images: Dictionary[String, Image]
 				recoloured[key] = Colorize.apply(image, color)
 			image = recoloured[key]
 		var origin := _projection.tile_corner(item.col, item.row) - Vector2(frame.anchor)
-		var start := Vector2(item.col, item.row)
 		entities.append(Entity.new(
 			_sprite(item.type, image, origin),
-			IsoSort.SortBox.new(start, start + Vector2(frame.footprint), _furniture_layer(frame))))
+			IsoSort.SortBox.new(
+				item.col, item.row, item.col + frame.footprint.x, item.row + frame.footprint.y, _furniture_layer(frame))))
 	return entities
 
 
 func _add_in_draw_order(entities: Array[Entity]) -> void:
 	var boxes: Array[IsoSort.SortBox] = []
+	_entities = Node2D.new()
+	_entities.name = "Entities"
 	for entity in entities:
 		boxes.append(entity.box)
-	var node := Node2D.new()
-	node.name = "Entities"
-	for index in IsoSort.draw_order(boxes):
-		node.add_child(entities[index].sprite)
-	add_child(node)
+		_fixed_sprites.append(entity.sprite)
+		_entities.add_child(entity.sprite)
+	_fixed = IsoSort.Relations.new(boxes)
+	add_child(_entities)
+	sort_entities()
+
+
+func add_character(character: OfficeCharacter) -> void:
+	_characters.append(character)
+	_entities.add_child(character)
+	_is_sorted = false
+
+
+func remove_character(character: OfficeCharacter) -> void:
+	_characters.erase(character)
+	_entities.remove_child(character)
+	_is_sorted = false
+
+
+## Puts walls, furniture and characters in the current client's draw order,
+## unless no character moved, joined or left since the last time.
+func sort_entities() -> void:
+	var points := PackedVector3Array()
+	for character in _characters:
+		points.append(character.point)
+	if _is_sorted and points == _sorted_points:
+		return
+	_sorted_points = points
+	_is_sorted = true
+	var boxes: Array[IsoSort.SortBox] = []
+	for character in _characters:
+		boxes.append(character.sort_box())
+	var order := IsoSort.draw_order(_fixed, boxes)
+	for place in order.size():
+		var index := order[place]
+		var node: Node2D = _fixed_sprites[index] if index < _fixed_sprites.size() else _characters[index - _fixed_sprites.size()]
+		_entities.move_child(node, place)
 
 
 ## Surface and wall items draw over what they stand on. A chair whose sitter

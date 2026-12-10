@@ -3,7 +3,8 @@ extends RefCounted
 
 ## The office manifest's 2:1 projection. The layout stays on the top-down tile
 ## grid, and only drawing goes through iso pixels: isoX = x - y,
-## isoY = (x + y) / 2, with x and y in world px along +col and +row.
+## isoY = (x + y) / 2 - z, with x and y in world px along +col and +row and
+## z in px above the floor.
 
 var tile_size: int
 var iso_tile_size: Vector2i
@@ -12,6 +13,11 @@ var iso_tile_size: Vector2i
 func _init(projection: Dictionary) -> void:
 	tile_size = int(projection.tileSize)
 	iso_tile_size = Vector2i(int(projection.isoTileWidth), int(projection.isoTileHeight))
+
+
+## Iso position of the world point (x, y) at height z, all in px.
+static func iso_of(x: float, y: float, z: float) -> Vector2:
+	return Vector2(x - y, (x + y) / 2 - z)
 
 
 ## Iso position of the top vertex of tile (col, row).
