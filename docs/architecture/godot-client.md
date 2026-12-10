@@ -1,6 +1,6 @@
 # Godot client
 
-The Godot client is the office renderer that replaces the Pixi one at cutover. Until then it is a second, independent web build served next to the current client: the current client keeps `/`, the Godot export lives under `/godot/`. Today it draws the first floor's office, still: floor, carpets, walls and furniture, with the current client's camera rules. Characters, animations and live data come in later issues.
+The Godot client is the office renderer that replaces the Pixi one at cutover. Until then it is a second, independent web build served next to the current client: the current client keeps `/`, the Godot export lives under `/godot/`. Today it draws the first floor's office (floor, carpets, walls and furniture) with the current client's camera rules, and holds characters faced, animated and seated from the office manifest. Live data comes in a later issue, so until then only `godot:check` puts characters in the office.
 
 ## Layout
 
@@ -10,14 +10,19 @@ godot/                       Godot 4 project (open this directory in the editor)
   export_presets.cfg         The one "Web" preset: single-threaded, no GDExtension, no PWA
   icon.png, icon.png.import  The tab icon (a copy of the repo's icon.png) and its import settings, uid included
   scenes/office.tscn         Main scene: Office (root) → OfficeMap, Camera, Feed, Assets
-  scripts/office.gd          Loads manifest, layout and sheets, builds the map, marks the first frame, publishes the view
+  scripts/office.gd          Loads manifest, layout and sheets, builds the map, starts the cast, marks the first frame, publishes the view
   scripts/office_feed.gd     The layout, from the /ws handshake (webviewReady → layoutLoaded)
   scripts/office_assets.gd   The office manifest and sprite sheets, from /assets/
   scripts/server_origin.gd   The server's origin: the page's in the export, npm run dev's in the editor
-  scripts/office_manifest.gd The office manifest: projection, tile textures, furniture frames and anchors
+  scripts/office_manifest.gd The office manifest: projection, tile textures, furniture frames, anchors and seat heights, character frames, facings and animations
   scripts/office_layout.gd   The layout, with the current client's legacy migrations
   scripts/tile_grid.gd       Tile values on the grid: walls, void, back walls, content bounds
-  scripts/office_map.gd      Builds the map: slab, floor and carpet TileMapLayers, walls and furniture in draw order
+  scripts/office_map.gd      Builds the map: slab, floor and carpet TileMapLayers, walls, furniture and characters in draw order
+  scripts/office_seats.gd    The layout's seats: seat point and facing
+  scripts/office_cast.gd     The characters by id, stepped every frame, their sheets fetched when first used
+  scripts/office_character.gd One character: standing, seated or walking a route, drawn from its sheet
+  scripts/character_animator.gd Plays a manifest animation, each frame for its duration
+  scripts/cast_check_hook.gd godot:check's handle on the cast
   scripts/office_camera.gd   Fit, wheel zoom, drag pan, pan clamp
   scripts/colorize.gd, wall_sprites.gd, carpet_sprites.gd, iso_sort.gd, iso_projection.gd
                              Ports of the current client's colouring, wall tracer, carpet autotiling, draw order and projection
@@ -26,7 +31,8 @@ scripts/godot/
   pin.mjs                    The pinned Godot release and the hashes of what is downloaded
   export.mjs                 npm run godot:export
   check.mjs                  npm run godot:check
-  officeReference.ts         The current client's office rasterised in Node, the reference godot:check compares against
+  officeReference.ts         The current client's office and character frames rasterised in Node, the reference godot:check compares against
+  castCheck.ts               The check's characters: where each must be and which frame it shows, from the manifest
   everyFurnitureLayout.mjs   The check's layout with every furniture frame of the manifest
   zip.mjs                    Reads single ZIP members, from a buffer or by HTTP range
 ```
@@ -52,7 +58,7 @@ The camera angle is the office manifest's projection: a tile is a 32 × 16 diamo
 Nothing about the office is authored twice. The client reads what the server already serves the current client:
 
 - **Layout.** It opens `/ws`, sends `webviewReady` and takes the first floor's layout from the `layoutLoaded` reply, then closes the socket. That is `~/.terrarium/layout.json` when it exists, otherwise the bundled default, in the same JSON, migrated the way the current client migrates it (`OfficeLayout`). The handshake also carries every sprite as hex strings in messages of several MB, so the peer's inbound buffer is sized for them. Other floors, characters and live state are not read yet.
-- **Geometry and art.** `assets/office-manifest.json` (schema version 1, anything else is refused) and the PNG sheets it names, fetched from `/assets/`. Only the sheets the layout uses are fetched. Pixels under the server decoder's alpha threshold (2) are cleared, as the server clears them.
+- **Geometry and art.** `assets/office-manifest.json` (schema version 1, anything else is refused) and the PNG sheets it names, fetched from `/assets/`. Only the sheets the layout uses are fetched at load, and a character sheet when the first character drawn from it joins. Pixels under the server decoder's alpha threshold (2) are cleared, as the server clears them.
 
 `OfficeMap` builds the static office once, in iso pixels with the top vertex of tile (0, 0) at its origin, in the current client's order: the floor slab, the floor (one `TileMapLayer` on an isometric `TileSet` whose atlas holds each colourised floor diamond once), the carpets (one `TileMapLayer` per stacking order at a corner, marching-squares pieces in their two colours), then walls and furniture as `Sprite2D`s in the iso draw order of their footprint boxes. A furniture frame stands at `tileCorner(col, row) - anchor`, its anchor and footprint read from the manifest. Walls are traced per pixel as the current client traces them, and the colours they and the slab use mirror the webview's constants. Furniture types the manifest lacks are skipped with a warning, as the current client skips types its catalog lacks. Animated furniture shows the frame the layout places.
 
@@ -69,6 +75,20 @@ The sky backdrop the current client draws behind the office is not ported: the c
 Nor is the building's slab. Once a connection to another host adds a floor, the current client draws every floor, the first included, on a `BUILDING_SLAB_PX` (12) slab, while `OfficeMap` always draws a lone office's `FLOOR_SLAB_PX` (5). `godot:check` runs with no connection, so it never compares that case.
 
 Nor is mirrored furniture. The current client flips an instance whose asset sets `mirrorSide` and is placed in its left orientation, and `OfficeMap` would draw it unflipped. No shipped asset sets `mirrorSide`, and the check's reference throws on a mirrored instance, so the first asset that does fails `godot:check` until both sides flip it.
+
+## Characters
+
+`OfficeCast` holds the office's characters by id and steps them every frame. Each is a `Sprite2D` (`OfficeCharacter`) cut from its sheet as the manifest's `characters` section says, and nothing else about a character is authored in the client:
+
+- **Frames.** Every sheet shares one `frameSize` grid. The frame for step `s` of an animation, facing `f`, is column `animations[].frames[s]` of row `facings[f].row`, flipped when that facing is `mirrored`.
+- **Facings.** A walking character faces the way its current step goes: the facing whose grid direction (down +row, right +col, up -row, left -col) is that step. A route steps between adjacent tiles only, as the current client's paths do, so a step never lies between two facings and nothing is interpolated. A seated character faces the way its seat does, a standing one the way it was put down. These are the four facings the manifest declares: schema version 1 has no name for a diagonal, and the sheets draw three rows, `left` being `up` mirrored.
+- **Animations.** `CharacterAnimator` plays an animation by its manifest name, each frame for its `frameDurationSec`, looping. The step is worked out from the time since the animation started, not advanced once per tick, so playback keeps the manifest's rate at any frame rate. Switching to another animation starts it at its first frame in the same frame as the switch, and replaying the one already playing changes nothing. A standing character plays the animations the manifest marks standing, a seated one those it marks `seated`, `walk` plays exactly while the character walks, and a walk ends in `idle`.
+- **Grounding.** Standing, the frame's `anchor` sits on the iso point of the floor under the feet. Seated, its `seatedAnchor` sits on the seat point: the seat tile's centre at the `seatZ` of the item that seat belongs to, never a client constant. A mirrored frame mirrors the anchor. The frame's top-left is rounded to whole iso pixels as the current client rounds it.
+- **Seats.** `OfficeSeats` gives every footprint tile of every layout item with a `seatZ` one seat, facing as the current client's `layoutToSeats` faces it: the item's orientation (front down, back up, right and left alike), else the first adjacent desk tile looking up, down, left, then right, else down.
+- **Walking.** A route is a list of tiles, each adjacent to the one before, starting next to the tile the character is on. It walks from tile centre to tile centre at the current client's `WALK_SPEED_PX_PER_SEC` (48, so one tile every third of a second), and a step that overruns a tile carries into the next one, so the tiles go by at that cadence at any frame rate. Its tile is the last one it reached.
+- **Draw order.** Characters sort among walls and furniture by the current client's rule, each a tiny `ACTOR` box around its point. `IsoSort.Relations` compares the walls and furniture with each other once, at load, and the order is redone only when a character moved, joined or left.
+
+Live data will place characters through `OfficeCast`. Until then nothing does but `godot:check`, through `CastCheckHook`: a page function that takes one command (replace the cast, walk, play, step the clock) and publishes every character's state once the frame showing it is drawn. Its first command stops the frame clock, so the check alone moves time on.
 
 ## Building the export
 
@@ -107,5 +127,11 @@ The check also holds the drawn office to the current client's, pixel for pixel. 
 
 - with the bundled default layout: at the fitted view (the zoom and origin the current client's `fitZoom`, floored and capped at `ZOOM_MAX`, and `centeredPan` give), at each wheel step in to `ZOOM_MAX` and back out to `ZOOM_MIN` with the cursor off the frame centre (one notch, one step, the office point under the cursor kept in place, then the origin the current client's `clampPan` gives), dragged past each corner at every zoom (the origin the current client's `clampPan` gives), after a 7 px drag from the last corner, which is 3.5 Godot pixels (the origin `clampPan` gives that drag), and after a burst of ten small wheel events, which must zoom exactly one step.
 - with `everyFurnitureLayout.mjs` as `~/.terrarium/layout.json`: every furniture frame of the manifest, both furniture colour modes, every floor texture, wall colours with and without a tile colour, default-coloured and stacked carpets, a void band in front of the office (so the fitted and clamped views follow the office, not the grid) and a void notch beside the glass wall (inner slab faces, glass turned back wall), at the fitted view and dragged to each corner, which together show the whole office.
+
+It holds the characters to the office manifest the same way. Through `CastCheckHook`, with the frame clock stopped, it places characters and steps the clock by 1/32 s or 1/16 s, binary fractions that add up exactly in GDScript and in Node alike. `scripts/godot/castCheck.ts` works out from the manifest and the current client's constants where each character must be at every step, which frame it must show and where that frame's top-left lands. Every state Godot reports must equal that, and every frame compared must equal the reference, which draws the current client's own character frames there, in its draw order:
+
+- **Seats.** A sitter on every seat of the default layout, cycling through every sheet and every seated animation, at the fitted view, which shows the whole office. Then a sitter on every seat of every sittable item in the every-furniture layout, dragged to each corner. That page reads a manifest in which every sittable item declares its own seat height (the built one gives every seat 6), served in place of the built one, so a client seating everyone at one height fails.
+- **Animations.** Every animation but the walk, switched to in turn on a sitter or on a standing CTO facing a mirrored row: the switch must show the new animation's first frame in the frame it happens, then two loops of clock steps must show each frame for exactly its duration, every step checked.
+- **Walk.** A round trip along the current client's paths, from the first walkable tile to the nearest walkable tile at least three tiles away along both axes and back, so it steps in all four directions. Every step's tile, point, facing and walk frame is checked, the tiles must be crossed in route order, every facing the manifest declares must be used, and a frame is compared every four steps, down to the walker idling where it ends.
 
 The LAN is emulated: the check loads `/godot/` from `127.0.0.1` and throttles it, and browsers treat loopback as a secure context. A browser on another machine that reaches the server over plain HTTP (`--host 0.0.0.0`, as the Docker image runs) does not run the export yet. The web shell stops at its feature check with `Secure Context - Check web server configuration (use HTTPS)`, and past that check the engine's audio driver needs `AudioWorklet`, which browsers expose only in a secure context. The Godot client has to run for a plain-HTTP LAN browser before cutover.
