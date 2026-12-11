@@ -2,8 +2,9 @@ class_name AgentRoster
 extends RefCounted
 
 ## The agents as the runtime last reported them over the protocol: who is in
-## the office, on which floor, with which palette and saved seat, and what
-## each is doing, read as the current client reads it. existingAgents is the
+## the office, on which floor, with which palette and saved seat, what each
+## is doing and the speech bubble over it, read as the current client reads
+## and keeps it. existingAgents is the
 ## whole set, sent each time the transport opens, so it replaces the roster,
 ## and the activity of an agent it keeps starts over from the replay the
 ## server sends after it. A message that is not well formed, or that is about
@@ -13,8 +14,14 @@ extends RefCounted
 ## keeps it: one reason at a time, a permission request outranking waiting
 ## for input.
 enum Wait { NONE, PERMISSION_REQUEST, WAITING_FOR_INPUT }
+## The speech bubble over an agent: a permission request's, which stays
+## until resolved, or a turn end's, which runs down on its own unless the
+## agent waits for input.
+enum Bubble { NONE, PERMISSION, WAITING }
 
 const LOCAL_MACHINE_ID := "local"
+## How long a turn end's bubble stays, as the current client keeps it.
+const WAITING_BUBBLE_DURATION_SEC := 2.0
 ## The largest integer a JSON number carries exactly.
 const MAX_SAFE_INTEGER := 9007199254740991.0
 ## Activity label prefixes → the tool they name, for a tool start without a
@@ -43,6 +50,21 @@ var reading_tools: Dictionary[String, bool] = {}
 var area_mappings: Dictionary[String, PackedStringArray] = {}
 
 
+## One foreground tool of an agent's turn, as the activity label reads it.
+class Tool:
+	var id: String
+	## The activity label the runtime sent with it.
+	var label: String
+	var is_done := false
+	## Its permission request is pending.
+	var is_permission_wait := false
+
+	func _init(tool_id: String, tool_label: String, permission_wait: bool) -> void:
+		id = tool_id
+		label = tool_label
+		is_permission_wait = permission_wait
+
+
 class Agent:
 	var id: int
 	## The floor it works on.
@@ -52,20 +74,57 @@ class Agent:
 	var hue_shift := 0
 	## The seat saved for it, or "".
 	var seat_id := ""
+	## Its folder, or the name its module gave it.
 	var folder_name := ""
+	## Its module's one-line summary of what it works on, or "".
+	var task := ""
+	## Its name as a teammate, or "".
+	var agent_name := ""
+	var is_team_lead := false
+	## Its context window's use as of its newest turn: 0 before it took one.
+	var context_tokens := 0
+	var max_context_tokens := 0
 	var is_active := true
 	## The tool it last started, or "" once its tools cleared.
 	var tool_name := ""
+	## Its foreground tools this turn, in the order they started.
+	var tools: Array[Tool] = []
 	var wait := Wait.NONE
+	var bubble := Bubble.NONE
+	## The turn end its bubble shows waits for input.
+	var is_awaiting_input := false
+	## What is left of a turn end's bubble.
+	var bubble_timer_sec := 0.0
 
 	func _init(agent_id: int) -> void:
 		id = agent_id
 
-	## Back to how the current client creates a character: active, no tool, waiting on nothing.
+	## Back to how the current client creates a character: active, no tool,
+	## waiting on nothing, no bubble.
 	func reset_activity() -> void:
 		is_active = true
 		tool_name = ""
+		tools.clear()
 		wait = Wait.NONE
+		bubble = Bubble.NONE
+		is_awaiting_input = false
+		bubble_timer_sec = 0.0
+
+	## The current client's showPermissionBubble and clearPermissionBubble.
+	func show_permission_bubble() -> void:
+		bubble = Bubble.PERMISSION
+		bubble_timer_sec = 0.0
+
+	func clear_permission_bubble() -> void:
+		if bubble == Bubble.PERMISSION:
+			bubble = Bubble.NONE
+			bubble_timer_sec = 0.0
+
+	func find_tool(tool_id: String) -> Tool:
+		for tool in tools:
+			if tool.id == tool_id:
+				return tool
+		return null
 
 
 ## Applies one protocol message. True when an agent joined, left or changed.
@@ -86,13 +145,39 @@ func apply(message: Dictionary) -> bool:
 			return _set_status(message)
 		"agentToolStart":
 			return _start_tool(message)
+		"agentToolDone":
+			return _finish_tool(message)
 		"agentToolsClear":
 			return _clear_tools(message)
 		"agentToolPermission":
 			return _request_permission(message)
 		"agentToolPermissionClear":
 			return _clear_permission(message)
+		"agentTeamInfo":
+			return _read_team(message)
+		"agentContextUsage":
+			return _read_context_usage(message)
+		"agentInfo":
+			return _read_info(message)
 	return false
+
+
+## Runs every turn end's bubble down by `seconds`, but an agent's waiting for
+## input, which the current client keeps while the agent is queued at the
+## CTO's door. True when a bubble ran down at all.
+func advance(seconds: float) -> bool:
+	var has_run := false
+	for agent in agents.values():
+		if agent.bubble != Bubble.WAITING:
+			continue
+		if agent.is_awaiting_input and agent.wait == Wait.WAITING_FOR_INPUT:
+			continue
+		has_run = true
+		agent.bubble_timer_sec -= seconds
+		if agent.bubble_timer_sec <= 0:
+			agent.bubble = Bubble.NONE
+			agent.bubble_timer_sec = 0.0
+	return has_run
 
 
 func _read_capabilities(message: Dictionary) -> bool:
@@ -129,7 +214,7 @@ func _replace(message: Dictionary) -> bool:
 	if not (ids is Array and meta is Dictionary and folders is Dictionary and machines is Dictionary):
 		return false
 	for id: Variant in ids:
-		if not _is_integer(id):
+		if not is_integer(id):
 			return false
 	var replaced: Dictionary[int, Agent] = {}
 	for value: Variant in ids:
@@ -157,7 +242,7 @@ func _add(message: Dictionary) -> bool:
 	var id: Variant = message.get("id")
 	var machine: Variant = message.get("machineId", LOCAL_MACHINE_ID)
 	var folder: Variant = message.get("folderName", "")
-	if not (_is_integer(id) and machine is String and folder is String):
+	if not (is_integer(id) and machine is String and folder is String):
 		return false
 	if agents.has(int(id)):
 		return false
@@ -165,6 +250,7 @@ func _add(message: Dictionary) -> bool:
 	agent.machine_id = machine
 	agent.folder_name = folder
 	_read_look(agent, message)
+	_read_teammate(agent, message)
 	agents[agent.id] = agent
 	return true
 
@@ -186,12 +272,15 @@ func _set_status(message: Dictionary) -> bool:
 	if status == "active":
 		agent.is_active = true
 		_leave(agent, Wait.WAITING_FOR_INPUT)
+		return true
+	agent.is_active = false
+	if awaiting_input:
+		_join(agent, Wait.WAITING_FOR_INPUT)
 	else:
-		agent.is_active = false
-		if awaiting_input:
-			_join(agent, Wait.WAITING_FOR_INPUT)
-		else:
-			_leave(agent, Wait.WAITING_FOR_INPUT)
+		_leave(agent, Wait.WAITING_FOR_INPUT)
+	agent.bubble = Bubble.WAITING
+	agent.is_awaiting_input = awaiting_input
+	agent.bubble_timer_sec = WAITING_BUBBLE_DURATION_SEC
 	return true
 
 
@@ -204,11 +293,26 @@ func _start_tool(message: Dictionary) -> bool:
 		return false
 	if tool != null and not tool is String:
 		return false
+	if agent.find_tool(message.toolId) == null:
+		agent.tools.append(Tool.new(message.toolId, label, permission_active))
 	agent.tool_name = tool if tool is String else _tool_of_label(label)
 	agent.is_active = true
 	_leave(agent, Wait.WAITING_FOR_INPUT)
 	if not permission_active:
 		_leave(agent, Wait.PERMISSION_REQUEST)
+		agent.clear_permission_bubble()
+	return true
+
+
+func _finish_tool(message: Dictionary) -> bool:
+	var agent := _agent_of(message)
+	var tool_id: Variant = message.get("toolId")
+	if agent == null or not tool_id is String:
+		return false
+	var tool := agent.find_tool(tool_id)
+	if tool == null:
+		return false
+	tool.is_done = true
 	return true
 
 
@@ -217,7 +321,9 @@ func _clear_tools(message: Dictionary) -> bool:
 	if agent == null:
 		return false
 	agent.tool_name = ""
+	agent.tools.clear()
 	_leave(agent, Wait.PERMISSION_REQUEST)
+	agent.clear_permission_bubble()
 	return true
 
 
@@ -225,7 +331,11 @@ func _request_permission(message: Dictionary) -> bool:
 	var agent := _agent_of(message)
 	if agent == null:
 		return false
+	for tool in agent.tools:
+		if not tool.is_done:
+			tool.is_permission_wait = true
 	_join(agent, Wait.PERMISSION_REQUEST)
+	agent.show_permission_bubble()
 	return true
 
 
@@ -233,22 +343,75 @@ func _clear_permission(message: Dictionary) -> bool:
 	var agent := _agent_of(message)
 	if agent == null:
 		return false
+	for tool in agent.tools:
+		tool.is_permission_wait = false
 	_leave(agent, Wait.PERMISSION_REQUEST)
+	agent.clear_permission_bubble()
 	return true
+
+
+## Team metadata replaces the agent's: a field the message lacks is cleared, as the current client clears it.
+func _read_team(message: Dictionary) -> bool:
+	var agent := _agent_of(message)
+	var agent_name: Variant = message.get("agentName", "")
+	var is_team_lead: Variant = message.get("isTeamLead", false)
+	if agent == null or not (agent_name is String and is_team_lead is bool):
+		return false
+	agent.agent_name = agent_name
+	agent.is_team_lead = is_team_lead
+	return true
+
+
+func _read_context_usage(message: Dictionary) -> bool:
+	var agent := _agent_of(message)
+	var tokens: Variant = message.get("contextTokens")
+	var max_tokens: Variant = message.get("maxContextTokens")
+	if agent == null or not (is_integer(tokens) and is_integer(max_tokens)):
+		return false
+	if tokens < 0 or max_tokens <= 0:
+		return false
+	agent.context_tokens = int(tokens)
+	agent.max_context_tokens = int(max_tokens)
+	return true
+
+
+## A field the message lacks is left as it was.
+func _read_info(message: Dictionary) -> bool:
+	var agent := _agent_of(message)
+	var agent_folder: Variant = message.get("name", agent.folder_name if agent != null else "")
+	var task: Variant = message.get("task", agent.task if agent != null else "")
+	if agent == null or not (agent_folder is String and task is String):
+		return false
+	agent.folder_name = agent_folder
+	agent.task = task
+	return true
+
+
+## A teammate takes its lead's folder and is labelled by its name, as the
+## current client labels it. Neither field is in the protocol's contract,
+## but the runtime sends both.
+func _read_teammate(agent: Agent, message: Dictionary) -> void:
+	var lead_id: Variant = message.get("parentAgentId")
+	if message.get("isTeammate") != true or not is_integer(lead_id):
+		return
+	var lead: Agent = agents.get(int(lead_id))
+	agent.folder_name = lead.folder_name if lead != null else ""
+	var teammate_name: Variant = message.get("teammateName")
+	agent.agent_name = teammate_name if teammate_name is String else ""
 
 
 ## The agent `message` is about, or null when its id is malformed or names no agent here.
 func _agent_of(message: Dictionary) -> Agent:
 	var id: Variant = message.get("id")
-	return agents.get(int(id)) if _is_integer(id) else null
+	return agents.get(int(id)) if is_integer(id) else null
 
 
 static func _read_look(agent: Agent, source: Dictionary) -> void:
 	var palette: Variant = source.get("palette")
 	var hue_shift: Variant = source.get("hueShift")
-	if _is_integer(palette) and palette >= 0:
+	if is_integer(palette) and palette >= 0:
 		agent.palette = int(palette)
-	if _is_integer(hue_shift):
+	if is_integer(hue_shift):
 		agent.hue_shift = int(hue_shift)
 
 
@@ -272,7 +435,8 @@ static func _tool_of_label(label: String) -> String:
 	return label.left(end)
 
 
-static func _is_integer(value: Variant) -> bool:
+## Whether a parsed JSON value is an integer a JSON number carries exactly.
+static func is_integer(value: Variant) -> bool:
 	if value is int:
 		return true
 	return value is float and is_finite(value) and absf(value) <= MAX_SAFE_INTEGER and value == floorf(value)
