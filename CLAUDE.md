@@ -181,7 +181,7 @@ scripts/
   iso-art/                           Generators for furniture, characters, floors, the default layout and the office manifest
   validate-assets.ts                 Validates the office manifest against every sprite sheet
   asset-manager.html, wall-tile-editor.html, jsonl-viewer.html
-  godot/                             pin.mjs (pinned Godot + hashes), export.mjs (godot:export), check.mjs (godot:check), officeReference.ts (its parity reference), castCheck.ts (its character checks), liveCheck.ts (its live state checks), everyFurnitureLayout.mjs (its every-furniture layout), zip.mjs
+  godot/                             pin.mjs (pinned Godot + hashes), export.mjs (godot:export), check.mjs (godot:check), officeReference.ts (its parity reference), castCheck.ts (its character checks), liveCheck.ts (its live state checks), liveExpectations.ts, transportProxy.ts and ompSessions.ts (what the live office must show, its /ws proxy, its omp sessions), everyFurnitureLayout.mjs (its every-furniture layout), zip.mjs
 
 eslint-rules/terrarium-rules.mjs  no-inline-colors, pixel-shadow, pixel-font
 Dockerfile                           Standalone server image (herdr + omp)

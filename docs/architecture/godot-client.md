@@ -37,7 +37,10 @@ scripts/godot/
   check.mjs                  npm run godot:check
   officeReference.ts         The current client's office and character frames rasterised in Node, the reference godot:check compares against
   castCheck.ts               The check's characters: where each must be and which frame it shows, from the manifest
-  liveCheck.ts               The check's live agents: omp sessions, a /ws proxy, what the office must show
+  liveCheck.ts               The check's live agents: the scenario and how long each change took to draw
+  liveExpectations.ts        What the live office must show: the current client's seat rule and each agent's look, seat and animation
+  transportProxy.ts          The check's /ws proxy: forwards every frame, notes when each reached the page, cuts the page off
+  ompSessions.ts             omp session files written as a running omp writes them
   everyFurnitureLayout.mjs   The check's layout with every furniture frame of the manifest
   zip.mjs                    Reads single ZIP members, from a buffer or by HTTP range
 ```

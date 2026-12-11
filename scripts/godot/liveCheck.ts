@@ -15,27 +15,32 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import type { Page, WebSocketRoute } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import type { CharacterAnimationName } from '../../core/src/assets/constants.js';
 import type { Facing, OfficeManifest } from '../../core/src/assets/officeManifest.js';
-import { computeOfficeTiles, findCtoSeatId } from '../../webview-ui/src/office/engine/ctoOffice.js';
-import { computeRestSeats, seatZone } from '../../webview-ui/src/office/engine/seatAssignment.js';
-import {
-  getBlockedTiles,
-  layoutToSeats,
-  layoutToTileMap,
-} from '../../webview-ui/src/office/layout/layoutSerializer.js';
-import { getWalkableTiles } from '../../webview-ui/src/office/layout/tileMap.js';
-import type { OfficeLayout, Seat } from '../../webview-ui/src/office/types.js';
+import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
 import { sendCommand } from './castCheck.js';
+import {
+  ExpectedAgents,
+  HUE_SHIFT_MIN_DEG,
+  HUE_SHIFT_RANGE_DEG,
+  type LiveState,
+  SeatRules,
+} from './liveExpectations.js';
 import type { ReferenceCharacter } from './officeReference.js';
+import { OmpSessions } from './ompSessions.js';
+import {
+  type Message,
+  POLL_MS,
+  SERVER_TIMEOUT_MS,
+  type ServerFrame,
+  type TransportProxy,
+} from './transportProxy.js';
 
 /** The Godot client's LiveCheckHook. */
 const STATE_HOOK = '__terrariumGodotLive';
 const LATENCY_BUDGET_MS = 2000;
-/** omp finds a new or deleted session within 3 s and reads a live one every second. */
-const SERVER_TIMEOUT_MS = 15_000;
 /** The client retries at most RETRY_MAX_SEC (4 s) apart, then takes the whole handshake. */
 const RESYNC_TIMEOUT_MS = 15_000;
 /** Long enough cut off for the client's backoff to reach its cap. */
@@ -44,9 +49,6 @@ const OUTAGE_MS = 8000;
 const STALL_MS = 11_000;
 /** How long the office must stay as it was after the malformed frames. */
 const QUIET_MS = 1000;
-const POLL_MS = 20;
-const DROP_CLOSE_CODE = 1001;
-const REFUSE_CLOSE_CODE = 1013;
 /** The area two desks are put in, and the folder whose agents prefer it. */
 const AREA = 'alpha';
 const AREA_FOLDER = 'alpha';
@@ -65,40 +67,12 @@ const FIRST_GHOST_ID = 901;
 const STANDING_GHOSTS = 2;
 /** Spaces the ghosts' hue shifts so that no two repeats share one. */
 const GHOST_HUE_STEP_DEG = 37;
-/** The current client's hue shifts for a palette handed out again: from HUE_SHIFT_MIN_DEG, HUE_SHIFT_RANGE_DEG of them. */
-const HUE_SHIFT_MIN_DEG = 45;
-const HUE_SHIFT_RANGE_DEG = 271;
 const READING_TOOL = 'read';
 const TYPING_TOOL = 'bash';
 const TYPING = 'typing';
 const READING = 'reading';
 const RESTING = 'rest';
 const IDLE = 'idle';
-
-type Tile = [col: number, row: number];
-type Message = Record<string, unknown>;
-
-/** A character drawn for an agent, as the Godot client reports it. */
-interface LiveCharacter {
-  id: number;
-  sheet: string;
-  hueShift: number;
-  seat: string | null;
-  tile: Tile;
-  animation: string;
-}
-
-interface LiveState {
-  snapshots: number;
-  characters: LiveCharacter[];
-}
-
-/** A server message the proxy saw. */
-interface ServerFrame {
-  message: Message;
-  /** When it reached the page, or null when the page was cut off. */
-  deliveredAt: number | null;
-}
 
 /** The page globals the check reaches, typed here because scripts compile without the DOM library. */
 type PageGlobals = Record<string, unknown>;
@@ -148,14 +122,55 @@ export function prepareLiveHome(home: string, plan: LiveOfficePlan): void {
 }
 
 export async function checkLiveState(check: LiveCheck): Promise<string[]> {
-  const { page, proxy, sessions } = check;
   const rules = new SeatRules(check.plan.layout);
   const agentSheets = check.manifest.characters.sheets
     .filter((s) => s.role === 'agent')
     .map((s) => s.id);
   const expected = new ExpectedAgents(agentSheets, rules);
-  const failures: string[] = [];
+  const { savedAgent, areaAgent, failures } = await checkJoinsAndActivity(check, expected, rules);
+  failures.push(...(await checkMalformedFrames(check, savedAgent, areaAgent)));
+  failures.push(...(await checkUnreportedAgents(check, expected, rules, agentSheets)));
+  failures.push(
+    ...(await expectServerChange(
+      check,
+      expected,
+      'agent ends its turn after the bad frames',
+      () => {
+        check.sessions.endTurn(SAVED_FOLDER);
+        expected.play(savedAgent, RESTING);
+      },
+      (m) => m.type === 'agentStatus' && m.id === savedAgent && m.status === 'waiting',
+    )),
+  );
+  failures.push(...(await checkResync(check, expected, rules, savedAgent, areaAgent)));
+  failures.push(...(await compareLive(check, agentSheets, 'live: resynchronised')));
+  failures.push(...(await checkStall(check, expected, areaAgent)));
+  failures.push(
+    ...(await expectServerChange(
+      check,
+      expected,
+      'agent gone from the server',
+      () => {
+        check.sessions.remove(AREA_FOLDER);
+        expected.leave(areaAgent);
+      },
+      (m) => m.type === 'agentClosed' && m.id === areaAgent,
+    )),
+  );
+  failures.push(...(await compareLive(check, agentSheets, 'live: an agent left')));
+  return failures;
+}
 
+/**
+ * The agent there before the page, on its saved seat, then one joining in
+ * its area, one starting to read and one ending its turn.
+ */
+async function checkJoinsAndActivity(
+  check: LiveCheck,
+  expected: ExpectedAgents,
+  rules: SeatRules,
+): Promise<{ savedAgent: number; areaAgent: number; failures: string[] }> {
+  const { page, proxy, sessions } = check;
   const snapshot = await proxy.waitForFrame((m) => m.type === 'existingAgents', 0);
   const savedAgent = (snapshot.message.agents as number[])[0];
   const savedMeta = (snapshot.message.agentMeta as Record<string, Message>)[String(savedAgent)];
@@ -165,12 +180,14 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
     rules.allowed(check.plan.savedSeatId, [], expected.takenSeats()),
     TYPING,
   );
-  failures.push(
-    ...(await expectSettled(check, expected, 'agent there before the page, on its saved seat')),
+  const failures = await expectSettled(
+    check,
+    expected,
+    'agent there before the page, on its saved seat',
   );
   await sendCommand(page, { op: 'advance', seconds: 0, steps: 1 });
 
-  let since = proxy.frames.length;
+  const since = proxy.frames.length;
   sessions.start(AREA_FOLDER);
   const created = await proxy.waitForFrame((m) => m.type === 'agentCreated', since);
   const areaAgent = created.message.id as number;
@@ -182,35 +199,45 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
   );
   failures.push(...(await expectChange(check, expected, created, 'agent joins in its area')));
 
-  since = proxy.frames.length;
-  sessions.startTool(SAVED_FOLDER, READING_TOOL, { path: '/work/saved/PLAN.md' });
-  expected.play(savedAgent, READING);
   failures.push(
-    ...(await expectChange(
+    ...(await expectServerChange(
       check,
       expected,
-      await proxy.waitForFrame((m) => m.type === 'agentToolStart' && m.id === savedAgent, since),
       'agent starts reading',
+      () => {
+        sessions.startTool(SAVED_FOLDER, READING_TOOL, { path: '/work/saved/PLAN.md' });
+        expected.play(savedAgent, READING);
+      },
+      (m) => m.type === 'agentToolStart' && m.id === savedAgent,
     )),
   );
-
-  since = proxy.frames.length;
-  sessions.endTurn(AREA_FOLDER);
-  expected.play(areaAgent, RESTING);
   failures.push(
-    ...(await expectChange(
+    ...(await expectServerChange(
       check,
       expected,
-      await proxy.waitForFrame(
-        (m) => m.type === 'agentStatus' && m.id === areaAgent && m.status === 'waiting',
-        since,
-      ),
       'agent ends its turn',
+      () => {
+        sessions.endTurn(AREA_FOLDER);
+        expected.play(areaAgent, RESTING);
+      },
+      (m) => m.type === 'agentStatus' && m.id === areaAgent && m.status === 'waiting',
     )),
   );
+  return { savedAgent, areaAgent, failures };
+}
 
-  failures.push(...(await checkMalformedFrames(check, savedAgent, areaAgent)));
-
+/**
+ * Agents the server never reports, sent straight to the page: one with no
+ * palette, then one on another floor and enough on this floor to take every
+ * seat left and STANDING_GHOSTS more.
+ */
+async function checkUnreportedAgents(
+  check: LiveCheck,
+  expected: ExpectedAgents,
+  rules: SeatRules,
+  agentSheets: string[],
+): Promise<string[]> {
+  const { proxy } = check;
   proxy.send([
     JSON.stringify({ type: 'agentCreated', folderName: 'unpainted', ...UNPAINTED_AGENT }),
   ]);
@@ -220,13 +247,11 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
     rules.allowed(undefined, [], expected.takenSeats()),
     TYPING,
   );
-  failures.push(
-    ...(await expectChange(
-      check,
-      expected,
-      { message: { type: 'agentCreated' }, deliveredAt: unpaintedAt },
-      'an agent the server sent no palette for',
-    )),
+  const failures = await expectChange(
+    check,
+    expected,
+    { message: { type: 'agentCreated' }, deliveredAt: unpaintedAt },
+    'an agent the server sent no palette for',
   );
 
   const ghostSeats = rules.allowedInTurn(
@@ -267,39 +292,20 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
       `live: every seat taken, ${STANDING_GHOSTS} standing, ${hueShifted} hue-shifted`,
     )),
   );
-
-  since = proxy.frames.length;
-  sessions.endTurn(SAVED_FOLDER);
-  expected.play(savedAgent, RESTING);
-  failures.push(
-    ...(await expectChange(
-      check,
-      expected,
-      await proxy.waitForFrame(
-        (m) => m.type === 'agentStatus' && m.id === savedAgent && m.status === 'waiting',
-        since,
-      ),
-      'agent ends its turn after the bad frames',
-    )),
-  );
-
-  failures.push(...(await checkResync(check, expected, rules, savedAgent, areaAgent)));
-  failures.push(...(await compareLive(check, agentSheets, 'live: resynchronised')));
-  failures.push(...(await checkStall(check, expected, areaAgent)));
-
-  since = proxy.frames.length;
-  sessions.remove(AREA_FOLDER);
-  expected.leave(areaAgent);
-  failures.push(
-    ...(await expectChange(
-      check,
-      expected,
-      await proxy.waitForFrame((m) => m.type === 'agentClosed' && m.id === areaAgent, since),
-      'agent gone from the server',
-    )),
-  );
-  failures.push(...(await compareLive(check, agentSheets, 'live: an agent left')));
   return failures;
+}
+
+/** Acts on the server through `act`, then expects the message `accept` takes drawn as `expected` holds. */
+async function expectServerChange(
+  check: LiveCheck,
+  expected: ExpectedAgents,
+  label: string,
+  act: () => void,
+  accept: (message: Message) => boolean,
+): Promise<string[]> {
+  const since = check.proxy.frames.length;
+  act();
+  return expectChange(check, expected, await check.proxy.waitForFrame(accept, since), label);
 }
 
 /**
@@ -603,377 +609,5 @@ async function waitForLive(
     if (state && accept(state)) return { state, at: Date.now() };
     if (Date.now() > deadline) throw new Error(`the live state stayed ${JSON.stringify(state)}`);
     await sleep(POLL_MS);
-  }
-}
-
-/**
- * The page's transport to /ws, run through the check: every frame forwarded
- * both ways, each server message noted with when it reached the page.
- */
-export class TransportProxy {
-  /** Every server message seen, each time the transport opened, in order. */
-  readonly frames: ServerFrame[] = [];
-  /** How many times the page's transport opened through to the server. */
-  opens = 0;
-  private page: WebSocketRoute | null = null;
-  private upstream: WebSocketRoute | null = null;
-  private isRefusing = false;
-
-  attach(page: Page): Promise<void> {
-    return page.routeWebSocket(/\/ws$/, (ws) => this.accept(ws));
-  }
-
-  /** Sends `frames` to the page as if the server had. */
-  send(frames: Array<string | Buffer>): void {
-    if (!this.page) throw new Error('the page is cut off');
-    for (const frame of frames) this.page.send(frame);
-  }
-
-  /** Cuts the page off and refuses to reopen its transport, while the server side stays open to see what it misses. */
-  drop(): void {
-    this.isRefusing = true;
-    const page = this.page;
-    this.page = null;
-    page?.close({ code: DROP_CLOSE_CODE, reason: 'dropped by godot:check' });
-  }
-
-  /** Lets the page's next transport through. */
-  restore(): void {
-    this.isRefusing = false;
-  }
-
-  /** The first server message from index `since` on that `accept` takes, waiting for it. */
-  async waitForFrame(accept: (message: Message) => boolean, since: number): Promise<ServerFrame> {
-    const deadline = Date.now() + SERVER_TIMEOUT_MS;
-    for (;;) {
-      const frame = this.frames.slice(since).find((f) => accept(f.message));
-      if (frame) return frame;
-      if (Date.now() > deadline) {
-        throw new Error(`no such server message within ${SERVER_TIMEOUT_MS} ms`);
-      }
-      await sleep(POLL_MS);
-    }
-  }
-
-  private accept(ws: WebSocketRoute): void {
-    if (this.isRefusing) {
-      ws.close({ code: REFUSE_CLOSE_CODE, reason: 'refused by godot:check' });
-      return;
-    }
-    this.upstream?.close();
-    this.opens++;
-    const upstream = ws.connectToServer();
-    this.page = ws;
-    this.upstream = upstream;
-    ws.onMessage((frame) => upstream.send(frame));
-    // A close the page starts is passed on and finished here. The page side
-    // the check drops itself keeps its server side open, to see what it misses.
-    ws.onClose((code, reason) => {
-      if (this.page !== ws) return;
-      this.page = null;
-      upstream.close();
-      ws.close({ code, reason });
-    });
-    upstream.onClose((code, reason) => {
-      if (this.page !== ws) return;
-      this.page = null;
-      ws.close({ code, reason });
-    });
-    upstream.onMessage((frame) => {
-      const isDelivered = this.page === ws;
-      if (isDelivered) ws.send(frame);
-      this.frames.push({
-        message: parseMessage(frame),
-        deliveredAt: isDelivered ? Date.now() : null,
-      });
-    });
-  }
-}
-
-function parseMessage(frame: string | Buffer): Message {
-  try {
-    const message: unknown = JSON.parse(frame.toString());
-    return message && typeof message === 'object' ? (message as Message) : {};
-  } catch {
-    return {};
-  }
-}
-
-/** omp session files under the server's HOME, written as a running omp writes them. */
-export class OmpSessions {
-  constructor(private readonly home: string) {}
-
-  /** A session in /work/`folder`, its prompt sent, so the agent is busy. */
-  start(folder: string): void {
-    fs.mkdirSync(path.dirname(this.file(folder)), { recursive: true });
-    fs.writeFileSync(
-      this.file(folder),
-      jsonl(
-        { type: 'session', cwd: `/work/${folder}` },
-        { type: 'message', message: { role: 'user' } },
-      ),
-    );
-  }
-
-  startTool(folder: string, toolName: string, args: object): void {
-    fs.appendFileSync(
-      this.file(folder),
-      jsonl({
-        type: 'custom',
-        customType: 'tool_execution_start',
-        data: { toolCallId: `${toolName}-${Date.now()}`, toolName, args },
-      }),
-    );
-  }
-
-  endTurn(folder: string): void {
-    fs.appendFileSync(
-      this.file(folder),
-      jsonl({ type: 'message', message: { role: 'assistant', stopReason: 'stop' } }),
-    );
-  }
-
-  /** Deletes the session's transcript, which orphans its agent. */
-  remove(folder: string): void {
-    fs.rmSync(this.file(folder));
-  }
-
-  private file(folder: string): string {
-    return path.join(this.home, '.omp', 'agent', 'sessions', `-work-${folder}`, 'session.jsonl');
-  }
-}
-
-function jsonl(...records: object[]): string {
-  return records.map((record) => `${JSON.stringify(record)}\n`).join('');
-}
-
-/** The current client's seat rule for an agent that joins, from its own functions. */
-class SeatRules {
-  readonly seats: Map<string, Seat>;
-  private readonly lounge: Set<string>;
-  private readonly ctoOffice: Set<string>;
-  /** Floor tiles no furniture blocks, as `col,row`. */
-  private readonly walkable: Set<string>;
-
-  constructor(private readonly layout: OfficeLayout) {
-    this.seats = layoutToSeats(layout.furniture);
-    this.lounge = computeRestSeats(this.seats, layout.furniture);
-    const tileMap = layoutToTileMap(layout);
-    const types = new Map(layout.furniture.map((f) => [f.uid, f.type]));
-    const ctoSeatId = findCtoSeatId(this.seats, types);
-    const ctoSeat = ctoSeatId ? this.seats.get(ctoSeatId) : undefined;
-    this.ctoOffice = ctoSeat ? computeOfficeTiles(tileMap, ctoSeat) : new Set();
-    this.walkable = new Set(
-      getWalkableTiles(tileMap, getBlockedTiles(layout.furniture)).map((t) => `${t.col},${t.row}`),
-    );
-  }
-
-  /** Desks an agent may be given, in seat order. */
-  desks(): Seat[] {
-    return this.agentSeats().filter((s) => !this.lounge.has(s.uid));
-  }
-
-  /** Every seat outside the CTO's office, in seat order. */
-  agentSeats(): Seat[] {
-    return [...this.seats.values()].filter((s) => !this.ctoOffice.has(`${s.seatCol},${s.seatRow}`));
-  }
-
-  /** The seats the current client may give an agent joining with `saved` and `areas` while `taken` are held. */
-  allowed(saved: string | undefined, areas: string[], taken: Set<string>): Set<string> {
-    const free = this.agentSeats().filter((s) => !taken.has(s.uid));
-    const freeDesks = free.filter((s) => !this.lounge.has(s.uid));
-    const freeLounge = free.filter((s) => this.lounge.has(s.uid));
-    if (saved && free.some((s) => s.uid === saved)) {
-      if (!this.lounge.has(saved) || freeDesks.length === 0) return new Set([saved]);
-    }
-    const pool = freeDesks.length > 0 ? freeDesks : freeLounge;
-    const inAreas = pool.filter((s) => areas.includes(this.areaOf(s) ?? ''));
-    const outsideAreas = pool.filter((s) => this.areaOf(s) === null);
-    const picks = inAreas.length > 0 ? inAreas : outsideAreas.length > 0 ? outsideAreas : pool;
-    return new Set(picks.map((s) => s.uid));
-  }
-
-  /**
-   * The seats the current client may give each of `count` agents of no area
-   * joining one after the other while `taken` are held: the free seats of the
-   * class it has reached, desks before lounge seats and outside areas before in one,
-   * then null for an agent no seat is left for.
-   */
-  allowedInTurn(taken: Set<string>, count: number): Array<Set<string> | null> {
-    const free = this.agentSeats().filter((s) => !taken.has(s.uid));
-    const classes = [false, true].flatMap((isLounge) =>
-      [true, false].map((isOutsideAreas) =>
-        free.filter(
-          (s) =>
-            this.lounge.has(s.uid) === isLounge && (this.areaOf(s) === null) === isOutsideAreas,
-        ),
-      ),
-    );
-    const turns = classes.flatMap((seats) => seats.map(() => new Set(seats.map((s) => s.uid))));
-    return Array.from({ length: count }, (_, i) => turns[i] ?? null);
-  }
-
-  /** Whether an agent no seat is left for may stand on `tile`: a walkable floor tile outside the CTO's office. */
-  isStandingTile([col, row]: Tile): boolean {
-    return this.walkable.has(`${col},${row}`) && !this.ctoOffice.has(`${col},${row}`);
-  }
-
-  tileOf(seatId: string): Tile | null {
-    const seat = this.seats.get(seatId);
-    return seat ? [seat.seatCol, seat.seatRow] : null;
-  }
-
-  private areaOf(seat: Seat): string | null {
-    return seatZone(seat.uid, this.seats, this.layout.areaTiles, this.layout.cols);
-  }
-}
-
-/** What one agent's character must show. */
-interface ExpectedAgent {
-  /** The palette, or null for an agent the server sent none for. */
-  palette: number | null;
-  /** The sheets it may be drawn from: its palette's, or the current client's pick until it took one. */
-  sheets: Set<string>;
-  /** Its hue shift, or null for any hue shift the current client gives a repeated palette. */
-  hueShift: number | null;
-  /**
-   * The seats it may sit on: the current client's choice when it joined,
-   * then the one it took. Null for an agent that joined with every seat taken.
-   */
-  seats: Set<string> | null;
-  animation: string;
-}
-
-/** The agents the office must draw, followed through the scenario. */
-class ExpectedAgents {
-  private readonly agents = new Map<number, ExpectedAgent>();
-
-  constructor(
-    private readonly agentSheets: string[],
-    private readonly rules: SeatRules,
-  ) {}
-
-  join(id: number, look: Message, seats: Set<string> | null, animation: string): void {
-    const palette = look.palette as number;
-    this.agents.set(id, {
-      palette,
-      sheets: new Set([this.agentSheets[palette % this.agentSheets.length]]),
-      hueShift: (look.hueShift as number | undefined) ?? 0,
-      seats,
-      animation,
-    });
-  }
-
-  /**
-   * An agent the server sent no palette for, drawn as the current client
-   * picks one: a palette the fewest characters have, hue-shifted only once
-   * every palette is taken.
-   */
-  joinWithoutPalette(id: number, seats: Set<string>, animation: string): void {
-    const counts = this.agentSheets.map(() => 0);
-    for (const agent of this.agents.values()) {
-      if (agent.palette !== null) counts[agent.palette % counts.length]++;
-    }
-    const fewest = Math.min(...counts);
-    this.agents.set(id, {
-      palette: null,
-      sheets: new Set(this.agentSheets.filter((_, palette) => counts[palette] === fewest)),
-      hueShift: fewest === 0 ? 0 : null,
-      seats,
-      animation,
-    });
-  }
-
-  leave(id: number): void {
-    this.agents.delete(id);
-  }
-
-  play(id: number, animation: string): void {
-    this.agents.get(id)!.animation = animation;
-  }
-
-  ids(): number[] {
-    return [...this.agents.keys()];
-  }
-
-  /** The seats of the agents already settled. */
-  takenSeats(): Set<string> {
-    return new Set(
-      [...this.agents.values()].flatMap((a) => (a.seats?.size === 1 ? [...a.seats] : [])),
-    );
-  }
-
-  /** Pins each agent to the seat and the look it took. */
-  settle(state: LiveState): void {
-    for (const ch of state.characters) {
-      const agent = this.agents.get(ch.id);
-      if (!agent) continue;
-      if (agent.seats && ch.seat) agent.seats = new Set([ch.seat]);
-      if (agent.palette === null && agent.sheets.has(ch.sheet)) {
-        agent.palette = this.agentSheets.indexOf(ch.sheet);
-        agent.sheets = new Set([ch.sheet]);
-        agent.hueShift = ch.hueShift;
-      }
-    }
-  }
-
-  mismatches(state: LiveState, label: string): string[] {
-    const failures: string[] = [];
-    const drawn = state.characters.map((c) => c.id);
-    const twice = drawn.filter((id, i) => drawn.indexOf(id) !== i);
-    if (twice.length > 0) failures.push(`${label}: ${twice.join(', ')} drawn twice`);
-    const seats = state.characters.flatMap((c) => (c.seat ? [c.seat] : []));
-    const shared = seats.filter((seat, i) => seats.indexOf(seat) !== i);
-    if (shared.length > 0) failures.push(`${label}: seats ${shared.join(', ')} taken twice`);
-    for (const id of drawn) {
-      if (!this.agents.has(id))
-        failures.push(`${label}: ${id} drawn, the server has no such agent here`);
-    }
-    for (const [id, agent] of this.agents) {
-      const ch = state.characters.find((c) => c.id === id);
-      if (!ch) {
-        failures.push(`${label}: ${id} is not drawn`);
-        continue;
-      }
-      const hueShiftMatches =
-        agent.hueShift === null
-          ? ch.hueShift >= HUE_SHIFT_MIN_DEG &&
-            ch.hueShift < HUE_SHIFT_MIN_DEG + HUE_SHIFT_RANGE_DEG
-          : ch.hueShift === agent.hueShift;
-      if (!agent.sheets.has(ch.sheet) || !hueShiftMatches) {
-        failures.push(
-          `${label}: ${id} drawn from ${ch.sheet} at hue ${ch.hueShift}, expected one of ${[...agent.sheets].join(', ')} at ${agent.hueShift ?? 'a repeat hue shift'}`,
-        );
-      }
-      if (ch.animation !== agent.animation) {
-        failures.push(`${label}: ${id} plays ${ch.animation}, expected ${agent.animation}`);
-      }
-      failures.push(...this.placementMismatches(id, agent, ch, label));
-    }
-    return failures;
-  }
-
-  private placementMismatches(
-    id: number,
-    agent: ExpectedAgent,
-    ch: LiveCharacter,
-    label: string,
-  ): string[] {
-    if (!agent.seats) {
-      if (ch.seat !== null || !this.rules.isStandingTile(ch.tile)) {
-        return [
-          `${label}: ${id} on seat ${ch.seat} at ${ch.tile}, expected standing on a walkable tile`,
-        ];
-      }
-      return [];
-    }
-    if (!ch.seat || !agent.seats.has(ch.seat)) {
-      return [`${label}: ${id} on seat ${ch.seat}, expected one of ${[...agent.seats].join(', ')}`];
-    }
-    const tile = this.rules.tileOf(ch.seat);
-    if (JSON.stringify(ch.tile) !== JSON.stringify(tile)) {
-      return [`${label}: ${id} on tile ${ch.tile}, its seat ${ch.seat} is on ${tile}`];
-    }
-    return [];
   }
 }

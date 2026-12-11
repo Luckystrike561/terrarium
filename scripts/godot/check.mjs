@@ -32,14 +32,10 @@ import {
 } from '../../webview-ui/src/office/projection.js';
 import { checkAnimations, checkSeats, checkWalk, withDistinctSeatHeights } from './castCheck.js';
 import { everyFurnitureLayout } from './everyFurnitureLayout.mjs';
-import {
-  checkLiveState,
-  OmpSessions,
-  planLiveOffice,
-  prepareLiveHome,
-  TransportProxy,
-} from './liveCheck.js';
+import { checkLiveState, planLiveOffice, prepareLiveHome } from './liveCheck.js';
 import { loadReferenceOffice } from './officeReference.js';
+import { OmpSessions } from './ompSessions.js';
+import { TransportProxy } from './transportProxy.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 const DIST_ROOT = path.join(REPO_ROOT, 'dist');
