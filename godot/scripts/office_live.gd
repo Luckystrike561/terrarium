@@ -6,8 +6,8 @@ extends Node
 ## client seats an agent that joins, plays what its agent is doing (typing
 ## or reading by its tool while active, resting once done, a raised hand
 ## while waiting for input, a held-up form on a permission request) and
-## despawns when its agent leaves. A connection that comes back replaces
-## the roster, so the characters of agents gone meanwhile despawn and no
+## despawns when its agent leaves. A transport that reopens brings the whole
+## roster again, so the characters of agents gone meanwhile despawn and no
 ## agent is drawn twice. Agents of other floors are held but not drawn: this
 ## client draws the first floor only.
 
@@ -30,8 +30,8 @@ const HUE_SHIFT_MIN_DEG := 45
 const HUE_SHIFT_RANGE_DEG := 271
 
 var roster := AgentRoster.new()
-## Agent id → its character, for every agent of this floor.
-var characters: Dictionary[int, AgentCharacter] = {}
+## Agent id → its placement, for every agent of this floor.
+var placements: Dictionary[int, Placement] = {}
 
 var _cast: OfficeCast
 var _seating: AgentSeating
@@ -41,10 +41,10 @@ var _sheets_requested: Dictionary[String, bool] = {}
 var _is_dirty := false
 
 
-## An agent's character: the look and the place it took when its agent
-## joined, in the order agents join, as the current client takes them, and
-## its sprite once its sheet is fetched.
-class AgentCharacter:
+## Where an agent's character is and what it is drawn from, taken when the
+## agent joins, in the order agents join, as the current client takes them,
+## and the character itself once its sheet is fetched.
+class Placement:
 	var look: OfficeCast.Look
 	## The palette the look comes from.
 	var palette: int
@@ -52,7 +52,7 @@ class AgentCharacter:
 	var seat: OfficeSeats.Seat
 	var tile: Vector2i
 	## Null until its sheet is fetched.
-	var sprite: OfficeCharacter
+	var character: OfficeCharacter
 
 
 func _init(feed: OfficeFeed) -> void:
@@ -83,74 +83,74 @@ func _on_message(message: Dictionary) -> void:
 
 
 func _sync() -> void:
-	for id: int in characters.keys():
+	for id: int in placements.keys():
 		var agent: AgentRoster.Agent = roster.agents.get(id)
-		if agent == null or not _is_drawn_here(agent) or not _still_shows(agent, characters[id]):
+		if agent == null or not _is_drawn_here(agent) or not _still_shows(agent, placements[id]):
 			_despawn(id)
 	var taken_seat_ids := {}
-	for character in characters.values():
-		if character.seat != null:
-			taken_seat_ids[character.seat.id] = true
+	for placement in placements.values():
+		if placement.seat != null:
+			taken_seat_ids[placement.seat.id] = true
 	for agent in roster.agents.values():
 		if not _is_drawn_here(agent):
 			continue
-		if not characters.has(agent.id):
-			var placed := _place(agent, taken_seat_ids)
-			if placed == null:
+		if not placements.has(agent.id):
+			var placement := _place(agent, taken_seat_ids)
+			if placement == null:
 				continue
-			characters[agent.id] = placed
-		_update_sprite(agent, characters[agent.id])
+			placements[agent.id] = placement
+		_draw_character(agent, placements[agent.id])
 
 
-## A character for `agent`, on the seat the current client would give it
+## The placement of `agent`, on the seat the current client would give it
 ## or, with every seat in `taken_seat_ids`, on a walkable tile. Null when
 ## the floor has neither or the manifest no agent sheet.
-func _place(agent: AgentRoster.Agent, taken_seat_ids: Dictionary) -> AgentCharacter:
+func _place(agent: AgentRoster.Agent, taken_seat_ids: Dictionary) -> Placement:
 	if _agent_sheet_ids.is_empty():
 		return null
-	var character := AgentCharacter.new()
+	var placement := Placement.new()
 	var hue_shift := agent.hue_shift
-	character.palette = agent.palette
+	placement.palette = agent.palette
 	if agent.palette < 0:
 		var picked := _pick_palette()
-		character.palette = picked.x
+		placement.palette = picked.x
 		hue_shift = picked.y
-	character.look = OfficeCast.Look.new(_agent_sheet_ids[character.palette % _agent_sheet_ids.size()], hue_shift)
+	placement.look = OfficeCast.Look.new(_agent_sheet_ids[placement.palette % _agent_sheet_ids.size()], hue_shift)
 	var areas: PackedStringArray = roster.area_mappings.get(agent.folder_name, PackedStringArray())
-	character.seat = _seating.pick_seat(agent.seat_id, areas, taken_seat_ids)
-	if character.seat != null:
-		taken_seat_ids[character.seat.id] = true
-		character.tile = character.seat.tile
-		return character
+	placement.seat = _seating.pick_seat(agent.seat_id, areas, taken_seat_ids)
+	if placement.seat != null:
+		taken_seat_ids[placement.seat.id] = true
+		placement.tile = placement.seat.tile
+		return placement
 	var tile: Variant = _seating.pick_tile()
 	if tile == null:
 		return null
-	character.tile = tile
-	return character
+	placement.tile = tile
+	return placement
 
 
-## Draws `character` playing what `agent` does, once its sheet is fetched.
-func _update_sprite(agent: AgentRoster.Agent, character: AgentCharacter) -> void:
-	var animation := _animation_of(agent, character.seat != null)
-	if character.sprite != null:
-		if character.sprite.animator.animation_name != animation:
-			character.sprite.play(animation)
+## Draws the character of `placement` playing what `agent` does, once its sheet is fetched.
+func _draw_character(agent: AgentRoster.Agent, placement: Placement) -> void:
+	var animation := _animation_of(agent, placement.seat != null)
+	if placement.character != null:
+		if placement.character.animator.animation_name != animation:
+			placement.character.play(animation)
 		return
-	if not _cast.has_sheet(character.look.sheet_id):
-		_request_sheet(character.look.sheet_id)
+	if not _cast.has_sheet(placement.look.sheet_id):
+		_request_sheet(placement.look.sheet_id)
 		return
 	var id := str(agent.id)
-	if character.seat != null:
-		character.sprite = _cast.add_seated(id, character.look, character.seat.tile, animation)
+	if placement.seat != null:
+		placement.character = _cast.add_seated(id, placement.look, placement.seat.tile, animation)
 	else:
-		character.sprite = _cast.add_standing(id, character.look, character.tile, STANDING_FACING, animation)
+		placement.character = _cast.add_standing(id, placement.look, placement.tile, STANDING_FACING, animation)
 
 
 func _despawn(id: int) -> void:
-	var sprite := characters[id].sprite
-	if sprite != null and _cast.characters.get(str(id)) == sprite:
+	var character := placements[id].character
+	if character != null and _cast.characters.get(str(id)) == character:
 		_cast.remove(str(id))
-	characters.erase(id)
+	placements.erase(id)
 
 
 func _request_sheet(sheet_id: String) -> void:
@@ -161,12 +161,12 @@ func _request_sheet(sheet_id: String) -> void:
 	_is_dirty = true
 
 
-## Whether `character` still shows `agent`: its sprite, once drawn, still in
-## the cast, in the palette and hue the server gives the agent.
-func _still_shows(agent: AgentRoster.Agent, character: AgentCharacter) -> bool:
-	if character.sprite != null and _cast.characters.get(str(agent.id)) != character.sprite:
+## Whether `placement` still shows `agent`: its character, once drawn, still
+## in the cast, in the palette and hue shift the server gives the agent.
+func _still_shows(agent: AgentRoster.Agent, placement: Placement) -> bool:
+	if placement.character != null and _cast.characters.get(str(agent.id)) != placement.character:
 		return false
-	return agent.palette < 0 or (agent.palette == character.palette and agent.hue_shift == character.look.hue_shift)
+	return agent.palette < 0 or (agent.palette == placement.palette and agent.hue_shift == placement.look.hue_shift)
 
 
 func _animation_of(agent: AgentRoster.Agent, seated: bool) -> String:
@@ -188,9 +188,9 @@ func _animation_of(agent: AgentRoster.Agent, seated: bool) -> String:
 func _pick_palette() -> Vector2i:
 	var counts := PackedInt32Array()
 	counts.resize(_agent_sheet_ids.size())
-	for character in characters.values():
-		if character.palette < counts.size():
-			counts[character.palette] += 1
+	for placement in placements.values():
+		if placement.palette < counts.size():
+			counts[placement.palette] += 1
 	var fewest := counts[0]
 	for count in counts:
 		fewest = mini(fewest, count)

@@ -149,7 +149,7 @@ site/                                GitHub Pages website source (index.html tem
 
 godot/                               Godot 4 client (office, characters and live agents), web export served at /godot/
   project.godot, export_presets.cfg  Pixel-art rendering settings, the single-threaded Web preset
-  scenes/, scripts/                  office.tscn + office.gd (load, first frame), office_feed.gd (/ws held open, reconnect, resync), office_assets.gd,
+  scenes/, scripts/                  office.tscn + office.gd (load, first frame), office_feed.gd (/ws transport held open, reopened with backoff), office_assets.gd,
                                      server_origin.gd, office_manifest.gd, office_layout.gd, tile_grid.gd, office_map.gd, office_camera.gd,
                                      office_seats.gd, office_cast.gd + office_character.gd + character_animator.gd (characters),
                                      office_live.gd + agent_roster.gd + agent_seating.gd (live agents drawn as characters),

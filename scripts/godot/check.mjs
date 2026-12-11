@@ -37,7 +37,7 @@ import {
   OmpSessions,
   planLiveOffice,
   prepareLiveHome,
-  SocketProxy,
+  TransportProxy,
 } from './liveCheck.js';
 import { loadReferenceOffice } from './officeReference.js';
 
@@ -640,7 +640,7 @@ async function checkLive(browser) {
   return withServer(
     plan.layout,
     async (url, home) => {
-      const proxy = new SocketProxy();
+      const proxy = new TransportProxy();
       const office = await openOffice(browser, url, {
         throttled: false,
         prepare: (page) => proxy.attach(page),

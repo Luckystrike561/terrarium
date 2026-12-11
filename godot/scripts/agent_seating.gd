@@ -87,9 +87,9 @@ func _pick_by_area(free_seats: Array[OfficeSeats.Seat], areas: PackedStringArray
 	var in_areas := free_seats.filter(func(seat: OfficeSeats.Seat) -> bool: return _layout.area_at(seat.tile) in areas)
 	if not in_areas.is_empty():
 		return in_areas.pick_random()
-	var unzoned := free_seats.filter(func(seat: OfficeSeats.Seat) -> bool: return _layout.area_at(seat.tile).is_empty())
-	if not unzoned.is_empty():
-		return unzoned.pick_random()
+	var outside_areas := free_seats.filter(func(seat: OfficeSeats.Seat) -> bool: return _layout.area_at(seat.tile).is_empty())
+	if not outside_areas.is_empty():
+		return outside_areas.pick_random()
 	return free_seats.pick_random()
 
 
@@ -112,15 +112,15 @@ func _cto_office_tiles(grid: TileGrid) -> Dictionary:
 	var types: Dictionary[String, String] = {}
 	for item in _layout.furniture:
 		types[item.uid] = item.type
-	var chair: OfficeSeats.Seat = null
+	var cto_seat: OfficeSeats.Seat = null
 	for seat in _seats.list():
 		if types.get(seat.id.get_slice(":", 0), "").begins_with(CTO_CHAIR_PREFIX):
-			chair = seat
+			cto_seat = seat
 			break
-	if chair == null:
+	if cto_seat == null:
 		return {}
-	var room := {chair.tile: true}
-	var queue: Array[Vector2i] = [chair.tile]
+	var room := {cto_seat.tile: true}
+	var queue: Array[Vector2i] = [cto_seat.tile]
 	while not queue.is_empty():
 		var tile: Vector2i = queue.pop_front()
 		for step in NEIGHBOUR_STEPS:

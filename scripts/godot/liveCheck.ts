@@ -6,7 +6,7 @@
  * server message reached the page, sends frames of its own and can cut the
  * page off while the server goes on. The client must draw a server change
  * within LATENCY_BUDGET_MS, ignore malformed and stale frames, come back
- * from a dropped connection with the server's agents and no others, drop an
+ * from a dropped transport with the server's agents and no others, drop an
  * agent the server drops, seat every agent where the current client's rule
  * allows and play what the agent is doing, and draw exactly that, pixel for
  * pixel the current client's frames.
@@ -52,14 +52,18 @@ const AREA_FOLDER = 'alpha';
 const SAVED_FOLDER = 'saved';
 const LATE_FOLDER = 'gamma';
 /**
- * Agents the server never reports: one on another floor, and on this floor
- * enough to take every seat left and STANDING_GHOSTS more, the first of
- * them hue-shifted.
+ * Agents the server never reports: one it sends no palette for, one on
+ * another floor, and on this floor enough to take every seat left and
+ * STANDING_GHOSTS more, the first of them hue-shifted.
  */
+const UNPAINTED_AGENT = { id: 899, machineId: 'local' };
 const OTHER_FLOOR_AGENT = { id: 900, machineId: 'another-floor', palette: 0, hueShift: 0 };
 const FIRST_GHOST_ID = 901;
 const STANDING_GHOSTS = 2;
 const GHOST_HUE_SHIFT = 120;
+/** The current client's hue shifts for a palette handed out again: from HUE_SHIFT_MIN_DEG, HUE_SHIFT_RANGE_DEG of them. */
+const HUE_SHIFT_MIN_DEG = 45;
+const HUE_SHIFT_RANGE_DEG = 271;
 const READING_TOOL = 'read';
 const TYPING_TOOL = 'bash';
 const TYPING = 'typing';
@@ -103,7 +107,7 @@ export interface LiveOfficePlan {
 
 export interface LiveCheck {
   page: Page;
-  proxy: SocketProxy;
+  proxy: TransportProxy;
   sessions: OmpSessions;
   manifest: OfficeManifest;
   plan: LiveOfficePlan;
@@ -202,6 +206,24 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
   );
 
   failures.push(...(await checkMalformedFrames(check, savedAgent, areaAgent)));
+
+  proxy.send([
+    JSON.stringify({ type: 'agentCreated', folderName: 'unpainted', ...UNPAINTED_AGENT }),
+  ]);
+  const unpaintedAt = Date.now();
+  expected.joinWithoutPalette(
+    UNPAINTED_AGENT.id,
+    rules.allowed(undefined, [], expected.takenSeats()),
+    TYPING,
+  );
+  failures.push(
+    ...(await expectChange(
+      check,
+      expected,
+      { message: { type: 'agentCreated' }, deliveredAt: unpaintedAt },
+      'an agent the server sent no palette for',
+    )),
+  );
 
   const ghostSeats = rules.allowedInTurn(
     expected.takenSeats(),
@@ -376,7 +398,7 @@ async function checkResync(
 ): Promise<string[]> {
   const { page, proxy, sessions } = check;
   const before = await readLive(page);
-  const connections = proxy.connections;
+  const opens = proxy.opens;
   const since = proxy.frames.length;
   const droppedAt = Date.now();
   proxy.drop();
@@ -410,7 +432,7 @@ async function checkResync(
     );
     expected.settle(state);
     console.log(
-      `[godot:check] live: cut off for ${Math.round((restoredAt - droppedAt) / 1000)} s, ${missed} server messages missed, resynchronised ${at - restoredAt} ms after the server was back, new connections: ${proxy.connections - connections}`,
+      `[godot:check] live: cut off for ${Math.round((restoredAt - droppedAt) / 1000)} s, ${missed} server messages missed, resynchronised ${at - restoredAt} ms after the server was back, transport reopened ${proxy.opens - opens} time(s)`,
     );
     return [];
   } catch {
@@ -528,13 +550,14 @@ async function waitForLive(
 }
 
 /**
- * The page's /ws, run through the check: every frame forwarded both ways,
- * each server message noted with when it reached the page.
+ * The page's transport to /ws, run through the check: every frame forwarded
+ * both ways, each server message noted with when it reached the page.
  */
-export class SocketProxy {
-  /** Every server message seen, on every connection, in order. */
+export class TransportProxy {
+  /** Every server message seen, each time the transport opened, in order. */
   readonly frames: ServerFrame[] = [];
-  connections = 0;
+  /** How many times the page's transport opened through to the server. */
+  opens = 0;
   private page: WebSocketRoute | null = null;
   private upstream: WebSocketRoute | null = null;
   private isRefusing = false;
@@ -545,11 +568,11 @@ export class SocketProxy {
 
   /** Sends `frames` to the page as if the server had. */
   send(frames: Array<string | Buffer>): void {
-    if (!this.page) throw new Error('the page is not connected');
+    if (!this.page) throw new Error('the page is cut off');
     for (const frame of frames) this.page.send(frame);
   }
 
-  /** Cuts the page off and refuses its new connections, while the server side stays open to see what it misses. */
+  /** Cuts the page off and refuses to reopen its transport, while the server side stays open to see what it misses. */
   drop(): void {
     this.isRefusing = true;
     const page = this.page;
@@ -557,7 +580,7 @@ export class SocketProxy {
     page?.close({ code: DROP_CLOSE_CODE, reason: 'dropped by godot:check' });
   }
 
-  /** Lets the page's next connection through. */
+  /** Lets the page's next transport through. */
   restore(): void {
     this.isRefusing = false;
   }
@@ -581,7 +604,7 @@ export class SocketProxy {
       return;
     }
     this.upstream?.close();
-    this.connections++;
+    this.opens++;
     const upstream = ws.connectToServer();
     this.page = ws;
     this.upstream = upstream;
@@ -696,24 +719,25 @@ class SeatRules {
       if (!this.lounge.has(saved) || freeDesks.length === 0) return new Set([saved]);
     }
     const pool = freeDesks.length > 0 ? freeDesks : freeLounge;
-    const inAreas = pool.filter((s) => areas.includes(this.zone(s) ?? ''));
-    const unzoned = pool.filter((s) => this.zone(s) === null);
-    const picks = inAreas.length > 0 ? inAreas : unzoned.length > 0 ? unzoned : pool;
+    const inAreas = pool.filter((s) => areas.includes(this.areaOf(s) ?? ''));
+    const outsideAreas = pool.filter((s) => this.areaOf(s) === null);
+    const picks = inAreas.length > 0 ? inAreas : outsideAreas.length > 0 ? outsideAreas : pool;
     return new Set(picks.map((s) => s.uid));
   }
 
   /**
    * The seats the current client may give each of `count` agents of no area
    * joining one after the other while `taken` are held: the free seats of the
-   * class it has reached, desks before lounge seats and unzoned before zoned,
+   * class it has reached, desks before lounge seats and outside areas before in one,
    * then null for an agent no seat is left for.
    */
   allowedInTurn(taken: Set<string>, count: number): Array<Set<string> | null> {
     const free = this.agentSeats().filter((s) => !taken.has(s.uid));
     const classes = [false, true].flatMap((isLounge) =>
-      [true, false].map((isUnzoned) =>
+      [true, false].map((isOutsideAreas) =>
         free.filter(
-          (s) => this.lounge.has(s.uid) === isLounge && (this.zone(s) === null) === isUnzoned,
+          (s) =>
+            this.lounge.has(s.uid) === isLounge && (this.areaOf(s) === null) === isOutsideAreas,
         ),
       ),
     );
@@ -731,15 +755,19 @@ class SeatRules {
     return seat ? [seat.seatCol, seat.seatRow] : null;
   }
 
-  private zone(seat: Seat): string | null {
+  private areaOf(seat: Seat): string | null {
     return seatZone(seat.uid, this.seats, this.layout.areaTiles, this.layout.cols);
   }
 }
 
 /** What one agent's character must show. */
 interface ExpectedAgent {
-  palette: number;
-  hueShift: number;
+  /** The palette, or null for an agent the server sent none for. */
+  palette: number | null;
+  /** The sheets it may be drawn from: its palette's, or the current client's pick until it took one. */
+  sheets: Set<string>;
+  /** Its hue shift, or null for any hue shift the current client gives a repeated palette. */
+  hueShift: number | null;
   /**
    * The seats it may sit on: the current client's choice when it joined,
    * then the one it took. Null for an agent that joined with every seat taken.
@@ -758,9 +786,31 @@ class ExpectedAgents {
   ) {}
 
   join(id: number, look: Message, seats: Set<string> | null, animation: string): void {
+    const palette = look.palette as number;
     this.agents.set(id, {
-      palette: look.palette as number,
+      palette,
+      sheets: new Set([this.agentSheets[palette % this.agentSheets.length]]),
       hueShift: (look.hueShift as number | undefined) ?? 0,
+      seats,
+      animation,
+    });
+  }
+
+  /**
+   * An agent the server sent no palette for, drawn as the current client
+   * picks one: a palette the fewest characters have, hue-shifted only once
+   * every palette is taken.
+   */
+  joinWithoutPalette(id: number, seats: Set<string>, animation: string): void {
+    const counts = this.agentSheets.map(() => 0);
+    for (const agent of this.agents.values()) {
+      if (agent.palette !== null) counts[agent.palette % counts.length]++;
+    }
+    const fewest = Math.min(...counts);
+    this.agents.set(id, {
+      palette: null,
+      sheets: new Set(this.agentSheets.filter((_, palette) => counts[palette] === fewest)),
+      hueShift: fewest === 0 ? 0 : null,
       seats,
       animation,
     });
@@ -785,11 +835,17 @@ class ExpectedAgents {
     );
   }
 
-  /** Pins each agent to the seat it took. */
+  /** Pins each agent to the seat and the look it took. */
   settle(state: LiveState): void {
     for (const ch of state.characters) {
       const agent = this.agents.get(ch.id);
-      if (agent?.seats && ch.seat) agent.seats = new Set([ch.seat]);
+      if (!agent) continue;
+      if (agent.seats && ch.seat) agent.seats = new Set([ch.seat]);
+      if (agent.palette === null && agent.sheets.has(ch.sheet)) {
+        agent.palette = this.agentSheets.indexOf(ch.sheet);
+        agent.sheets = new Set([ch.sheet]);
+        agent.hueShift = ch.hueShift;
+      }
     }
   }
 
@@ -811,10 +867,14 @@ class ExpectedAgents {
         failures.push(`${label}: ${id} is not drawn`);
         continue;
       }
-      const sheet = this.agentSheets[agent.palette % this.agentSheets.length];
-      if (ch.sheet !== sheet || ch.hueShift !== agent.hueShift) {
+      const hueShiftMatches =
+        agent.hueShift === null
+          ? ch.hueShift >= HUE_SHIFT_MIN_DEG &&
+            ch.hueShift < HUE_SHIFT_MIN_DEG + HUE_SHIFT_RANGE_DEG
+          : ch.hueShift === agent.hueShift;
+      if (!agent.sheets.has(ch.sheet) || !hueShiftMatches) {
         failures.push(
-          `${label}: ${id} drawn from ${ch.sheet} at hue ${ch.hueShift}, expected ${sheet} at ${agent.hueShift}`,
+          `${label}: ${id} drawn from ${ch.sheet} at hue ${ch.hueShift}, expected one of ${[...agent.sheets].join(', ')} at ${agent.hueShift ?? 'a repeat hue shift'}`,
         );
       }
       if (ch.animation !== agent.animation) {

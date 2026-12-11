@@ -24,20 +24,20 @@ func _publish() -> void:
 	await RenderingServer.frame_post_draw
 	_is_publishing = false
 	var characters := []
-	for id in _live.characters:
-		var character := _live.characters[id]
-		if character.sprite == null:
+	for id in _live.placements:
+		var placement := _live.placements[id]
+		if placement.character == null:
 			continue
 		var seat_id: Variant = null
-		if character.seat != null:
-			seat_id = character.seat.id
+		if placement.seat != null:
+			seat_id = placement.seat.id
 		characters.append({
 			"id": id,
-			"sheet": character.look.sheet_id,
-			"hueShift": character.look.hue_shift,
+			"sheet": placement.look.sheet_id,
+			"hueShift": placement.look.hue_shift,
 			"seat": seat_id,
-			"tile": [character.sprite.tile.x, character.sprite.tile.y],
-			"animation": character.sprite.animator.animation_name,
+			"tile": [placement.character.tile.x, placement.character.tile.y],
+			"animation": placement.character.animator.animation_name,
 		})
 	var state := {"snapshots": _live.roster.snapshots, "characters": characters}
 	JavaScriptBridge.eval("window.%s = %s" % [STATE_HOOK, JSON.stringify(state)])

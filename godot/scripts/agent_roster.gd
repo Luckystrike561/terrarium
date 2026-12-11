@@ -4,10 +4,10 @@ extends RefCounted
 ## The agents as the runtime last reported them over the protocol: who is in
 ## the office, on which floor, with which palette and saved seat, and what
 ## each is doing, read as the current client reads it. existingAgents is the
-## whole set, sent on every connection, so it replaces the roster, and the
-## activity of an agent it keeps starts over from the replay the server sends
-## after it. A message that is not well formed, or that is about an agent the
-## roster does not hold, changes nothing.
+## whole set, sent each time the transport opens, so it replaces the roster,
+## and the activity of an agent it keeps starts over from the replay the
+## server sends after it. A message that is not well formed, or that is about
+## an agent the roster does not hold, changes nothing.
 
 ## What an agent waits on the human for, as the current client's CTO queue
 ## keeps it: one reason at a time, a permission request outranking waiting
