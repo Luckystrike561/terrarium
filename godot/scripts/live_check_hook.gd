@@ -4,7 +4,7 @@ extends RefCounted
 ## The web export check's view of the live office: once the frame showing a
 ## roster or overlay change is drawn, how many snapshots the roster took,
 ## every agent's character on screen with its status badge and speech
-## bubble, the agent hovered with its activity label, and the quota jars
+## bubble, the agent hovered with its label, and the quota jars
 ## with the readout of the one hovered, published as STATE_HOOK. Geometry is
 ## in frame px.
 
@@ -57,7 +57,7 @@ func _characters() -> Array:
 			"seat": seat_id,
 			"tile": [placement.character.tile.x, placement.character.tile.y],
 			"animation": placement.character.animator.animation_name,
-			"badge": OfficeOverlays.BADGE_SPRITES[OfficeOverlays.badge_of(agent)] if _overlays.has_art() else null,
+			"badge": OfficeOverlays.badge_of(agent) if _overlays.has_art() else null,
 			"bubble": _bubble(agent),
 		})
 	return characters

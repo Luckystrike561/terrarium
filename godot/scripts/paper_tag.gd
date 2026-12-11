@@ -1,7 +1,7 @@
 class_name PaperTag
 extends RefCounted
 
-## The current client's paper tag, the card its activity labels and quota
+## The current client's paper tag, the card its agent labels and quota
 ## readouts are written on, drawn in frame px: paper in an ink border with a
 ## hard shadow, and lines of the pixel font on it. The font draws one of its
 ## pixels per frame pixel only at FONT_SIZE_PX, so every line uses that size,

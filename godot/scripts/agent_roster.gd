@@ -17,7 +17,7 @@ enum Wait { NONE, PERMISSION_REQUEST, WAITING_FOR_INPUT }
 ## The speech bubble over an agent: a permission request's, which stays
 ## until resolved, or a turn end's, which runs down on its own unless the
 ## agent waits for input.
-enum Bubble { NONE, PERMISSION, WAITING }
+enum Bubble { NONE, PERMISSION, TURN_END }
 
 const LOCAL_MACHINE_ID := "local"
 ## How long a turn end's bubble stays, as the current client keeps it.
@@ -168,7 +168,7 @@ func apply(message: Dictionary) -> bool:
 func advance(seconds: float) -> bool:
 	var has_run := false
 	for agent in agents.values():
-		if agent.bubble != Bubble.WAITING:
+		if agent.bubble != Bubble.TURN_END:
 			continue
 		if agent.is_awaiting_input and agent.wait == Wait.WAITING_FOR_INPUT:
 			continue
@@ -278,7 +278,7 @@ func _set_status(message: Dictionary) -> bool:
 		_join(agent, Wait.WAITING_FOR_INPUT)
 	else:
 		_leave(agent, Wait.WAITING_FOR_INPUT)
-	agent.bubble = Bubble.WAITING
+	agent.bubble = Bubble.TURN_END
 	agent.is_awaiting_input = awaiting_input
 	agent.bubble_timer_sec = WAITING_BUBBLE_DURATION_SEC
 	return true

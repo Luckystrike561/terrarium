@@ -7,7 +7,7 @@ extends CanvasLayer
 ## its status badge and, when one is up, its speech bubble, drawn from the
 ## current client's sprites at its offsets from the character and scaled
 ## with the office, whole zoom by whole zoom. Hovering a character shows its
-## activity label, and the quota meters stand as coffee-bean jars on the
+## label, and the quota meters stand as coffee-bean jars on the
 ## coffee machine, both on paper tags in the current client's pixel font at
 ## one size whatever the zoom.
 
@@ -16,18 +16,17 @@ signal changed
 
 ## Over the office, which draws in the default layer 0.
 const LAYER := 1
-const BADGE_SPRITES: Dictionary[String, String] = {
-	"permission": "status-permission",
-	"working": "status-working",
-	"waitingInput": "status-waiting-input",
-	"done": "status-done",
-	"idle": "status-idle",
-}
+const PERMISSION_BADGE_SPRITE := "status-permission"
+const ACTIVE_BADGE_SPRITE := "status-working"
+const WAITING_FOR_INPUT_BADGE_SPRITE := "status-waiting-input"
+const DONE_BADGE_SPRITE := "status-done"
+## A turn end's bubble ran out: the current client's resting badge.
+const RESTING_BADGE_SPRITE := "status-idle"
 const PERMISSION_BUBBLE_SPRITE := "bubble-permission"
-const WAITING_BUBBLE_SPRITE := "bubble-waiting"
+const TURN_END_BUBBLE_SPRITE := "bubble-waiting"
 ## The current client's offsets, in iso px: a bubble's bottom over the
 ## floor point under a character, its badge's centre beside the head, both
-## dropped for a seated character, and the activity label over the point.
+## dropped for a seated character, and its label's tag over the point.
 const BUBBLE_VERTICAL_OFFSET_PX := 36
 const BUBBLE_SITTING_OFFSET_PX := 7
 const BUBBLE_FADE_DURATION_SEC := 0.5
@@ -133,15 +132,15 @@ func has_art() -> bool:
 	return not _textures.is_empty()
 
 
-## The status badge `agent` shows, as the current client picks it: one of BADGE_SPRITES' keys.
+## The sprite of the status badge `agent` shows, as the current client picks it.
 static func badge_of(agent: AgentRoster.Agent) -> String:
 	if agent.bubble == AgentRoster.Bubble.PERMISSION:
-		return "permission"
+		return PERMISSION_BADGE_SPRITE
 	if agent.is_active:
-		return "working"
-	if agent.bubble == AgentRoster.Bubble.WAITING:
-		return "waitingInput" if agent.is_awaiting_input else "done"
-	return "idle"
+		return ACTIVE_BADGE_SPRITE
+	if agent.bubble == AgentRoster.Bubble.TURN_END:
+		return WAITING_FOR_INPUT_BADGE_SPRITE if agent.is_awaiting_input else DONE_BADGE_SPRITE
+	return RESTING_BADGE_SPRITE
 
 
 ## The sprite of the bubble over `agent`, or "" for none: waiting for input shows none.
@@ -149,14 +148,14 @@ static func bubble_of(agent: AgentRoster.Agent) -> String:
 	match agent.bubble:
 		AgentRoster.Bubble.PERMISSION:
 			return PERMISSION_BUBBLE_SPRITE
-		AgentRoster.Bubble.WAITING:
-			return "" if agent.is_awaiting_input else WAITING_BUBBLE_SPRITE
+		AgentRoster.Bubble.TURN_END:
+			return "" if agent.is_awaiting_input else TURN_END_BUBBLE_SPRITE
 	return ""
 
 
 ## A turn end's bubble fades out over its last BUBBLE_FADE_DURATION_SEC.
 static func bubble_alpha(agent: AgentRoster.Agent) -> float:
-	if agent.bubble == AgentRoster.Bubble.WAITING and agent.bubble_timer_sec < BUBBLE_FADE_DURATION_SEC:
+	if agent.bubble == AgentRoster.Bubble.TURN_END and agent.bubble_timer_sec < BUBBLE_FADE_DURATION_SEC:
 		return agent.bubble_timer_sec / BUBBLE_FADE_DURATION_SEC
 	return 1.0
 
@@ -197,7 +196,7 @@ func _draw_bubbles_and_badges() -> void:
 			if bubble != null:
 				bubble.modulate.a = bubble_alpha(agent)
 				bubble.position = _bubble_origin(character, bubble.texture.get_size())
-			var badge := _show_sprite(_badge_sprites, _badges, id, BADGE_SPRITES[badge_of(agent)])
+			var badge := _show_sprite(_badge_sprites, _badges, id, badge_of(agent))
 			badge.position = _badge_origin(character, badge.texture.get_size())
 	for sprites in [_bubble_sprites, _badge_sprites]:
 		for id: int in sprites.keys():

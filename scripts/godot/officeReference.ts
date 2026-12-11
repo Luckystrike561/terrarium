@@ -92,7 +92,7 @@ export interface Raster {
 /** A character's speech bubble and status badge, as the current client picks and places them. */
 export interface ReferenceOverlay {
   seated: boolean;
-  badge: SpriteData | null;
+  badge: SpriteData;
   bubble: SpeechBubble | null;
 }
 
@@ -258,10 +258,8 @@ function overlayDrawables(characters: readonly ReferenceCharacter[]): Drawable[]
         alpha: bubble.alpha,
       });
     }
-    if (badge) {
-      const origin = statusBadgeOrigin(placed, badge[0].length, badge.length);
-      badges.push({ kind: 'sprite', ...origin, sprite: badge, layer: 'overlay' });
-    }
+    const origin = statusBadgeOrigin(placed, badge[0].length, badge.length);
+    badges.push({ kind: 'sprite', ...origin, sprite: badge, layer: 'overlay' });
   }
   return [...bubbles, ...badges];
 }

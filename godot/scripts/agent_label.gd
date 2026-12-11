@@ -1,11 +1,11 @@
 class_name AgentLabel
 extends Node2D
 
-## The activity label of the agent hovered, as the current client writes it
-## on a paper tag over the character: its teammate name or LEAD, its
-## activity label, its folder and its task, a status dot beside them, and its
-## context gauge under the tag. Drawn in frame px, the tag's bottom edge
-## centred on `anchor`, so it keeps its size at every zoom.
+## The label of the agent hovered, as the current client writes it on a
+## paper tag over the character: its teammate name or LEAD, its activity
+## label, its folder and its task, a status dot beside them, and its context
+## gauge under the tag. Drawn in frame px, the tag's bottom edge centred on
+## `anchor`, so it keeps its size at every zoom.
 
 enum Dot { NONE, PERMISSION, ACTIVE }
 
@@ -50,11 +50,11 @@ var gauge_rect := Rect2i()
 var lines: Array[PaperTag.Line] = []
 
 
-## The activity line the current client writes for `agent`.
+## The activity label the current client writes for `agent`.
 static func activity_text(of: AgentRoster.Agent) -> String:
 	if of.bubble == AgentRoster.Bubble.PERMISSION:
 		return NEEDS_APPROVAL_TEXT
-	if of.bubble == AgentRoster.Bubble.WAITING and of.is_awaiting_input:
+	if of.bubble == AgentRoster.Bubble.TURN_END and of.is_awaiting_input:
 		return WAITING_FOR_INPUT_TEXT
 	for i in range(of.tools.size() - 1, -1, -1):
 		var tool := of.tools[i]
@@ -73,7 +73,7 @@ static func activity_dot(of: AgentRoster.Agent) -> Dot:
 		if tool.is_permission_wait:
 			return Dot.PERMISSION
 		has_running_tool = true
-	if of.bubble == AgentRoster.Bubble.WAITING:
+	if of.bubble == AgentRoster.Bubble.TURN_END:
 		return Dot.PERMISSION
 	return Dot.ACTIVE if of.is_active and has_running_tool else Dot.NONE
 

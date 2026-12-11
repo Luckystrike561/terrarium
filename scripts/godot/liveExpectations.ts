@@ -420,7 +420,7 @@ export class ExpectedAgents {
   private overlayMismatches(id: number, ch: LiveCharacter, label: string): string[] {
     const { badge, bubble } = this.overlayOf(id, ch.seat !== null);
     const failures: string[] = [];
-    const badgeName = badge ? OVERLAY_SPRITE_NAMES.get(badge) : null;
+    const badgeName = OVERLAY_SPRITE_NAMES.get(badge);
     if (ch.badge !== badgeName) {
       failures.push(`${label}: ${id} shows badge ${ch.badge}, expected ${badgeName}`);
     }
