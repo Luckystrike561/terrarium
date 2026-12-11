@@ -40,6 +40,8 @@ const SERVER_TIMEOUT_MS = 15_000;
 const RESYNC_TIMEOUT_MS = 15_000;
 /** Long enough cut off for the client's backoff to reach its cap. */
 const OUTAGE_MS = 8000;
+/** Past the client's STALL_RESYNC_MSEC (10 s), after which it reopens its transport. */
+const STALL_MS = 11_000;
 /** How long the office must stay as it was after the malformed frames. */
 const QUIET_MS = 1000;
 const POLL_MS = 20;
@@ -54,13 +56,15 @@ const LATE_FOLDER = 'gamma';
 /**
  * Agents the server never reports: one it sends no palette for, one on
  * another floor, and on this floor enough to take every seat left and
- * STANDING_GHOSTS more, the first of them hue-shifted.
+ * STANDING_GHOSTS more, those past the last sheet each at its own hue
+ * shift, as the server shifts a palette it hands out again.
  */
 const UNPAINTED_AGENT = { id: 899, machineId: 'local' };
 const OTHER_FLOOR_AGENT = { id: 900, machineId: 'another-floor', palette: 0, hueShift: 0 };
 const FIRST_GHOST_ID = 901;
 const STANDING_GHOSTS = 2;
-const GHOST_HUE_SHIFT = 120;
+/** Spaces the ghosts' hue shifts so that no two repeats share one. */
+const GHOST_HUE_STEP_DEG = 37;
 /** The current client's hue shifts for a palette handed out again: from HUE_SHIFT_MIN_DEG, HUE_SHIFT_RANGE_DEG of them. */
 const HUE_SHIFT_MIN_DEG = 45;
 const HUE_SHIFT_RANGE_DEG = 271;
@@ -233,8 +237,12 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
     id: FIRST_GHOST_ID + i,
     machineId: 'local',
     palette: i % agentSheets.length,
-    hueShift: i === 0 ? GHOST_HUE_SHIFT : 0,
+    hueShift:
+      i < agentSheets.length
+        ? 0
+        : HUE_SHIFT_MIN_DEG + ((i * GHOST_HUE_STEP_DEG) % HUE_SHIFT_RANGE_DEG),
   }));
+  const hueShifted = ghosts.filter((ghost) => ghost.hueShift !== 0).length;
   proxy.send(
     [OTHER_FLOOR_AGENT, ...ghosts].map((agent) =>
       JSON.stringify({ type: 'agentCreated', folderName: 'ghost', ...agent }),
@@ -249,14 +257,14 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
       check,
       expected,
       { message: { type: 'agentCreated' }, deliveredAt: sentAt },
-      `${ghosts.length} agents the server never reported, ${STANDING_GHOSTS} of them past the last seat, and one on another floor`,
+      `${ghosts.length} agents the server never reported, ${hueShifted} hue-shifted, ${STANDING_GHOSTS} past the last seat, and one on another floor`,
     )),
   );
   failures.push(
     ...(await compareLive(
       check,
       agentSheets,
-      `live: every seat taken, ${STANDING_GHOSTS} standing, one hue-shifted`,
+      `live: every seat taken, ${STANDING_GHOSTS} standing, ${hueShifted} hue-shifted`,
     )),
   );
 
@@ -277,6 +285,7 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
 
   failures.push(...(await checkResync(check, expected, rules, savedAgent, areaAgent)));
   failures.push(...(await compareLive(check, agentSheets, 'live: resynchronised')));
+  failures.push(...(await checkStall(check, expected, areaAgent)));
 
   since = proxy.frames.length;
   sessions.remove(AREA_FOLDER);
@@ -381,6 +390,54 @@ async function checkMalformedFrames(
   return [
     `malformed or stale frames changed the office from ${JSON.stringify(before)} to ${JSON.stringify(after)}`,
   ];
+}
+
+/**
+ * Holds the page's main thread past the client's stall limit, as a hidden
+ * tab stops its main loop, while the server ends an agent's turn: the
+ * transport must reopen and the office come back whole.
+ */
+async function checkStall(
+  check: LiveCheck,
+  expected: ExpectedAgents,
+  areaAgent: number,
+): Promise<string[]> {
+  const { page, proxy, sessions } = check;
+  const before = await readLive(page);
+  const opens = proxy.opens;
+  const since = proxy.frames.length;
+  const stalled = page.evaluate((ms) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end);
+  }, STALL_MS);
+  sessions.endTurn(AREA_FOLDER);
+  await proxy.waitForFrame(
+    (m) => m.type === 'agentStatus' && m.id === areaAgent && m.status === 'waiting',
+    since,
+  );
+  await stalled;
+  const resumedAt = Date.now();
+  expected.play(areaAgent, RESTING);
+  try {
+    const { at } = await waitForLive(
+      page,
+      (s) =>
+        s.snapshots > (before?.snapshots ?? 0) &&
+        proxy.opens > opens &&
+        expected.mismatches(s, '').length === 0,
+      RESYNC_TIMEOUT_MS,
+    );
+    console.log(
+      `[godot:check] live: main thread held for ${STALL_MS / 1000} s, resynchronised ${at - resumedAt} ms after it ran again, transport reopened ${proxy.opens - opens} time(s)`,
+    );
+    return [];
+  } catch {
+    const state = await readLive(page);
+    return [
+      `stall: no resynchronisation ${RESYNC_TIMEOUT_MS} ms after the main thread ran again (transport reopened ${proxy.opens - opens} time(s))`,
+      ...(state ? expected.mismatches(state, 'stall') : []),
+    ];
+  }
 }
 
 /**
@@ -609,8 +666,19 @@ export class TransportProxy {
     this.page = ws;
     this.upstream = upstream;
     ws.onMessage((frame) => upstream.send(frame));
-    ws.onClose(() => {});
-    upstream.onClose(() => {});
+    // A close the page starts is passed on and finished here. The page side
+    // the check drops itself keeps its server side open, to see what it misses.
+    ws.onClose((code, reason) => {
+      if (this.page !== ws) return;
+      this.page = null;
+      upstream.close();
+      ws.close({ code, reason });
+    });
+    upstream.onClose((code, reason) => {
+      if (this.page !== ws) return;
+      this.page = null;
+      ws.close({ code, reason });
+    });
     upstream.onMessage((frame) => {
       const isDelivered = this.page === ws;
       if (isDelivered) ws.send(frame);
