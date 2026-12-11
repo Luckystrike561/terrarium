@@ -4,11 +4,11 @@ extends RefCounted
 ## The agents as the runtime last reported them over the protocol: who is in
 ## the office, on which floor, with which palette and saved seat, what each
 ## is doing and the speech bubble over it, read as the current client reads
-## and keeps it. existingAgents is the
-## whole set, sent each time the transport opens, so it replaces the roster,
-## and the activity of an agent it keeps starts over from the replay the
-## server sends after it. A message that is not well formed, or that is about
-## an agent the roster does not hold, changes nothing.
+## and keeps it. existingAgents is the whole set, sent each time the
+## transport opens, so it replaces the roster, and the activity of an agent
+## it keeps starts over from the replay the server sends after it. A message
+## that is not well formed, or that is about an agent the roster does not
+## hold, changes nothing.
 
 ## What an agent waits on the human for, as the current client's CTO queue
 ## keeps it: one reason at a time, a permission request outranking waiting
@@ -375,15 +375,18 @@ func _read_context_usage(message: Dictionary) -> bool:
 	return true
 
 
-## A field the message lacks is left as it was.
+## `name` replaces the agent's folder and `task` its task. A field the message lacks is left as it was.
 func _read_info(message: Dictionary) -> bool:
 	var agent := _agent_of(message)
-	var agent_folder: Variant = message.get("name", agent.folder_name if agent != null else "")
-	var task: Variant = message.get("task", agent.task if agent != null else "")
-	if agent == null or not (agent_folder is String and task is String):
+	if agent == null:
 		return false
-	agent.folder_name = agent_folder
-	agent.task = task
+	for field in ["name", "task"]:
+		if message.has(field) and not message[field] is String:
+			return false
+	if message.has("name"):
+		agent.folder_name = message.name
+	if message.has("task"):
+		agent.task = message.task
 	return true
 
 
