@@ -84,7 +84,7 @@ A Matrix-style digital rain animation (0.3 s, `office/engine/matrixEffect.ts`). 
 ### Badges, bubbles and sound
 
 - Permission bubble ("..." amber dots) stays until clicked or cleared. Waiting bubble (green checkmark) auto-fades after 2 s.
-- Every non-sub-agent character carries a persistent **status badge** above its head (`statusBadgeSprite` in `office/engine/sceneBubbles.ts`, sprites `office/sprites/status-*.json`), derived each frame from existing fields: working (blue ▶), needs approval (amber !), waiting for input (purple ?), done (green check), idle (gray Z).
+- Every non-sub-agent character carries a persistent **status badge** above its head (`statusBadgeSprite` in `office/engine/speechBubbles.ts`, with where each bubble and badge is drawn and the waiting bubble's timer, sprites `office/sprites/status-*.json`), derived each frame from existing fields: working (blue ▶), needs approval (amber !), waiting for input (purple ?), done (green check), idle (gray Z).
 - An ascending two-note chime (E5 → E6, Web Audio API, `notificationSound.ts`) plays when the waiting bubble appears (`agentStatus: 'waiting'`). `unlockAudio()` on canvas mousedown resumes the context, since browsers start it suspended. It is always on.
 
 Sub-agent characters are covered in [claude-teams.md](claude-teams.md#sub-agents-in-the-office).

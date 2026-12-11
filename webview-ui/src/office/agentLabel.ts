@@ -21,7 +21,7 @@ import type { ToolActivity } from './types.js';
 // surfaces this label. Driven by Character.waitingAwaitingInput.
 export const WAITING_INPUT_ACTIVITY_TEXT = 'Waiting for input';
 export const NEEDS_APPROVAL_ACTIVITY_TEXT = 'Needs approval';
-export const IDLE_ACTIVITY_TEXT = 'Idle';
+const IDLE_ACTIVITY_TEXT = 'Idle';
 
 export type BubbleType = 'permission' | 'waiting' | null;
 /** The dot beside the activity line: permission-coloured while the agent waits on the human, active-coloured while a tool runs. */
