@@ -9,7 +9,9 @@
  * from a dropped transport with the server's agents and no others, drop an
  * agent the server drops, seat every agent where the current client's rule
  * allows and play what the agent is doing, and draw exactly that, pixel for
- * pixel the current client's frames.
+ * pixel the current client's frames, each character with the status badge
+ * and speech bubble the current client would draw over it. The overlays are
+ * then held to the current client's in overlayCheck.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,19 +19,19 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { Page } from '@playwright/test';
 
-import type { CharacterAnimationName } from '../../core/src/assets/constants.js';
-import type { Facing, OfficeManifest } from '../../core/src/assets/officeManifest.js';
+import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
 import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
 import { sendCommand } from './castCheck.js';
 import {
   ExpectedAgents,
   HUE_SHIFT_MIN_DEG,
   HUE_SHIFT_RANGE_DEG,
-  type LiveState,
   SeatRules,
 } from './liveExpectations.js';
-import type { ReferenceCharacter } from './officeReference.js';
+import { compareLive, type CompareFrame, readLive, waitForLive } from './liveState.js';
+import type { Raster, ReferenceCharacter } from './officeReference.js';
 import { OmpSessions } from './ompSessions.js';
+import { checkOverlays, type View } from './overlayCheck.js';
 import {
   type Message,
   POLL_MS,
@@ -39,8 +41,6 @@ import {
   type TransportProxy,
 } from './transportProxy.js';
 
-/** The Godot client's LiveCheckHook. */
-const STATE_HOOK = '__terrariumGodotLive';
 const LATENCY_BUDGET_MS = 2000;
 /** The client retries at most RETRY_MAX_SEC (4 s) apart, then takes the whole handshake. */
 const RESYNC_TIMEOUT_MS = 15_000;
@@ -75,9 +75,6 @@ const READING = 'reading';
 const RESTING = 'rest';
 const IDLE = 'idle';
 
-/** The page globals the check reaches, typed here because scripts compile without the DOM library. */
-type PageGlobals = Record<string, unknown>;
-
 /** The office the live check runs in: the default layout with two desks in AREA, agent 1's seat saved. */
 export interface LiveOfficePlan {
   layout: OfficeLayout;
@@ -92,8 +89,16 @@ export interface LiveCheck {
   plan: LiveOfficePlan;
   /** Any URL of the server, for a transport of the check's own beside the page's. */
   serverUrl: string;
-  /** Compares the canvas with the reference office holding `characters`. */
-  compare(label: string, characters: readonly ReferenceCharacter[]): Promise<string[]>;
+  /** Compares the canvas, at the fitted view, with the reference office holding `characters`. */
+  compare: CompareFrame;
+  /** Compares the canvas, at the view the page shows, with the reference office holding `characters`. */
+  compareView: CompareFrame;
+  /** The reference office holding `characters` at `view`, as the comparisons render it. */
+  render(view: View, characters: readonly ReferenceCharacter[]): Raster;
+  /** The view the page last published. */
+  readView(): Promise<View | null>;
+  /** The page's viewport, in browser px, and how many of them a Godot frame pixel spans there. */
+  viewport: { width: number; height: number; stretch: number };
 }
 
 /** Plans the live office on the default layout. Needs the furniture catalog loaded. */
@@ -140,13 +145,13 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
       'agent ends its turn after the bad frames',
       () => {
         check.sessions.endTurn(SAVED_FOLDER);
-        expected.play(savedAgent, RESTING);
+        expected.endTurn(savedAgent, RESTING);
       },
       (m) => m.type === 'agentStatus' && m.id === savedAgent && m.status === 'waiting',
     )),
   );
   failures.push(...(await checkResync(check, expected, rules, savedAgent, areaAgent)));
-  failures.push(...(await compareLive(check, agentSheets, 'live: resynchronised')));
+  failures.push(...(await compareLiveAtFit(check, expected, agentSheets, 'live: resynchronised')));
   failures.push(...(await checkStall(check, expected, areaAgent)));
   failures.push(
     ...(await expectServerChange(
@@ -160,7 +165,18 @@ export async function checkLiveState(check: LiveCheck): Promise<string[]> {
       (m) => m.type === 'agentClosed' && m.id === areaAgent,
     )),
   );
-  failures.push(...(await compareLive(check, agentSheets, 'live: an agent left')));
+  failures.push(...(await compareLiveAtFit(check, expected, agentSheets, 'live: an agent left')));
+  failures.push(...(await checkOverlays(check, expected, agentSheets)));
+  return failures;
+}
+
+async function compareLiveAtFit(
+  check: LiveCheck,
+  expected: ExpectedAgents,
+  agentSheets: string[],
+  label: string,
+): Promise<string[]> {
+  const { failures } = await compareLive(check.page, check.compare, expected, agentSheets, label);
   return failures;
 }
 
@@ -209,7 +225,7 @@ async function checkJoinsAndActivity(
       'agent starts reading',
       () => {
         sessions.startTool(SAVED_FOLDER, READING_TOOL, { path: '/work/saved/PLAN.md' });
-        expected.play(savedAgent, READING);
+        expected.startTool(savedAgent, READING);
       },
       (m) => m.type === 'agentToolStart' && m.id === savedAgent,
     )),
@@ -221,7 +237,7 @@ async function checkJoinsAndActivity(
       'agent ends its turn',
       () => {
         sessions.endTurn(AREA_FOLDER);
-        expected.play(areaAgent, RESTING);
+        expected.endTurn(areaAgent, RESTING);
       },
       (m) => m.type === 'agentStatus' && m.id === areaAgent && m.status === 'waiting',
     )),
@@ -288,13 +304,10 @@ async function checkUnreportedAgents(
       `${ghosts.length} agents the server never reported, ${hueShifted} hue-shifted, ${STANDING_GHOSTS} past the last seat, and one on another floor`,
     )),
   );
-  failures.push(
-    ...(await compareLive(
-      check,
-      agentSheets,
-      `live: every seat taken, ${STANDING_GHOSTS} standing, ${hueShifted} hue-shifted`,
-    )),
-  );
+  const everySeat = `live: every seat taken, ${STANDING_GHOSTS} standing, ${hueShifted} hue-shifted`;
+  const compared = await compareLive(check.page, check.compare, expected, agentSheets, everySeat);
+  failures.push(...compared.failures);
+  failures.push(...(await checkOverlaysOverFurniture(check, compared.characters, everySeat)));
   return failures;
 }
 
@@ -376,6 +389,34 @@ async function checkMalformedFrames(
       status: 'Running ls',
       permissionActive: 'no',
     }),
+    JSON.stringify({ type: 'agentToolDone', id: areaAgent, toolId: 7 }),
+    JSON.stringify({ type: 'agentTeamInfo', id: areaAgent, isTeamLead: 'yes' }),
+    JSON.stringify({ type: 'agentTeamInfo', id: areaAgent, agentName: 3 }),
+    JSON.stringify({
+      type: 'agentContextUsage',
+      id: areaAgent,
+      contextTokens: '9000',
+      maxContextTokens: 200000,
+    }),
+    JSON.stringify({
+      type: 'agentContextUsage',
+      id: areaAgent,
+      contextTokens: 9000,
+      maxContextTokens: 0,
+    }),
+    JSON.stringify({ type: 'agentInfo', id: areaAgent, task: 42 }),
+    JSON.stringify({ type: 'agentInfo', id: areaAgent, name: null }),
+    JSON.stringify({ type: 'quotaUpdate', meters: 'full' }),
+    JSON.stringify({
+      type: 'quotaUpdate',
+      meters: [{ id: 'q', providerId: 'p', label: 'Q', observedAt: 1, stale: 'no' }],
+    }),
+    JSON.stringify({
+      type: 'quotaUpdate',
+      meters: [
+        { id: 'q', providerId: 'p', label: 'Q', observedAt: 1, stale: false, unit: 'beans' },
+      ],
+    }),
     JSON.stringify({ type: 'providerCapabilities', providers: [{ readingTools: 'read' }] }),
     JSON.stringify({ type: 'layoutLoaded', layout: null }),
     Buffer.from([0xde, 0xad, 0xbe, 0xef]),
@@ -390,6 +431,10 @@ async function checkMalformedFrames(
     JSON.stringify({ type: 'agentStatus', id: 999, status: 'waiting' }),
     JSON.stringify({ type: 'agentToolPermission', id: 999 }),
     JSON.stringify({ type: 'agentToolsClear', id: 999 }),
+    JSON.stringify({ type: 'agentToolDone', id: 999, toolId: 't' }),
+    JSON.stringify({ type: 'agentTeamInfo', id: 999, isTeamLead: true }),
+    JSON.stringify({ type: 'agentContextUsage', id: 999, contextTokens: 1, maxContextTokens: 2 }),
+    JSON.stringify({ type: 'agentInfo', id: 999, task: 'ghost work' }),
   ];
   check.proxy.send(frames);
   await sleep(QUIET_MS);
@@ -435,7 +480,8 @@ async function checkStall(
   if (!isHeld) return ['stall: the server ended the turn only after the main thread ran again'];
   await held;
   const resumedAt = Date.now();
-  expected.play(areaAgent, RESTING);
+  expected.resetActivity(areaAgent);
+  expected.endTurn(areaAgent, RESTING);
   try {
     const { at } = await waitForLive(
       page,
@@ -489,7 +535,8 @@ async function checkResync(
   for (const id of expected.ids()) {
     if (id !== areaAgent) expected.leave(id);
   }
-  expected.play(areaAgent, TYPING);
+  expected.resetActivity(areaAgent);
+  expected.startTool(areaAgent, TYPING);
   const lateAgent = created.message.id as number;
   expected.join(
     lateAgent,
@@ -572,54 +619,20 @@ async function expectChange(
 }
 
 /**
- * Stops the frame clock (the cast check hook's first command does), then
- * compares the canvas with the reference office holding the characters the
- * cast reports, drawn from the sheets and hues the live state reports.
+ * Requires some overlay drawn over a wall or furniture at `label`'s fitted
+ * view, which the comparison then proves the client draws on top, as the
+ * current client does.
  */
-async function compareLive(
+async function checkOverlaysOverFurniture(
   check: LiveCheck,
-  agentSheets: string[],
+  characters: readonly ReferenceCharacter[],
   label: string,
 ): Promise<string[]> {
-  const cast = await sendCommand(check.page, { op: 'advance', seconds: 0, steps: 1 });
-  const live = await readLive(check.page);
-  const liveIds = (live?.characters ?? []).map((c) => String(c.id)).sort();
-  const castIds = cast.characters.map((c) => c.id).sort();
-  if (JSON.stringify(liveIds) !== JSON.stringify(castIds)) {
-    return [`${label}: the cast holds ${castIds.join(', ')}, the live state ${liveIds.join(', ')}`];
-  }
-  const characters = cast.characters.map((ch): ReferenceCharacter => {
-    const drawn = live!.characters.find((c) => String(c.id) === ch.id)!;
-    return {
-      palette: agentSheets.indexOf(drawn.sheet),
-      hueShift: drawn.hueShift,
-      facing: ch.facing as Facing,
-      animation: ch.animation as CharacterAnimationName,
-      step: ch.step,
-      point: { x: ch.point[0], y: ch.point[1] },
-      position: { x: ch.position[0], y: ch.position[1] },
-    };
-  });
-  return check.compare(label, characters);
-}
-
-async function readLive(page: Page): Promise<LiveState | null> {
-  return page.evaluate(
-    (hook) => ((globalThis as unknown as PageGlobals)[hook] as LiveState | undefined) ?? null,
-    STATE_HOOK,
-  );
-}
-
-async function waitForLive(
-  page: Page,
-  accept: (state: LiveState) => boolean,
-  timeoutMs: number,
-): Promise<{ state: LiveState; at: number }> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const state = await readLive(page);
-    if (state && accept(state)) return { state, at: Date.now() };
-    if (Date.now() > deadline) throw new Error(`the live state stayed ${JSON.stringify(state)}`);
-    await sleep(POLL_MS);
-  }
+  const view = await check.readView();
+  if (!view) return [`${label}: Godot never published its view`];
+  const covered = check.render(view, characters).overlayOverFurniture;
+  console.log(`[godot:check] ${label}: ${covered} overlay pixels over walls and furniture`);
+  return covered > 0
+    ? []
+    : [`${label}: no overlay lies over a wall or furniture to prove it on top`];
 }
