@@ -151,6 +151,8 @@ function spawnStandaloneHost(args: {
       // Server-side hook/broadcast timeline, attached to failing tests.
       TERRARIUM_DEBUG_LOG: path.join(args.homeDir, '.terrarium', 'debug.log'),
       CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
+      // The suite drives the Pixi client at `/`, whichever client the developer's shell selects.
+      TERRARIUM_CLIENT: undefined,
     },
     stdio: 'pipe',
   });
