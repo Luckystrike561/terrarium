@@ -28,7 +28,7 @@ Every team mode (basic, inline teammate, tmux teammate) re-verified against the 
 
 ### Standalone server (`@area:standalone`)
 
-Server-level behavior: hook-driven lifecycle propagates into the browser SPA via the single `/ws` WebSocket endpoint, the token-gated consent path, the herdr provider, the connection indicator, and Claude's status-line quotas drawn as coffee-bean jars.
+Server-level behavior: hook-driven lifecycle propagates into the browser SPA via the single `/ws` WebSocket endpoint, the token-gated consent path, the herdr provider, the connection indicator, Claude's status-line quotas drawn as coffee-bean jars, and the Pixi client working from its own `/pixi/` route.
 
 ### Pet system (`@area:pets`)
 
