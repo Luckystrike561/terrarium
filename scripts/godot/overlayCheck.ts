@@ -145,11 +145,18 @@ export async function checkOverlays(
   if (expected.ids().length !== 1) {
     return [`overlays: ${expected.ids().length} agents are left, the check takes one through`];
   }
+  const snapshot = [...check.proxy.frames]
+    .reverse()
+    .find(
+      (f) => f.message.type === 'existingAgents' && (f.message.agents as number[]).includes(id),
+    );
   const created = check.proxy.frames.find(
-    (f) =>
-      (f.message.type === 'agentCreated' || f.message.type === 'existingAgents') &&
-      f.message.id === id,
+    (f) => f.message.type === 'agentCreated' && f.message.id === id,
   );
+  const folder =
+    (snapshot?.message.folderNames as Record<string, string> | undefined)?.[String(id)] ??
+    (created?.message.folderName as string | undefined) ??
+    '';
   const run: OverlayRun = {
     check,
     expected,
@@ -158,7 +165,7 @@ export async function checkOverlays(
     id,
     facts: {
       tools: [],
-      folder: (created?.message.folderName as string | undefined) ?? '',
+      folder,
       task: '',
       isLead: false,
       agentName: '',
