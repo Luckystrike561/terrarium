@@ -160,7 +160,7 @@ e2e/                                 Playwright, Chromium only
   helpers/                           mock-claude.ts, office.ts, hooks.ts, standalone.ts, lifecycle.ts, team.ts, herdr.ts, intro.ts, …
   tests/claude/hooks-on/             basic, consent, clear-resume, subagent-and-teammate-spawns, teammate-routing-and-dismissal, cross-cutting-invariants, teams
   tests/claude/hooks-off/            lifecycle, matrix, areas, areas-multiroot, carpet, pets
-  tests/standalone/                  hooks, omp, herdr, connections, ui
+  tests/standalone/                  hooks, omp, herdr, connections, ui, client-switch
   demo/                              record.demo.ts (README demo GIF)
 
 scripts/
