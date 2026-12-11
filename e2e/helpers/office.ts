@@ -6,6 +6,7 @@ import { narrate } from './test-narration';
 /** The carpet/area/pet observability surface installed under the isE2E guard. */
 export interface TestHooksWindow extends Window {
   __terrariumTestHooks?: {
+    getCharacters?: () => Array<{ id: number; bubbleType: 'permission' | 'waiting' | null }>;
     getCarpetTiles?: () => Array<{
       col: number;
       row: number;

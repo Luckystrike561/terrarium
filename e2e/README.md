@@ -34,16 +34,21 @@ Server-level behavior: hook-driven lifecycle propagates into the browser SPA via
 
 The animated pets feature, which has no hook dependency. Pet sprites load and the `petSpritesLoaded` broadcast arrives; a pet seeded into `~/.terrarium/layout.json` loads into the office and survives a page reload; clicking a pet shows a heart bubble that auto-dismisses and dismisses again on re-click. Pets render only on the canvas, so live state is read through the `getPets` / `petClick` e2e test hooks. FSM internals, pathfinding, FOLLOW, z-sort, and legacy-layout migration are covered by webview unit tests, not e2e.
 
+### Transport resync (`@area:resync`)
+
+A transport that opens mid-session, as a reload does and as the Godot client does each time it reopens its `/ws`, sends `webviewReady` and gets the office as the server holds it now. An untokened page opened after one agent left, one joined, one started a tool and one ended its turn shows only the live agents, each once, with the tool and the finished turn replayed, and the page already open agrees with it.
+
 ## What's NOT covered (gaps + deferred)
 
 Scenarios that exist as product behavior but are not in the automated suite. PRs that close a gap should remove the corresponding row.
 
-| Scenario                                                                                 | Why not automated                                                                                                                                                                                                           | Tracked                      |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| Bypass-permissions startup flag                                                          | Security-sensitive; manual review path                                                                                                                                                                                      | none                         |
-| Hooks-off `/clear` or `/resume` reassigning the same character                           | Not a product behavior: without hooks the server has no signal tying the new transcript to the old session, so the new file is adopted as a new character. With hooks on, `SessionEnd`/`SessionStart` reassign it (covered) | none                         |
-| Multiple servers editing one `layout.json` live                                          | Each server reads `layout.json` on connect; there is no live cross-server layout sync to test                                                                                                                               | none                         |
-| Producer/viewer relay scenarios (multi-viewer replay, producer reconnect reconciliation) | Producer endpoint not yet built                                                                                                                                                                                             | `feat/producer-viewer-split` |
+| Scenario                                                                                     | Why not automated                                                                                                                                                                                                                                | Tracked                      |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Bypass-permissions startup flag                                                              | Security-sensitive; manual review path                                                                                                                                                                                                           | none                         |
+| Hooks-off `/clear` or `/resume` reassigning the same character                               | Not a product behavior: without hooks the server has no signal tying the new transcript to the old session, so the new file is adopted as a new character. With hooks on, `SessionEnd`/`SessionStart` reassign it (covered)                      | none                         |
+| Multiple servers editing one `layout.json` live                                              | Each server reads `layout.json` on connect; there is no live cross-server layout sync to test                                                                                                                                                    | none                         |
+| Producer/viewer relay scenarios (multi-viewer replay, producer reconnect reconciliation)     | Producer endpoint not yet built                                                                                                                                                                                                                  | `feat/producer-viewer-split` |
+| Godot client (`/godot/`) live agents: spawn, seat, activity, resync, malformed frames, stall | Needs a real Godot export (`npm run godot:export` downloads the pinned editor and templates), which the e2e harness does not build. `npm run godot:check` covers it end to end in the `Godot` workflow, with real omp sessions and a `/ws` proxy | `npm run godot:check`        |
 
 ## Pre-release manual smoke (~30 min)
 
@@ -129,7 +134,7 @@ This section is auto-generated. Do not edit between the markers. The pre-push ho
 
 <!-- BEGIN:E2E-INVENTORY -->
 
-74 tests total. Generated by `scripts/generate-e2e-inventory.mjs`. Re-run after adding or removing tests.
+75 tests total. Generated by `scripts/generate-e2e-inventory.mjs`. Re-run after adding or removing tests.
 
 ### `@area:spawn` (2 tests)
 
@@ -231,6 +236,10 @@ This section is auto-generated. Do not edit between the markers. The pre-push ho
 - `e2e/claude/hooks-off/pets.spec.ts:58` — pet sprites load and broadcast to the webview (Pets)
 - `e2e/claude/hooks-off/pets.spec.ts:77` — loads from the seeded layout and survives a page reload (Pets › a seeded pet)
 - `e2e/claude/hooks-off/pets.spec.ts:100` — clicking a pet shows a heart bubble that auto-dismisses and dismisses on re-click (Pets › a seeded pet)
+
+### `@area:resync` (1 tests)
+
+- `e2e/standalone/resync.spec.ts:140` — a transport opened mid-session gets only the live agents, each once, with what each does now (Transport resync)
 
 <!-- END:E2E-INVENTORY -->
 
