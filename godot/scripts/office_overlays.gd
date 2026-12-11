@@ -193,8 +193,12 @@ func _draw_bubbles_and_badges() -> void:
 			if character == null or agent == null:
 				continue
 			drawn[id] = true
-			_place_sprite(_bubble_sprites, _bubbles, id, character, bubble_of(agent), bubble_alpha(agent))
-			_place_sprite(_badge_sprites, _badges, id, character, BADGE_SPRITES[badge_of(agent)], 1.0)
+			var bubble := _show_sprite(_bubble_sprites, _bubbles, id, bubble_of(agent))
+			if bubble != null:
+				bubble.modulate.a = bubble_alpha(agent)
+				bubble.position = _bubble_origin(character, bubble.texture.get_size())
+			var badge := _show_sprite(_badge_sprites, _badges, id, BADGE_SPRITES[badge_of(agent)])
+			badge.position = _badge_origin(character, badge.texture.get_size())
 	for sprites in [_bubble_sprites, _badge_sprites]:
 		for id: int in sprites.keys():
 			if not drawn.has(id):
@@ -202,20 +206,14 @@ func _draw_bubbles_and_badges() -> void:
 				sprites.erase(id)
 
 
-## Shows `character`'s sprite `sprite_name` in `sprites`, or hides it for "".
-func _place_sprite(
-	sprites: Dictionary[int, Sprite2D],
-	parent: Node2D,
-	id: int,
-	character: OfficeCharacter,
-	sprite_name: String,
-	alpha: float,
-) -> void:
+## Agent `id`'s sprite in `sprites`, showing `sprite_name`, or null with
+## none shown for "".
+func _show_sprite(sprites: Dictionary[int, Sprite2D], parent: Node2D, id: int, sprite_name: String) -> Sprite2D:
 	if sprite_name.is_empty():
 		if sprites.has(id):
 			sprites[id].queue_free()
 			sprites.erase(id)
-		return
+		return null
 	var sprite: Sprite2D = sprites.get(id)
 	if sprite == null:
 		sprite = Sprite2D.new()
@@ -223,22 +221,34 @@ func _place_sprite(
 		parent.add_child(sprite)
 		sprites[id] = sprite
 	sprite.texture = _textures[sprite_name]
-	sprite.modulate.a = alpha
-	sprite.position = _sprite_origin(character, sprite.texture.get_size(), parent == _badges)
+	return sprite
 
 
-## The current client's top-left for a bubble or a badge of `size` over `character`, in iso px.
-static func _sprite_origin(character: OfficeCharacter, size: Vector2, is_badge: bool) -> Vector2:
+## The current client's top-left for a bubble `size` px over `character`, in iso px.
+static func _bubble_origin(character: OfficeCharacter, size: Vector2) -> Vector2:
+	var anchor := _floor_anchor(character)
+	return _rounded(Vector2(anchor.x - size.x / 2, anchor.y - BUBBLE_VERTICAL_OFFSET_PX - size.y - 1))
+
+
+## The current client's top-left for a badge `size` px beside `character`'s head, in iso px.
+static func _badge_origin(character: OfficeCharacter, size: Vector2) -> Vector2:
+	var anchor := _floor_anchor(character)
+	return _rounded(Vector2(
+		anchor.x + STATUS_BADGE_HORIZONTAL_OFFSET_PX - size.x / 2,
+		anchor.y - STATUS_BADGE_VERTICAL_OFFSET_PX - size.y / 2))
+
+
+## The iso point of the floor under `character`, dropped as the current client drops a seated character's overlays.
+static func _floor_anchor(character: OfficeCharacter) -> Vector2:
 	var anchor := IsoProjection.iso_of(character.point.x, character.point.y, 0)
-	var sitting := BUBBLE_SITTING_OFFSET_PX if character.seat != null else 0
-	var top_left := Vector2(
-		anchor.x - size.x / 2, anchor.y + sitting - BUBBLE_VERTICAL_OFFSET_PX - size.y - 1)
-	if is_badge:
-		top_left = Vector2(
-			anchor.x + STATUS_BADGE_HORIZONTAL_OFFSET_PX - size.x / 2,
-			anchor.y + sitting - STATUS_BADGE_VERTICAL_OFFSET_PX - size.y / 2)
-	# Rounded half up, as JavaScript's Math.round does.
-	return Vector2(floorf(top_left.x + 0.5), floorf(top_left.y + 0.5))
+	if character.seat != null:
+		anchor.y += BUBBLE_SITTING_OFFSET_PX
+	return anchor
+
+
+## Rounded half up, as JavaScript's Math.round does.
+static func _rounded(point: Vector2) -> Vector2:
+	return Vector2(floorf(point.x + 0.5), floorf(point.y + 0.5))
 
 
 ## The agent whose character the pointer is on, by the current client's hit

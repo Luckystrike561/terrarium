@@ -173,7 +173,8 @@ func _draw_jar(meter: QuotaMeters.Meter, rect: Rect2i) -> void:
 	var glass := Rect2i(rect.position + Vector2i(0, LID_SIZE.y), GLASS_SIZE)
 	draw_rect(Rect2(glass.grow(-GLASS_BORDER_PX)), _shown(GLASS_COLOR, meter))
 	var border := _shown(EMPTY_COLOR if is_empty_jar(meter) else PaperTag.INK_COLOR, meter)
-	_draw_border(glass, border, not meter.is_available)
+	for pixel in _border_pixels(glass, DASH_PX if not meter.is_available else 0):
+		draw_rect(Rect2(pixel, Vector2.ONE), border)
 	var beans := beans_left(meter)
 	var content := glass.grow(-GLASS_BORDER_PX - GLASS_PADDING_PX)
 	var rows := ceili(float(beans) / BEAN_COLUMNS)
@@ -190,16 +191,19 @@ func _draw_jar(meter: QuotaMeters.Meter, rect: Rect2i) -> void:
 		PaperTag.draw_lines(self, font, Vector2i(flag_left, rect.position.y + FLAG_TOP_PX), [flag])
 
 
-## A 1 px border around `rect`, solid or dashed.
-func _draw_border(rect: Rect2i, color: Color, is_dashed: bool) -> void:
+## The pixels of a 1 px border around `rect`, in dashes and gaps `dash_px`
+## long along each side, or solid for 0.
+static func _border_pixels(rect: Rect2i, dash_px: int) -> Array[Vector2i]:
+	var pixels: Array[Vector2i] = []
 	for x in rect.size.x:
-		if not is_dashed or (x / DASH_PX) % 2 == 0:
-			draw_rect(Rect2(rect.position.x + x, rect.position.y, 1, 1), color)
-			draw_rect(Rect2(rect.position.x + x, rect.end.y - 1, 1, 1), color)
+		if dash_px == 0 or (x / dash_px) % 2 == 0:
+			pixels.append(Vector2i(rect.position.x + x, rect.position.y))
+			pixels.append(Vector2i(rect.position.x + x, rect.end.y - 1))
 	for y in range(1, rect.size.y - 1):
-		if not is_dashed or (y / DASH_PX) % 2 == 0:
-			draw_rect(Rect2(rect.position.x, rect.position.y + y, 1, 1), color)
-			draw_rect(Rect2(rect.end.x - 1, rect.position.y + y, 1, 1), color)
+		if dash_px == 0 or (y / dash_px) % 2 == 0:
+			pixels.append(Vector2i(rect.position.x, rect.position.y + y))
+			pixels.append(Vector2i(rect.end.x - 1, rect.position.y + y))
+	return pixels
 
 
 func _draw_readout() -> void:

@@ -132,7 +132,6 @@ interface OverlayRun {
 interface Palette {
   paper: string;
   ink: string;
-  shadow: string;
   permission: string;
   active: string;
 }
@@ -241,7 +240,7 @@ async function checkStates(run: OverlayRun): Promise<string[]> {
       run,
       'waiting for input',
       [{ type: 'agentStatus', id, status: 'waiting', awaitingInput: true }],
-      () => expected.endTurn(id, RAISING_HAND_SEATED, true),
+      () => expected.waitForInput(id, RAISING_HAND_SEATED),
     )),
   );
   failures.push(...(await expectClock(run, 'still waiting for input', 16)));
@@ -876,12 +875,9 @@ function readPalette(): Palette {
     if (!match) throw new Error(`${WEBVIEW_CSS} has no colour --${name}`);
     return hex(match[1]);
   };
-  const shadow = /--shadow-pixel:[^;]*?(#[0-9a-fA-F]{6})/.exec(css);
-  if (!shadow) throw new Error(`${WEBVIEW_CSS} has no --shadow-pixel colour`);
   return {
     paper: variable('color-paper'),
     ink: variable('color-ink'),
-    shadow: hex(shadow[1]),
     permission: variable('color-status-permission'),
     active: variable('color-status-active'),
   };

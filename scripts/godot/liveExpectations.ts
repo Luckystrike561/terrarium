@@ -272,13 +272,11 @@ export class ExpectedAgents {
     this.bubbles.set(id, model as Character);
   }
 
-  /** A tool starts: the agent is active again and, unless the tool waits on a permission, its permission bubble goes. */
-  startTool(id: number, animation: string, permissionActive = false): void {
-    const model = this.bubbles.get(id)!;
-    model.isActive = true;
+  /** A tool starts with no permission pending: the agent is active again and its permission bubble goes. */
+  startTool(id: number, animation: string): void {
+    this.bubbles.get(id)!.isActive = true;
     this.leaveQueue(id, 'input');
-    if (!permissionActive) this.clearPermission(id, animation);
-    this.play(id, animation);
+    this.clearPermission(id, animation);
   }
 
   /** The agent's tools clear, and its permission bubble with them. */
@@ -286,16 +284,14 @@ export class ExpectedAgents {
     this.clearPermission(id, animation);
   }
 
-  endTurn(id: number, animation: string, awaitingInput = false): void {
-    this.bubbles.get(id)!.isActive = false;
-    showWaitingBubble(
-      id,
-      awaitingInput,
-      this.bubbles,
-      (agent, reason) => this.joinQueue(agent, reason),
-      (agent, reason) => this.leaveQueue(agent, reason),
-    );
-    this.play(id, animation);
+  /** The turn ends with nothing pending. */
+  endTurn(id: number, animation: string): void {
+    this.stopTurn(id, animation, false);
+  }
+
+  /** The turn ends on a question to the user. */
+  waitForInput(id: number, animation: string): void {
+    this.stopTurn(id, animation, true);
   }
 
   requestPermission(id: number, animation: string): void {
@@ -322,6 +318,18 @@ export class ExpectedAgents {
   overlayOf(id: number, seated: boolean): ReferenceOverlay {
     const model = this.bubbles.get(id)!;
     return { seated, badge: statusBadgeSprite(model), bubble: speechBubbleOf(model) };
+  }
+
+  private stopTurn(id: number, animation: string, awaitingInput: boolean): void {
+    this.bubbles.get(id)!.isActive = false;
+    showWaitingBubble(
+      id,
+      awaitingInput,
+      this.bubbles,
+      (agent, reason) => this.joinQueue(agent, reason),
+      (agent, reason) => this.leaveQueue(agent, reason),
+    );
+    this.play(id, animation);
   }
 
   /** The current client's CTO queue for one agent: a permission request is never replaced by waiting for input. */
