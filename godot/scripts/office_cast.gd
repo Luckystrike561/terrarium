@@ -5,6 +5,9 @@ extends Node
 ## map's draw order. Live state places the agents' characters, and the web
 ## export check places its own.
 
+## After the office clock moved on by `seconds`: every frame, or when the web export check steps it.
+signal advanced(seconds: float)
+
 ## Character id → character, in the order they joined, which is the order
 ## the draw order breaks ties in.
 var characters: Dictionary[String, OfficeCharacter] = {}
@@ -115,11 +118,11 @@ func remove_all() -> void:
 
 
 func advance(seconds: float) -> void:
-	if characters.is_empty():
-		return
 	for character in characters.values():
 		character.advance(seconds)
-	_map.sort_entities()
+	if not characters.is_empty():
+		_map.sort_entities()
+	advanced.emit(seconds)
 
 
 func _new_character(id: String, look: Look) -> OfficeCharacter:
