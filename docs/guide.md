@@ -111,9 +111,9 @@ Binding to `0.0.0.0` exposes the office and its WebSocket to your network. Do it
 Two clients draw the office while the Godot client replaces the Pixi one. The `TERRARIUM_CLIENT` environment variable picks the one the root route `/` serves:
 
 - **unset or `pixi`**: the Pixi client, exactly as before.
-- **`godot`**: the Godot client. It needs `dist/godot/`, which `npm run godot:export` builds. Without it the server refuses to start and says why. Any other value is refused too.
+- **`godot`**: the Godot client. It needs `dist/godot/`, which `npm run godot:export` builds on Linux (x86_64 or arm64). Without it the server refuses to start and says why.
 
-Whatever it says, each client stays on its own route of the same server, showing the same office: `/pixi/` and, once exported, `/godot/`. Both can be open at the same time. The Pixi client takes the printed `?token=…` on `/pixi/` as it does on `/`.
+Any other value is refused at startup. Whatever the variable says, each client stays on its own route of the same server, showing the same office: `/pixi/` and, once exported, `/godot/`. Both can be open at the same time. The Pixi client takes the printed `?token=…` on `/pixi/` as it does on `/`.
 
 ```bash
 TERRARIUM_CLIENT=godot node dist/cli.js --provider herdr,omp
