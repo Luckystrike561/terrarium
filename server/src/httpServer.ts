@@ -113,7 +113,7 @@ async function registerOfficeClientRoutes(
   if ((options.rootClient ?? DEFAULT_ROOT_CLIENT) === 'godot') {
     if (godotDir === undefined) {
       throw new Error(
-        `The root route is set to the Godot client, but its export was not found at ${options.godotDir ?? '(no path)'}`,
+        `The root route is set to the Godot client, but its export was not found at ${options.godotDir ?? '(no path)'}. Build it with \`npm run godot:export\`.`,
       );
     }
     await registerGodotAtRoot(app, godotDir, pixiDir);
