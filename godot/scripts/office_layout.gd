@@ -34,10 +34,14 @@ var tiles: PackedInt32Array
 var tile_colors: Array = []
 ## Per tile: a carpet {variant, color?, accentColor?, order?}, or null.
 var carpet_tiles: Array = []
+## Per tile, as far as the layout labels tiles: an area label, or null.
+var area_tiles: Array = []
 var furniture: Array[PlacedFurniture] = []
 
 
 class PlacedFurniture:
+	## The layout's id for the item, which its seats are named after.
+	var uid: String
 	var type: String
 	var col: int
 	var row: int
@@ -91,11 +95,15 @@ func _read(document: Dictionary, manifest: OfficeManifest) -> void:
 	var carpets: Variant = document.get("carpetTiles")
 	if carpets is Array:
 		carpet_tiles = carpets
+	var areas: Variant = document.get("areaTiles")
+	if areas is Array:
+		area_tiles = areas
 	for item: Dictionary in document.furniture:
 		var type: String = LEGACY_FURNITURE.get(item.type, item.type)
 		if type.is_empty():
 			continue
 		var placed := PlacedFurniture.new()
+		placed.uid = item.uid if item.get("uid") is String else ""
 		placed.type = type
 		placed.col = int(item.col)
 		placed.row = int(item.row)
@@ -124,3 +132,12 @@ func tile_color(col: int, row: int) -> Variant:
 func carpet(col: int, row: int) -> Variant:
 	var index := row * cols + col
 	return carpet_tiles[index] if index < carpet_tiles.size() else null
+
+
+## The area label of `tile`, or "" for a tile in no area.
+func area_at(tile: Vector2i) -> String:
+	var index := tile.y * cols + tile.x
+	if index < 0 or index >= area_tiles.size():
+		return ""
+	var label: Variant = area_tiles[index]
+	return label if label is String else ""

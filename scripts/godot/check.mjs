@@ -8,7 +8,8 @@
  * edges, must equal the current client's office rasterised by
  * loadReferenceOffice, every office pixel a whole block of screen pixels.
  * Its characters must sit on every seat, play every animation and walk as
- * castCheck works them out from the office manifest, frames included.
+ * castCheck works them out from the office manifest, frames included, and
+ * follow live agents through /ws as liveCheck requires.
  * Needs `npm run build` and `npm run godot:export` first.
  */
 import { spawn } from 'node:child_process';
@@ -31,7 +32,10 @@ import {
 } from '../../webview-ui/src/office/projection.js';
 import { checkAnimations, checkSeats, checkWalk, withDistinctSeatHeights } from './castCheck.js';
 import { everyFurnitureLayout } from './everyFurnitureLayout.mjs';
+import { checkLiveState, planLiveOffice, prepareLiveHome } from './liveCheck.js';
 import { loadReferenceOffice } from './officeReference.js';
+import { OmpSessions } from './ompSessions.js';
+import { TransportProxy } from './transportProxy.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 const DIST_ROOT = path.join(REPO_ROOT, 'dist');
@@ -122,8 +126,11 @@ async function startServer(port, home) {
   );
 }
 
-/** Runs `scenario` against a server whose ~/.terrarium/layout.json is `layout` (none when null). */
-async function withServer(layout, scenario) {
+/**
+ * Runs `scenario(url, home)` against a server whose ~/.terrarium/layout.json
+ * is `layout` (none when null), its HOME set up by `prepareHome` first.
+ */
+async function withServer(layout, scenario, prepareHome = () => {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'terrarium-godot-check-'));
   let server;
   try {
@@ -131,17 +138,22 @@ async function withServer(layout, scenario) {
       fs.mkdirSync(path.join(home, '.terrarium'));
       fs.writeFileSync(path.join(home, '.terrarium', 'layout.json'), JSON.stringify(layout));
     }
+    prepareHome(home);
     const port = await freePort();
     server = await startServer(port, home);
-    return await scenario(`http://127.0.0.1:${port}${ROUTE}`);
+    return await scenario(`http://127.0.0.1:${port}${ROUTE}`, home);
   } finally {
     server?.kill();
     fs.rmSync(home, { recursive: true, force: true });
   }
 }
 
-/** Opens the office, on the budget's LAN when `throttled`, serving `manifest` for the built office manifest when given. */
-async function openOffice(browser, url, { throttled, manifest = null }) {
+/**
+ * Opens the office, on the budget's LAN when `throttled`, serving `manifest`
+ * for the built office manifest when given, with `prepare` run on the page
+ * before it loads.
+ */
+async function openOffice(browser, url, { throttled, manifest = null, prepare = null }) {
   const page = await browser.newPage({ viewport: BROWSER_VIEWPORT });
   if (manifest) {
     await page.route(`**/assets/${path.basename(MANIFEST)}`, (route) =>
@@ -167,6 +179,7 @@ async function openOffice(browser, url, { throttled, manifest = null }) {
   page.on('pageerror', (error) => consoleProblems.push(`pageerror: ${error.message}`));
   const responses = [];
   page.on('response', (response) => responses.push(response));
+  if (prepare) await prepare(page);
 
   await page.goto(url);
   const firstFrameMs = await page
@@ -581,21 +594,26 @@ async function checkDefaultLayout(browser) {
   });
 }
 
+/** Compares the canvas with `reference` holding the characters given, once the view is the fitted one. */
+function compareAtFittedView(page, reference, layout) {
+  const fitted = fittedView(layout);
+  return async (label, characters) => {
+    const view = await readView(page);
+    if (!view || !sameView(view, fitted)) {
+      return [`${label}: the view is ${JSON.stringify(view)}, not ${JSON.stringify(fitted)}`];
+    }
+    return compareFrame(page, reference, view, label, characters);
+  };
+}
+
 /** Characters in the default layout, on a second page left at the fitted view, where the whole office shows. */
 async function checkDefaultCast(browser, url, reference, layout) {
   const office = await openOffice(browser, url, { throttled: false });
-  const fitted = fittedView(layout);
   const check = {
     page: office.page,
     manifest: JSON.parse(fs.readFileSync(MANIFEST, 'utf8')),
     layout: reference.layout,
-    compare: async (label, characters) => {
-      const view = await readView(office.page);
-      if (!view || !sameView(view, fitted)) {
-        return [`${label}: the view is ${JSON.stringify(view)}, not ${JSON.stringify(fitted)}`];
-      }
-      return compareFrame(office.page, reference, view, label, characters);
-    },
+    compare: compareAtFittedView(office.page, reference, layout),
   };
   const failures = office.consoleProblems.map((problem) => `console ${problem}`);
   failures.push(...(await checkSeats(check, 'default layout')));
@@ -604,6 +622,43 @@ async function checkDefaultCast(browser, url, reference, layout) {
   failures.push(...lateConsoleFailures(office));
   await office.page.close();
   return failures;
+}
+
+/**
+ * Live agents in the default layout, at the fitted view, the page's /ws run
+ * through the check's proxy. Two desks are in an area one agent's folder is
+ * mapped to, and the first agent has a saved seat.
+ */
+async function checkLive(browser) {
+  // The seat rules the plan is drawn from read the furniture catalog the reference loads.
+  await loadReferenceOffice(DIST_ROOT, null);
+  const plan = planLiveOffice(JSON.parse(fs.readFileSync(defaultLayoutFile(), 'utf8')));
+  return withServer(
+    plan.layout,
+    async (url, home) => {
+      const proxy = new TransportProxy();
+      const office = await openOffice(browser, url, {
+        throttled: false,
+        prepare: (page) => proxy.attach(page),
+      });
+      const reference = await loadReferenceOffice(DIST_ROOT, plan.layout);
+      const check = {
+        page: office.page,
+        proxy,
+        sessions: new OmpSessions(home),
+        manifest: JSON.parse(fs.readFileSync(MANIFEST, 'utf8')),
+        plan,
+        serverUrl: url,
+        compare: compareAtFittedView(office.page, reference, plan.layout),
+      };
+      const failures = office.consoleProblems.map((problem) => `console ${problem}`);
+      failures.push(...(await checkLiveState(check)));
+      failures.push(...lateConsoleFailures(office));
+      await office.page.close();
+      return failures;
+    },
+    (home) => prepareLiveHome(home, plan),
+  );
 }
 
 /**
@@ -656,7 +711,11 @@ fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
 const browser = await chromium.launch({ args: CHROMIUM_ARGS });
 let failures;
 try {
-  failures = [...(await checkDefaultLayout(browser)), ...(await checkEveryFurniture(browser))];
+  failures = [
+    ...(await checkDefaultLayout(browser)),
+    ...(await checkEveryFurniture(browser)),
+    ...(await checkLive(browser)),
+  ];
 } finally {
   await browser.close();
 }
