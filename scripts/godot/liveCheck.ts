@@ -35,6 +35,7 @@ import {
   POLL_MS,
   SERVER_TIMEOUT_MS,
   type ServerFrame,
+  ServerWatch,
   type TransportProxy,
 } from './transportProxy.js';
 
@@ -89,6 +90,8 @@ export interface LiveCheck {
   sessions: OmpSessions;
   manifest: OfficeManifest;
   plan: LiveOfficePlan;
+  /** Any URL of the server, for a transport of the check's own beside the page's. */
+  serverUrl: string;
   /** Compares the canvas with the reference office holding `characters`. */
   compare(label: string, characters: readonly ReferenceCharacter[]): Promise<string[]>;
 }
@@ -411,17 +414,26 @@ async function checkStall(
   const { page, proxy, sessions } = check;
   const before = await readLive(page);
   const opens = proxy.opens;
-  const since = proxy.frames.length;
-  const stalled = page.evaluate((ms) => {
-    const end = Date.now() + ms;
-    while (Date.now() < end);
-  }, STALL_MS);
+  const server = await ServerWatch.open(check.serverUrl);
+  let isHeld = true;
+  const held = page
+    .evaluate((ms) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end);
+    }, STALL_MS)
+    .then(() => {
+      isHeld = false;
+    });
   sessions.endTurn(AREA_FOLDER);
-  await proxy.waitForFrame(
-    (m) => m.type === 'agentStatus' && m.id === areaAgent && m.status === 'waiting',
-    since,
-  );
-  await stalled;
+  try {
+    await server.waitForMessage(
+      (m) => m.type === 'agentStatus' && m.id === areaAgent && m.status === 'waiting',
+    );
+  } finally {
+    server.close();
+  }
+  if (!isHeld) return ['stall: the server ended the turn only after the main thread ran again'];
+  await held;
   const resumedAt = Date.now();
   expected.play(areaAgent, RESTING);
   try {

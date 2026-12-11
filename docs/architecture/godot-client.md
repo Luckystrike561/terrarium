@@ -39,7 +39,7 @@ scripts/godot/
   castCheck.ts               The check's characters: where each must be and which frame it shows, from the manifest
   liveCheck.ts               The check's live agents: the scenario and how long each change took to draw
   liveExpectations.ts        What the live office must show: the current client's seat rule and each agent's look, seat and animation
-  transportProxy.ts          The check's /ws proxy: forwards every frame, notes when each reached the page, cuts the page off
+  transportProxy.ts          The check's /ws proxy (forwards every frame, notes when each reached the page, cuts the page off) and a transport of its own
   ompSessions.ts             omp session files written as a running omp writes them
   everyFurnitureLayout.mjs   The check's layout with every furniture frame of the manifest
   zip.mjs                    Reads single ZIP members, from a buffer or by HTTP range
@@ -166,7 +166,7 @@ It follows live agents end to end (`scripts/godot/liveCheck.ts`). The agents are
 - **Malformed and stale frames.** 32 frames no server sends (not JSON, not an object, no string `type`, an unknown type, fields of the wrong type, malformed snapshots, a binary frame) or about agents the office does not hold: the office must stay as it was, and the next real change must still be drawn in time.
 - **Agents the server never reported.** One with no palette, which must be drawn from a sheet of a palette no character has yet, at no hue shift. One on another floor, never drawn. And on this floor enough to take every seat left and two more, those past the last sheet each at its own hue shift, as the server shifts a palette it hands out again: each must take a seat of the class the rule has reached by its turn (desks in no area, desks in an area, then lounge seats the same way), the last two stand, and all of them must be drawn within the same 2 s.
 - **Resync.** The page is cut off for 8 s while the server drops one agent, adopts another and puts a third to work, then let back: once its transport reopens, the office must show the server's agents and only them, each once, with what they do now, the agents the server never reported gone.
-- **Stall.** The page's main thread is held for 11 s, as a hidden tab stops the main loop, while the server ends an agent's turn: the transport must reopen and the office show the agent done.
+- **Stall.** The page's main thread is held for 11 s, as a hidden tab stops the main loop, while the server ends an agent's turn: the transport must reopen and the office show the agent done. The check hears the turn end on a transport of its own, because Playwright opens the proxy's server side inside the page, which relays nothing while its main thread is held.
 - **Departure.** An agent whose session is deleted, gone within 2 s of `agentClosed`.
 
 After the agents the server never reported join, after the resync and after the departure, the canvas at the fitted view must equal the reference holding exactly the characters the cast reports, drawn from the current client's own frames at their hue shift.

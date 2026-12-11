@@ -2,7 +2,8 @@
  * The page's transport to /ws, run through `godot:check`: every frame
  * forwarded both ways, each server message noted with when it reached the
  * page, frames of the check's own sent to the page, and the page cut off
- * while the server side stays open to see what it misses.
+ * while the server side stays open to see what it misses. Beside it, a
+ * transport of the check's own that hears the server whatever the page does.
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -56,16 +57,8 @@ export class TransportProxy {
   }
 
   /** The first server message from index `since` on that `accept` takes, waiting for it. */
-  async waitForFrame(accept: (message: Message) => boolean, since: number): Promise<ServerFrame> {
-    const deadline = Date.now() + SERVER_TIMEOUT_MS;
-    for (;;) {
-      const frame = this.frames.slice(since).find((f) => accept(f.message));
-      if (frame) return frame;
-      if (Date.now() > deadline) {
-        throw new Error(`no such server message within ${SERVER_TIMEOUT_MS} ms`);
-      }
-      await sleep(POLL_MS);
-    }
+  waitForFrame(accept: (message: Message) => boolean, since: number): Promise<ServerFrame> {
+    return pollFor(() => this.frames.slice(since).find((f) => accept(f.message)));
   }
 
   private accept(ws: WebSocketRoute): void {
@@ -100,6 +93,57 @@ export class TransportProxy {
         deliveredAt: isDelivered ? Date.now() : null,
       });
     });
+  }
+}
+
+/**
+ * A transport of the check's own to /ws. Playwright opens the server side of
+ * a routed transport inside the page, so while the page's main thread is held
+ * no server message reaches the proxy, and one still queued when the page
+ * closes its transport is lost. This one hears every broadcast regardless.
+ */
+export class ServerWatch {
+  private readonly messages: Message[] = [];
+
+  private constructor(private readonly ws: WebSocket) {
+    ws.addEventListener('message', (event) => {
+      if (typeof event.data === 'string') this.messages.push(parseMessage(event.data));
+    });
+  }
+
+  /** Opens a transport to the /ws of the server at `serverUrl`, any URL it serves. */
+  static async open(serverUrl: string): Promise<ServerWatch> {
+    const url = new URL('/ws', serverUrl);
+    url.protocol = 'ws:';
+    const ws = new WebSocket(url);
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener('open', () => resolve(), { once: true });
+      ws.addEventListener('error', () => reject(new Error(`could not open ${url}`)), {
+        once: true,
+      });
+    });
+    return new ServerWatch(ws);
+  }
+
+  /** Waits for a server message from now on that `accept` takes. */
+  async waitForMessage(accept: (message: Message) => boolean): Promise<void> {
+    await pollFor(() => this.messages.find(accept));
+  }
+
+  close(): void {
+    this.ws.close();
+  }
+}
+
+async function pollFor<T>(find: () => T | undefined): Promise<T> {
+  const deadline = Date.now() + SERVER_TIMEOUT_MS;
+  for (;;) {
+    const found = find();
+    if (found !== undefined) return found;
+    if (Date.now() > deadline) {
+      throw new Error(`no such server message within ${SERVER_TIMEOUT_MS} ms`);
+    }
+    await sleep(POLL_MS);
   }
 }
 

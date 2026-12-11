@@ -648,6 +648,7 @@ async function checkLive(browser) {
         sessions: new OmpSessions(home),
         manifest: JSON.parse(fs.readFileSync(MANIFEST, 'utf8')),
         plan,
+        serverUrl: url,
         compare: compareAtFittedView(office.page, reference, plan.layout),
       };
       const failures = office.consoleProblems.map((problem) => `console ${problem}`);
