@@ -1,6 +1,6 @@
 # Godot client
 
-The Godot client is the office renderer that replaces the Pixi one at cutover. Until then it is a second, independent web build served next to the current client: the current client keeps `/`, the Godot export lives under `/godot/`. Today it draws the first floor's office, still: floor, carpets, walls and furniture, with the current client's camera rules. Characters, animations and live data come in later issues.
+The Godot client is the office renderer that replaces the Pixi one at cutover. Until then it is a second, independent web build served by the same server: the Godot export lives under `/godot/`, the current client under `/pixi/`, and `TERRARIUM_CLIENT` picks the one `/` serves, the current client unless it says `godot` (see [Cutover](#cutover)). Today it draws the first floor's office, still: floor, carpets, walls and furniture, with the current client's camera rules. Characters, animations and live data come in later issues.
 
 ## Layout
 
@@ -92,6 +92,16 @@ The export is not part of `npm run build`, the npm package or the Docker image y
 ## Serving
 
 `createHttpServer` serves `dist/godot/` under `/godot/` when that directory exists at startup (`GODOT_ROUTE_PREFIX`, `GODOT_EXPORT_DIR` in `server/src/constants.ts`). It checks once, so a first export needs a server restart, while a re-export over an existing `dist/godot/` is served at once because every file is read per request. `@fastify/static` with `preCompressed` picks the `.br` or `.gz` sibling by `Accept-Encoding` and keeps the original's `Content-Type` (`application/wasm` for the wasm, which streaming compilation requires). A missing file is a 404, not the current client's `index.html`, and `/godot` redirects to `/godot/` because the export loads its files by relative URL. The build is single-threaded, so it needs no cross-origin isolation headers. Every other route is unchanged.
+
+## Cutover
+
+`TERRARIUM_CLIENT` (`ROOT_CLIENT_ENV` in `server/src/constants.ts`) is the one switch between the clients, read once at startup by `parseRootClient` in `cli.ts`. Unset, empty or `pixi` keeps the current client at `/` exactly as before, history fallback included. `godot` serves the export at `/` instead, Brotli or gzip as under `/godot/`, with `/assets/` still served from the webview build because the export reads the office manifest and sheets there by absolute path. An unknown path is then a 404, not either client's `index.html`. Any other value stops the CLI with an error naming it, and `createHttpServer` throws when the switch says `godot` and `dist/godot/` was not there at startup, so a server never starts with a root route that cannot load.
+
+Whatever the switch says, each client keeps its own route: `/godot/` once exported, and `/pixi/` for the webview build, which Vite builds with a relative `base` so it loads from any directory URL. As under `/godot/`, a missing file there is a 404 and `/pixi` redirects to `/pixi/` with its query, the `?token=` included. Both clients are clients of the same `/ws`: every socket gets its own handshake and its own store subscriptions, so they run side by side against one office without seeing each other.
+
+Rollback is the same switch: restart the server without it. Nothing is rebuilt or swapped, since both clients are already in `dist/`.
+
+The switch is ready before the client is. A browser on another machine over plain HTTP cannot run the export (see [Budget](#budget)), and the Docker image does not ship it, so `godot` fits a browser on the server's own machine or behind HTTPS until both change.
 
 ## Budget
 

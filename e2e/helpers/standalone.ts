@@ -74,6 +74,12 @@ export interface LaunchStandaloneOptions {
    *  Herdr specs pass 'herdr' (or 'herdr,omp') so the standalone host connects to a local Herdr socket instead of
    *  installing Claude hooks. */
   provider?: string;
+  /** A staged `dist/` to run instead of the repo's build, so a spec controls which clients it holds. */
+  distDir?: string;
+  /** `TERRARIUM_CLIENT` for the host. Unset by default, whatever the developer's shell selects. */
+  rootClient?: string;
+  /** Path the page opens the printed URL on, its `?token=` kept. Default: the printed path, `/`. */
+  openPath?: string;
 }
 
 function delay(ms: number): Promise<void> {
@@ -131,13 +137,16 @@ function spawnStandaloneHost(args: {
   workspaceDir: string;
   mockBinDir: string;
   provider?: string;
+  distDir?: string;
+  rootClient?: string;
 }): ChildProcessWithoutNullStreams {
-  if (!fs.existsSync(STANDALONE_CLI)) {
+  const cliPath = args.distDir === undefined ? STANDALONE_CLI : path.join(args.distDir, 'cli.js');
+  if (!fs.existsSync(cliPath)) {
     throw new Error(
-      `Standalone CLI not built at ${STANDALONE_CLI}. Run 'npm run compile' before e2e tests.`,
+      `Standalone CLI not built at ${cliPath}. Run 'npm run compile' before e2e tests.`,
     );
   }
-  const cliArgs = [STANDALONE_CLI, '--port', args.hostPort.toString(), '--host', '127.0.0.1'];
+  const cliArgs = [cliPath, '--port', args.hostPort.toString(), '--host', '127.0.0.1'];
   if (args.provider) {
     cliArgs.push('--provider', args.provider);
   }
@@ -151,6 +160,7 @@ function spawnStandaloneHost(args: {
       // Server-side hook/broadcast timeline, attached to failing tests.
       TERRARIUM_DEBUG_LOG: path.join(args.homeDir, '.terrarium', 'debug.log'),
       CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
+      TERRARIUM_CLIENT: args.rootClient,
     },
     stdio: 'pipe',
   });
@@ -307,8 +317,14 @@ async function waitForPrintedUrl(readOutput: () => string): Promise<string> {
 }
 
 /** Open the SPA the way the operator does: by pasting in the URL the CLI printed. */
-async function openStandalonePage(page: Page, printedUrl: string): Promise<void> {
-  await page.goto(printedUrl);
+async function openStandalonePage(
+  page: Page,
+  printedUrl: string,
+  openPath: string | undefined,
+): Promise<void> {
+  const url = new URL(printedUrl);
+  if (openPath !== undefined) url.pathname = openPath;
+  await page.goto(url.href);
   await expect(page.locator('canvas')).toBeVisible({ timeout: 30_000 });
 }
 
@@ -349,6 +365,8 @@ export async function launchStandalone(
       workspaceDir,
       mockBinDir,
       provider: options.provider,
+      distDir: options.distDir,
+      rootClient: options.rootClient,
     });
     proc.stdout.on('data', (chunk) => {
       hostStdout += chunk.toString();
@@ -378,7 +396,7 @@ export async function launchStandalone(
     // read from the registry — that is where the real hook script reads it too.
     // The BROWSER's capability may only come from the printed URL below.
     const hookServerConfig = await waitForHookServer(tmpHome);
-    await openStandalonePage(page, await waitForPrintedUrl(() => hostStdout));
+    await openStandalonePage(page, await waitForPrintedUrl(() => hostStdout), options.openPath);
     await drainRecordedMessages(page);
 
     return {
@@ -402,6 +420,7 @@ export async function launchStandalone(
         await openStandalonePage(
           page,
           await waitForPrintedUrl(() => hostStdout.slice(latestStartOffset)),
+          options.openPath,
         );
       },
       reloadPage: async () => {

@@ -106,6 +106,23 @@ node dist/cli.js --help
 
 Binding to `0.0.0.0` exposes the office and its WebSocket to your network. Do it only on a trusted network.
 
+### Choosing the client
+
+Two clients draw the office while the Godot client replaces the Pixi one. The `TERRARIUM_CLIENT` environment variable picks the one the root route `/` serves:
+
+- **unset or `pixi`**: the Pixi client, exactly as before.
+- **`godot`**: the Godot client. It needs `dist/godot/`, which `npm run godot:export` builds on Linux (x86_64 or arm64). Without it the server refuses to start and says why.
+
+Any other value is refused at startup. Whatever the variable says, each client stays on its own route of the same server, showing the same office: `/pixi/` and, once exported, `/godot/`. Both can be open at the same time. The Pixi client takes the printed `?token=…` on `/pixi/` as it does on `/`.
+
+```bash
+TERRARIUM_CLIENT=godot node dist/cli.js --provider herdr,omp
+```
+
+**Rolling back** is restarting the server without `TERRARIUM_CLIENT`, or with `TERRARIUM_CLIENT=pixi`. Nothing is rebuilt or copied, because both clients are already in `dist/`. Until the restart, the Pixi client stays at `/pixi/`.
+
+The Godot client runs only in a secure context: open it on `127.0.0.1` or `localhost`, or over HTTPS. A browser on another machine reaching the server over plain HTTP stops at a secure-context error, so use `/pixi/` there. The Docker image does not include the Godot export yet, so it serves the Pixi client only.
+
 ### The token in the URL
 
 Anyone who can reach the server can watch the office. Changing hook installation and adding, editing or removing connections is allowed only for a browser that opened the URL with its `?token=`. Treat that URL as a secret: it works from anywhere the server is reachable, and it lands in browser history and the server's request log.

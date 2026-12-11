@@ -23,6 +23,7 @@ Three tiers, each with its own framework. The commands are in `CLAUDE.md` and `C
 | `providerModules.test.ts`             | The three module configurations end to end                                                                                                           |
 | `server.test.ts`                      | HTTP lifecycle, auth, `/ws`, broadcast                                                                                                               |
 | `httpServerWs.test.ts`                | The `/ws` gate: same-origin connection, `?token=` privilege                                                                                          |
+| `httpServerClients.test.ts`           | Office client routes: `/pixi/`, `/godot/`, the `TERRARIUM_CLIENT` root, precompressed export, 404s, no start without an export                       |
 | `mockClaudeRunner.test.ts`            | E2E scenario runner sanity                                                                                                                           |
 
 `server/__tests__/fakeHerdr.ts` is a fake herdr socket server shared by the herdr suites.

@@ -39,11 +39,21 @@ export const WS_CLOSE_FORBIDDEN_ORIGIN = 4003;
 export const HOOK_EVENT_BUFFER_MS = 5_000;
 export const MAX_HOOK_BODY_SIZE = 65_536; // 64KB
 
-// ── Godot web client ───────────────────────────────────────
-/** Route the Godot client's web export is served under, beside the current client at `/`. */
+// ── Office clients ─────────────────────────────────────────
+/** Route the Godot client's web export is served under, whichever client the root route serves. */
 export const GODOT_ROUTE_PREFIX = '/godot';
 /** Directory under dist/ that `npm run godot:export` writes the export to. */
 export const GODOT_EXPORT_DIR = 'godot';
+/** Route the Pixi client is served under, whichever client the root route serves. */
+export const PIXI_ROUTE_PREFIX = '/pixi';
+/** Route the office manifest and sprite sheets are served under. The Godot client reads them by absolute path. */
+export const ASSETS_ROUTE_PREFIX = '/assets';
+/** The office clients during the cutover, each on its own route once built. */
+export const OFFICE_CLIENTS = ['pixi', 'godot'] as const;
+/** The client the root route serves when ROOT_CLIENT_ENV is unset. */
+export const DEFAULT_ROOT_CLIENT = 'pixi';
+/** Environment variable naming the client the root route serves, one of OFFICE_CLIENTS. */
+export const ROOT_CLIENT_ENV = 'TERRARIUM_CLIENT';
 
 // ── Layout/Config Persistence ──────────────────────────────
 export const LAYOUT_FILE_DIR = '.terrarium';

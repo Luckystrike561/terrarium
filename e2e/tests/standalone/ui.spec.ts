@@ -41,6 +41,30 @@ test.describe('Standalone / UI', () => {
     expect(messages.some((message) => message.type === 'agentClosed')).toBe(true);
   });
 
+  test('the Pixi client works from its own route @area:standalone', async ({
+    page,
+    standalone,
+  }) => {
+    const pixiUrl = new URL(page.url());
+    pixiUrl.pathname = '/pixi/';
+    await page.goto(pixiUrl.href);
+    await expect(page.locator('canvas')).toBeVisible({ timeout: 30_000 });
+
+    const sessionId = 'standalone-pixi-route-session';
+    await sendHookEvent(
+      standalone.hookServerConfig,
+      sessionStartStartup(sessionId, standalone.workspaceDir),
+    );
+    await sendHookEvent(standalone.hookServerConfig, {
+      session_id: sessionId,
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Read',
+      tool_input: { file_path: path.join(standalone.workspaceDir, 'pixi-route.ts') },
+    });
+
+    await expectOverlayVisible(page, 'Reading pixi-route.ts');
+  });
+
   test('ConnectionIndicator appears when the WebSocket connection drops @area:standalone', async ({
     page,
     standalone,

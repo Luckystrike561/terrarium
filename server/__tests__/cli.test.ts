@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
 
-import { CliArgsError, parseArgs } from '../src/cli.js';
+import { CliArgsError, parseArgs, parseRootClient } from '../src/cli.js';
 import { CLAUDE_HOOK_EVENTS } from '../src/providers/claude/constants.js';
 
 const CLI_BUNDLE = path.join(__dirname, '../../dist/cli.js');
@@ -149,6 +149,23 @@ describe('parseArgs', () => {
   it('parses --uninstall-hooks, off unless given', () => {
     expect(parseArgs([]).uninstallHooks).toBe(false);
     expect(parseArgs(['--uninstall-hooks']).uninstallHooks).toBe(true);
+  });
+});
+
+describe('parseRootClient', () => {
+  it('serves the Pixi client at the root route when the variable is unset or empty', () => {
+    expect(parseRootClient(undefined)).toBe('pixi');
+    expect(parseRootClient('')).toBe('pixi');
+  });
+
+  it('accepts either client by name', () => {
+    expect(parseRootClient('godot')).toBe('godot');
+    expect(parseRootClient('pixi')).toBe('pixi');
+  });
+
+  it('rejects any other value, naming it', () => {
+    expect(() => parseRootClient('Godot')).toThrow(CliArgsError);
+    expect(() => parseRootClient('classic')).toThrow(/"classic"/);
   });
 });
 

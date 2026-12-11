@@ -28,7 +28,11 @@ Every team mode (basic, inline teammate, tmux teammate) re-verified against the 
 
 ### Standalone server (`@area:standalone`)
 
-Server-level behavior: hook-driven lifecycle propagates into the browser SPA via the single `/ws` WebSocket endpoint, the token-gated consent path, the herdr provider, the connection indicator, and Claude's status-line quotas drawn as coffee-bean jars.
+Server-level behavior: hook-driven lifecycle propagates into the browser SPA via the single `/ws` WebSocket endpoint, the token-gated consent path, the herdr provider, the connection indicator, Claude's status-line quotas drawn as coffee-bean jars, and the Pixi client working from its own `/pixi/` route.
+
+### Client switch (`@area:client-switch`)
+
+`TERRARIUM_CLIENT`, the switch picking the client the root route serves, run through the real CLI against a staged `dist/`. With `godot`, `/` and `/godot/` serve the export (Brotli when asked), `/assets/` still serves the office manifest, an unknown path is a 404, and the Pixi client on `/pixi/` keeps the live office. Rolling back is a restart of the same `dist/` without the variable: `/` serves the Pixi client again with its history fallback, `/pixi/` answers a missing file with a 404, and both routes show the same agent at once. Without an export, `godot` refuses to start and names `npm run godot:export`. An unknown value stops the CLI. The bare `/pixi?token=` redirects to `/pixi/` and the page stays privileged (it gets the consent Intro, an untokened `/pixi` does not). e2e never builds the Godot export, so the export is a stand-in `index.html` with its `.br` and `.gz` siblings: these tests prove which build each route serves, not that the Godot client draws.
 
 ### Pet system (`@area:pets`)
 
@@ -38,12 +42,13 @@ The animated pets feature, which has no hook dependency. Pet sprites load and th
 
 Scenarios that exist as product behavior but are not in the automated suite. PRs that close a gap should remove the corresponding row.
 
-| Scenario                                                                                 | Why not automated                                                                                                                                                                                                           | Tracked                      |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| Bypass-permissions startup flag                                                          | Security-sensitive; manual review path                                                                                                                                                                                      | none                         |
-| Hooks-off `/clear` or `/resume` reassigning the same character                           | Not a product behavior: without hooks the server has no signal tying the new transcript to the old session, so the new file is adopted as a new character. With hooks on, `SessionEnd`/`SessionStart` reassign it (covered) | none                         |
-| Multiple servers editing one `layout.json` live                                          | Each server reads `layout.json` on connect; there is no live cross-server layout sync to test                                                                                                                               | none                         |
-| Producer/viewer relay scenarios (multi-viewer replay, producer reconnect reconciliation) | Producer endpoint not yet built                                                                                                                                                                                             | `feat/producer-viewer-split` |
+| Scenario                                                                                        | Why not automated                                                                                                                                                                                                                                            | Tracked                      |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Bypass-permissions startup flag                                                                 | Security-sensitive; manual review path                                                                                                                                                                                                                       | none                         |
+| Hooks-off `/clear` or `/resume` reassigning the same character                                  | Not a product behavior: without hooks the server has no signal tying the new transcript to the old session, so the new file is adopted as a new character. With hooks on, `SessionEnd`/`SessionStart` reassign it (covered)                                  | none                         |
+| Multiple servers editing one `layout.json` live                                                 | Each server reads `layout.json` on connect; there is no live cross-server layout sync to test                                                                                                                                                                | none                         |
+| Producer/viewer relay scenarios (multi-viewer replay, producer reconnect reconciliation)        | Producer endpoint not yet built                                                                                                                                                                                                                              | `feat/producer-viewer-split` |
+| The real Godot export drawing the office at `/` under `TERRARIUM_CLIENT=godot`, beside `/pixi/` | e2e never builds the export (it needs the pinned Godot editor). `npm run godot:check` holds the export to its budget and to the Pixi office, but only at `/godot/`. Check `/` by hand after `npm run godot:export` (see `docs/architecture/godot-client.md`) | none                         |
 
 ## Pre-release manual smoke (~30 min)
 
@@ -129,7 +134,7 @@ This section is auto-generated. Do not edit between the markers. The pre-push ho
 
 <!-- BEGIN:E2E-INVENTORY -->
 
-74 tests total. Generated by `scripts/generate-e2e-inventory.mjs`. Re-run after adding or removing tests.
+80 tests total. Generated by `scripts/generate-e2e-inventory.mjs`. Re-run after adding or removing tests.
 
 ### `@area:spawn` (2 tests)
 
@@ -192,7 +197,7 @@ This section is auto-generated. Do not edit between the markers. The pre-push ho
 - `e2e/claude/hooks-off/matrix.spec.ts:86` — external inline teammate adopted via JSONL polling (Hooks OFF / matrix)
 - `e2e/claude/hooks-off/matrix.spec.ts:140` — external tmux teammate adopted via JSONL polling (Hooks OFF / matrix)
 
-### `@area:standalone` (16 tests)
+### `@area:standalone` (17 tests)
 
 - `e2e/standalone/connections.spec.ts:58` — connections: an SSH host joins the office, follows its herdr up and down, and survives a restart (Standalone / herdr connections)
 - `e2e/standalone/connections.spec.ts:131` — connections: an unreachable SSH target is refused with the ssh error and nothing is saved (Standalone / herdr connections)
@@ -209,7 +214,8 @@ This section is auto-generated. Do not edit between the markers. The pre-push ho
 - `e2e/standalone/omp.spec.ts:34` — omp: a running session appears with its tool activity and goes idle when its turn ends, with no herdr (Standalone / omp provider)
 - `e2e/standalone/quota.spec.ts:47` — Claude's status line rate limits fill the coffee-bean jars (Standalone / quota)
 - `e2e/standalone/ui.spec.ts:16` — closeAgent despawns the character (Standalone / UI)
-- `e2e/standalone/ui.spec.ts:44` — ConnectionIndicator appears when the WebSocket connection drops (Standalone / UI)
+- `e2e/standalone/ui.spec.ts:44` — the Pixi client works from its own route (Standalone / UI)
+- `e2e/standalone/ui.spec.ts:68` — ConnectionIndicator appears when the WebSocket connection drops (Standalone / UI)
 
 ### `@area:areas` (3 tests)
 
@@ -225,6 +231,14 @@ This section is auto-generated. Do not edit between the markers. The pre-push ho
 - `e2e/claude/hooks-off/carpet.spec.ts:116` — junction case reflects NW + NE neighbors (Carpet › autotiling: two neighbors)
 - `e2e/claude/hooks-off/carpet.spec.ts:144` — junction case is fully set when all four corners are present (Carpet › autotiling: fully surrounded)
 - `e2e/claude/hooks-off/carpet.spec.ts:192` — a seeded carpet coexists with furniture on the same tile (Carpet surface placement (seeded))
+
+### `@area:client-switch` (5 tests)
+
+- `e2e/standalone/client-switch.spec.ts:55` — TERRARIUM_CLIENT=godot serves the export at / while the Pixi client keeps the live office on /pixi/ (Client switch)
+- `e2e/standalone/client-switch.spec.ts:91` — rolling back is a restart without TERRARIUM_CLIENT: the same dist serves the Pixi client at / and /pixi/ side by side (Client switch)
+- `e2e/standalone/client-switch.spec.ts:140` — TERRARIUM_CLIENT=godot without an export refuses to start and names the build command (Client switch)
+- `e2e/standalone/client-switch.spec.ts:159` — an unknown TERRARIUM_CLIENT value stops the CLI before it serves anything (Client switch)
+- `e2e/standalone/client-switch.spec.ts:182` — the bare /pixi?token= redirects to /pixi/ and keeps the page privileged (Client switch › before consent)
 
 ### `@area:pets` (3 tests)
 
