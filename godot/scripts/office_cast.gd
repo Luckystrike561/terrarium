@@ -105,7 +105,6 @@ func remove(id: String) -> void:
 	characters.erase(id)
 	_map.remove_character(character)
 	character.queue_free()
-	_map.sort_entities()
 
 
 func remove_all() -> void:
@@ -113,7 +112,6 @@ func remove_all() -> void:
 		_map.remove_character(character)
 		character.queue_free()
 	characters.clear()
-	_map.sort_entities()
 
 
 func advance(seconds: float) -> void:
@@ -147,5 +145,4 @@ func _texture(look: Look) -> ImageTexture:
 func _join(id: String, character: OfficeCharacter) -> OfficeCharacter:
 	characters[id] = character
 	_map.add_character(character)
-	_map.sort_entities()
 	return character
