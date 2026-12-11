@@ -22,7 +22,7 @@ Code, paths and commands use the Terrarium name too: the npm package and CLI `te
 | Hooks consent, the hook installer, the Claude status line, the `/ws` privilege gate                        | [docs/architecture/consent.md](docs/architecture/consent.md)                                                                              |
 | Context gauge                                                                                              | [docs/architecture/context-usage.md](docs/architecture/context-usage.md)                                                                  |
 | Pixi iso renderer, UI styling, characters, CTO queue, seats, layout                                        | [docs/architecture/renderer.md](docs/architecture/renderer.md)                                                                            |
-| Godot client: project, office loading, camera, pinned web export, `/godot/` route, budget and parity check | [docs/architecture/godot-client.md](docs/architecture/godot-client.md)                                                                    |
+| Godot client: project, office, characters, camera, pinned export, `/godot/` route, budget and parity check | [docs/architecture/godot-client.md](docs/architecture/godot-client.md)                                                                    |
 | Assets, generated art, catalog, office manifest, load order                                                | [docs/architecture/assets.md](docs/architecture/assets.md)                                                                                |
 | Test tiers, mocks, inventory, drift checks                                                                 | [docs/architecture/testing.md](docs/architecture/testing.md)                                                                              |
 | Consent revision rule (ADR)                                                                                | [docs/adr/0001-…](docs/adr/0001-consent-choices-send-immediately-and-revise-as-absolute-state.md)                                         |
@@ -147,11 +147,13 @@ webview-ui/                          React 19 HUD + PixiJS (WebGL) office
 
 site/                                GitHub Pages website source (index.html template + style.css), built by scripts/build-site.ts
 
-godot/                               Godot 4 client (static office until cutover), web export served at /godot/
+godot/                               Godot 4 client (office and characters, no live data yet), web export served at /godot/
   project.godot, export_presets.cfg  Pixel-art rendering settings, the single-threaded Web preset
   scenes/, scripts/                  office.tscn + office.gd (load, first frame), office_feed.gd (/ws layout), office_assets.gd, server_origin.gd,
-                                     office_manifest.gd, office_layout.gd, tile_grid.gd, office_map.gd, office_camera.gd, and the current
-                                     client's ports colorize, wall_sprites, carpet_sprites, iso_sort, iso_projection
+                                     office_manifest.gd, office_layout.gd, tile_grid.gd, office_map.gd, office_camera.gd, office_seats.gd,
+                                     office_cast.gd + office_character.gd + character_animator.gd (characters), cast_check_hook.gd
+                                     (godot:check's handle on them), and the current client's ports colorize, wall_sprites, carpet_sprites,
+                                     iso_sort, iso_projection
   web-export.sha256                  Committed checksums of the files Godot exports (siblings excluded), which must reproduce byte for byte
 
 e2e/                                 Playwright, Chromium only
@@ -178,7 +180,7 @@ scripts/
   iso-art/                           Generators for furniture, characters, floors, the default layout and the office manifest
   validate-assets.ts                 Validates the office manifest against every sprite sheet
   asset-manager.html, wall-tile-editor.html, jsonl-viewer.html
-  godot/                             pin.mjs (pinned Godot + hashes), export.mjs (godot:export), check.mjs (godot:check), officeReference.ts (its parity reference), everyFurnitureLayout.mjs (its every-furniture layout), zip.mjs
+  godot/                             pin.mjs (pinned Godot + hashes), export.mjs (godot:export), check.mjs (godot:check), officeReference.ts (its parity reference), castCheck.ts (its character checks), everyFurnitureLayout.mjs (its every-furniture layout), zip.mjs
 
 eslint-rules/terrarium-rules.mjs  no-inline-colors, pixel-shadow, pixel-font
 Dockerfile                           Standalone server image (herdr + omp)

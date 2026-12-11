@@ -1,12 +1,14 @@
 /**
- * The current client's static office, rasterised in Node as the reference the
- * Godot client must match: the same asset cache the server sends, the
- * webview's own layout migration, colouring, wall tracer, carpet autotiling,
- * tile and furniture placement and iso draw order. The floor, wall and
- * furniture loops follow the scene's own, and the final compositing (the part
- * WebGL does in the browser) is reimplemented: nearest-neighbour scaling and
- * source-over blending at whole-pixel offsets.
+ * The current client's office, rasterised in Node as the reference the Godot
+ * client must match: the same asset cache the server sends, the webview's own
+ * layout migration, colouring, wall tracer, carpet autotiling, tile and
+ * furniture placement, character frames and iso draw order. The floor, wall,
+ * furniture and character loops follow the scene's own, and the final
+ * compositing (the part WebGL does in the browser) is reimplemented:
+ * nearest-neighbour scaling and source-over blending at whole-pixel offsets.
  */
+import type { CharacterAnimationName } from '../../core/src/assets/constants.js';
+import type { Facing } from '../../core/src/assets/officeManifest.js';
 import { buildAssetCache } from '../../server/src/assetReload.js';
 import {
   FLOOR_SLAB_LEFT_COLOR,
@@ -20,7 +22,7 @@ import {
   setFloorSprites,
   WALL_COLOR,
 } from '../../webview-ui/src/office/floorTiles.js';
-import { isoDrawOrder } from '../../webview-ui/src/office/engine/isoSort.js';
+import { actorSortBox, isoDrawOrder } from '../../webview-ui/src/office/engine/isoSort.js';
 import type { SortBox } from '../../webview-ui/src/office/engine/isoSort.js';
 import {
   carpetPieceOrigin,
@@ -39,9 +41,22 @@ import {
   hasCarpetSprites,
   setCarpetSprites,
 } from '../../webview-ui/src/office/sprites/carpetTiles.js';
+import {
+  getCharacterSprites,
+  getCtoSprites,
+  setCharacterTemplates,
+} from '../../webview-ui/src/office/sprites/spriteData.js';
+import type { CharacterSprites } from '../../webview-ui/src/office/sprites/spriteData.js';
 import type { OfficeLayout, SpriteData } from '../../webview-ui/src/office/types.js';
-import { TileType } from '../../webview-ui/src/office/types.js';
+import { Direction, TILE_SIZE, TileType } from '../../webview-ui/src/office/types.js';
 import { wallColorToHex } from '../../webview-ui/src/office/wallTiles.js';
+
+const FACING_DIRECTIONS: Record<Facing, Direction> = {
+  down: Direction.DOWN,
+  up: Direction.UP,
+  right: Direction.RIGHT,
+  left: Direction.LEFT,
+};
 
 type Drawable =
   | { kind: 'sprite'; x: number; y: number; sprite: SpriteData }
@@ -58,18 +73,37 @@ export interface Raster {
   blended: Uint8Array;
 }
 
+/** A character frame of the current client's, drawn at a top-left the check works out from the manifest. */
+export interface ReferenceCharacter {
+  /** An agent sheet's palette, or the CTO's sheet. */
+  palette: number | 'cto';
+  facing: Facing;
+  animation: CharacterAnimationName;
+  /** Index of the frame in the animation's play order. */
+  step: number;
+  /** World px the character stands or sits at, which its sort box surrounds. */
+  point: { x: number; y: number };
+  /** Iso px of the frame's top-left. */
+  position: { x: number; y: number };
+}
+
 export interface ReferenceOffice {
+  /** The layout as the current client migrates it. */
+  layout: OfficeLayout;
   /** Layout furniture types the catalog does not know, which neither client draws. */
   unknownFurniture: string[];
-  /** The office at `zoom`, its iso origin at (offsetX, offsetY), on `background`. */
-  render(view: {
-    zoom: number;
-    offsetX: number;
-    offsetY: number;
-    width: number;
-    height: number;
-    background: Rgba;
-  }): Raster;
+  /** The office with `characters`, at `zoom`, its iso origin at (offsetX, offsetY), on `background`. */
+  render(
+    view: {
+      zoom: number;
+      offsetX: number;
+      offsetY: number;
+      width: number;
+      height: number;
+      background: Rgba;
+    },
+    characters?: readonly ReferenceCharacter[],
+  ): Raster;
 }
 
 function parseHex(hex: string): Rgba {
@@ -83,8 +117,8 @@ export async function loadReferenceOffice(
   rawLayout: OfficeLayout | null,
 ): Promise<ReferenceOffice> {
   const cache = await buildAssetCache(distRoot);
-  if (!cache.furniture || !cache.floorTiles || !cache.carpetTiles) {
-    throw new Error(`no furniture, floor or carpet assets under ${distRoot}`);
+  if (!cache.furniture || !cache.floorTiles || !cache.carpetTiles || !cache.characters) {
+    throw new Error(`no furniture, floor, carpet or character assets under ${distRoot}`);
   }
   buildDynamicCatalog({
     catalog: cache.furniture.catalog,
@@ -92,15 +126,17 @@ export async function loadReferenceOffice(
   });
   setFloorSprites(cache.floorTiles);
   setCarpetSprites(cache.carpetTiles);
+  setCharacterTemplates(cache.characters.characters, cache.characters.cto);
   const layout = migrateLayoutColors(rawLayout ?? (cache.defaultLayout as unknown as OfficeLayout));
   const known = new Set(cache.furniture.catalog.map((entry) => entry.id));
   return {
+    layout,
     unknownFurniture: layout.furniture.map((f) => f.type).filter((type) => !known.has(type)),
-    render: (view) => composite(drawables(layout), view),
+    render: (view, characters = []) => composite(drawables(layout, characters), view),
   };
 }
 
-function drawables(layout: OfficeLayout): Drawable[] {
+function drawables(layout: OfficeLayout, characters: readonly ReferenceCharacter[]): Drawable[] {
   const tileMap = layoutToTileMap(layout);
   const items: Drawable[] = floorSlabFaces(tileMap, FLOOR_SLAB_PX).map((face) => ({
     kind: 'slab',
@@ -153,6 +189,16 @@ function drawables(layout: OfficeLayout): Drawable[] {
     if (f.mirrored)
       throw new Error(`mirrored furniture ${f.uid} is not ported to the Godot client`);
     entities.push({ box: f.sort, item: { kind: 'sprite', x: f.x, y: f.y, sprite: f.sprite } });
+  }
+  for (const ch of characters) {
+    const sprites: CharacterSprites =
+      ch.palette === 'cto' ? getCtoSprites() : getCharacterSprites(ch.palette);
+    const sprite = sprites[ch.animation][FACING_DIRECTIONS[ch.facing]][ch.step];
+    if (!sprite) throw new Error(`no step ${ch.step} in the current client's ${ch.animation}`);
+    entities.push({
+      box: actorSortBox(ch.point.x / TILE_SIZE, ch.point.y / TILE_SIZE),
+      item: { kind: 'sprite', ...ch.position, sprite },
+    });
   }
   for (const i of isoDrawOrder(entities.map((e) => e.box))) items.push(entities[i].item);
   return items;

@@ -24,7 +24,9 @@ const format: JsonDocumentFormat = {
   },
   events(record): AgentEvent[] {
     if (record['type'] === 'tool') {
-      return [{ kind: 'toolStart', toolId: record['id'] as string, toolName: record['name'] as string }];
+      return [
+        { kind: 'toolStart', toolId: record['id'] as string, toolName: record['name'] as string },
+      ];
     }
     if (record['type'] === 'end') return [{ kind: 'turnEnd' }];
     return [];
