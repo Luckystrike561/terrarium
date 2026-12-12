@@ -22,8 +22,16 @@ import {
   setEnabledModuleIds,
   setHooksEnabled,
 } from './configPersistence.js';
-import { GODOT_EXPORT_DIR, MAX_PORT, MIN_PORT } from './constants.js';
+import {
+  DEFAULT_ROOT_CLIENT,
+  GODOT_EXPORT_DIR,
+  MAX_PORT,
+  MIN_PORT,
+  OFFICE_CLIENTS,
+  ROOT_CLIENT_ENV,
+} from './constants.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
+import type { OfficeClient } from './httpServer.js';
 import type { HookModule } from './providers/index.js';
 import {
   allHookModules,
@@ -115,11 +123,37 @@ Options:
   --provider <ids>      Provider modules to run, comma-separated: ${registeredModuleIds.join(', ')}.
                         Saved for later runs (default: the last saved set, else "claude")
   --uninstall-hooks     Remove Terrarium hooks from every provider's settings file and exit
-  --help                Show this help message`);
+  --help                Show this help message
+
+Environment:
+  ${ROOT_CLIENT_ENV}      Client the root route serves: ${OFFICE_CLIENTS.join(' or ')} (default: ${DEFAULT_ROOT_CLIENT}).
+                        Each client stays on its own route: /pixi/, and /godot/ once exported`);
       process.exit(0);
     }
   }
   return args;
+}
+
+/** The client the root route serves, read from ROOT_CLIENT_ENV. Unset or empty means the default. */
+export function parseRootClient(raw: string | undefined): OfficeClient {
+  if (raw === undefined || raw === '') return DEFAULT_ROOT_CLIENT;
+  const client = OFFICE_CLIENTS.find((id) => id === raw);
+  if (client === undefined) {
+    throw new CliArgsError(
+      `Invalid ${ROOT_CLIENT_ENV} "${raw}": must be one of ${OFFICE_CLIENTS.join(', ')}.`,
+    );
+  }
+  return client;
+}
+
+/** Run a parser, turning its CliArgsError into the process's exit code. */
+function parseOrExit<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch (err) {
+    console.error(`[Terrarium] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
 }
 
 // ── Hooks consent ─────────────────────────────────────────────
@@ -237,13 +271,7 @@ async function uninstallHooksCommand(modules: readonly HookModule[]): Promise<bo
 // ── Main ──────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
-  let args: CliArgs;
-  try {
-    args = parseArgs(process.argv.slice(2));
-  } catch (err) {
-    console.error(`[Terrarium] ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
-  }
+  const args = parseOrExit(() => parseArgs(process.argv.slice(2)));
 
   migrateLegacyStateDir();
 
@@ -252,10 +280,12 @@ async function main(): Promise<void> {
     process.exit(ok ? 0 : 1);
   }
 
+  const rootClient = parseOrExit(() => parseRootClient(process.env[ROOT_CLIENT_ENV]));
+
   // dist/ contains the CLI bundle and the assets/ + webview/ directories, and godot/ once `npm run godot:export` ran
   const distRoot = __dirname;
   const packageRoot = path.dirname(distRoot);
-  const staticDir = path.join(distRoot, 'webview');
+  const pixiDir = path.join(distRoot, 'webview');
   const godotDir = path.join(distRoot, GODOT_EXPORT_DIR);
 
   // ── Load assets on startup ──
@@ -329,8 +359,9 @@ async function main(): Promise<void> {
       runtime,
       host: args.host,
       port: args.port,
-      staticDir,
+      pixiDir,
       godotDir,
+      rootClient,
       assetCache,
       onSetHooksEnabled,
     });
@@ -362,6 +393,9 @@ async function main(): Promise<void> {
     // address; only the consent-bearing toggle needs the token.
     const displayHost =
       args.host === '0.0.0.0' || args.host === '::' || args.host === '' ? '127.0.0.1' : args.host;
+    console.log(
+      `[Terrarium] The root route serves the ${rootClient} client (${ROOT_CLIENT_ENV} selects it)`,
+    );
     console.log(
       `\n  Terrarium server running at http://${displayHost}:${config.port}/?token=${config.token}\n`,
     );
