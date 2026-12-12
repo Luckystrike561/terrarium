@@ -64,7 +64,7 @@ const DIRECTION_FACINGS: Record<Direction, Facing> = {
 type Tile = [col: number, row: number];
 
 /** A character as the Godot cast reports it. */
-interface CharacterState {
+export interface CharacterState {
   id: string;
   tile: Tile;
   point: [x: number, y: number, z: number];
@@ -78,7 +78,7 @@ interface CharacterState {
   position: [x: number, y: number];
 }
 
-interface CastState {
+export interface CastState {
   handled: number;
   characters: CharacterState[];
   trace: CharacterState[][];
@@ -321,7 +321,7 @@ export async function checkWalk(check: CastCheck): Promise<string[]> {
 }
 
 /** Sends one command and waits for the state Godot publishes once the frame showing it is on screen. */
-async function sendCommand(page: Page, command: object): Promise<CastState> {
+export async function sendCommand(page: Page, command: object): Promise<CastState> {
   const handled = await page.evaluate(
     (hook) => ((globalThis as unknown as PageGlobals)[hook] as CastState | undefined)?.handled ?? 0,
     STATE_HOOK,

@@ -77,6 +77,8 @@ export interface Raster {
 export interface ReferenceCharacter {
   /** An agent sheet's palette, or the CTO's sheet. */
   palette: number | 'cto';
+  /** Degrees an agent sheet's hue is turned by, as the current client turns repeated palettes. */
+  hueShift?: number;
   facing: Facing;
   animation: CharacterAnimationName;
   /** Index of the frame in the animation's play order. */
@@ -192,7 +194,7 @@ function drawables(layout: OfficeLayout, characters: readonly ReferenceCharacter
   }
   for (const ch of characters) {
     const sprites: CharacterSprites =
-      ch.palette === 'cto' ? getCtoSprites() : getCharacterSprites(ch.palette);
+      ch.palette === 'cto' ? getCtoSprites() : getCharacterSprites(ch.palette, ch.hueShift);
     const sprite = sprites[ch.animation][FACING_DIRECTIONS[ch.facing]][ch.step];
     if (!sprite) throw new Error(`no step ${ch.step} in the current client's ${ch.animation}`);
     entities.push({

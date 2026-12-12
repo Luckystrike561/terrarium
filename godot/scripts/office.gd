@@ -1,7 +1,8 @@
 extends Node2D
 
 ## Loads the office the server serves the current client, draws it once,
-## hands it to the camera and gives it a cast of characters.
+## hands it to the camera and gives it a cast of characters, which the live
+## agents the server reports are drawn into.
 
 # Measured by the web export budget check as the first frame with the office on screen.
 const FIRST_FRAME_MARK := "terrarium:first-frame"
@@ -10,8 +11,10 @@ const VIEW_HOOK := "__terrariumGodot"
 
 var _layout_document: Variant = null
 var _cast: OfficeCast
-## Holds the web export check's page function for as long as the page lives.
+var _live: OfficeLive
+## Hold the web export check's page function and state publisher for as long as the page lives.
 var _cast_check_hook: CastCheckHook
+var _live_check_hook: LiveCheckHook
 
 @onready var _map: OfficeMap = $OfficeMap
 @onready var _camera: OfficeCamera = $Camera
@@ -20,6 +23,8 @@ var _cast_check_hook: CastCheckHook
 
 
 func _ready() -> void:
+	_live = OfficeLive.new(_feed)
+	add_child(_live)
 	_feed.layout_loaded.connect(func(layout: Dictionary) -> void: _layout_document = layout)
 	var manifest := await _assets.fetch_manifest()
 	if manifest == null:
@@ -31,14 +36,17 @@ func _ready() -> void:
 		return
 	var images := await _assets.fetch_images(OfficeMap.required_files(layout, manifest))
 	_map.build(layout, manifest, images)
-	_cast = OfficeCast.new(_map, manifest, OfficeSeats.new(layout, manifest), _assets)
+	var seats := OfficeSeats.new(layout, manifest)
+	_cast = OfficeCast.new(_map, manifest, seats, _assets)
 	add_child(_cast)
+	_live.attach(_cast, AgentSeating.new(layout, manifest, seats), manifest.characters.agent_sheet_ids)
 	_camera.view_changed.connect(_publish_view)
 	_camera.attach(_map)
 	if OS.has_feature("web"):
 		await RenderingServer.frame_post_draw
 		JavaScriptBridge.eval("performance.mark('%s')" % FIRST_FRAME_MARK)
 		_cast_check_hook = CastCheckHook.new(_cast)
+		_live_check_hook = LiveCheckHook.new(_live)
 
 
 func _publish_view(zoom: int, offset: Vector2i) -> void:

@@ -9,6 +9,8 @@ const SCHEMA_VERSION := 1
 ## Facing → the grid step a character with that facing looks along.
 const FACING_STEPS: Dictionary[String, Vector2i] = {
 	"down": Vector2i(0, 1), "up": Vector2i(0, -1), "right": Vector2i(1, 0), "left": Vector2i(-1, 0)}
+## The role of the sheets agents are drawn from.
+const AGENT_SHEET_ROLE := "agent"
 
 var projection: IsoProjection
 var void_tile: int
@@ -53,6 +55,9 @@ class Characters:
 	var animations: Dictionary[String, CharacterAnimation] = {}
 	## Sheet id → file.
 	var sheet_files: Dictionary[String, String] = {}
+	## The agent sheets' ids in palette order: palette p is drawn from the
+	## p-th, counting round when the palette outnumbers them.
+	var agent_sheet_ids := PackedStringArray()
 
 
 class CharacterFacing:
@@ -134,4 +139,6 @@ static func _read_characters(document: Dictionary) -> Characters:
 		result.animations[entry.name] = animation
 	for sheet: Dictionary in document.sheets:
 		result.sheet_files[sheet.id] = sheet.file
+		if sheet.role == AGENT_SHEET_ROLE:
+			result.agent_sheet_ids.append(sheet.id)
 	return result
