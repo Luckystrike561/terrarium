@@ -5,7 +5,8 @@ extends Node2D
 ## paper tag over the character: its teammate name or LEAD, its activity
 ## label, its folder and its task, a status dot beside them, and its context
 ## gauge under the tag. Drawn in frame px, the tag's bottom edge centred on
-## `anchor`, so it keeps its size at every zoom.
+## `anchor`, so it keeps its size at every zoom, and slid along either axis
+## only as far as keeps the tag and its gauge inside the frame.
 
 enum Dot { NONE, PERMISSION, ACTIVE }
 
@@ -100,7 +101,7 @@ func _draw() -> void:
 		lines.append(PaperTag.fitted(font, line, max_text_width))
 	var inner := Vector2i(dot_width + PaperTag.lines_width(font, lines), lines.size() * PaperTag.LINE_HEIGHT_PX)
 	var size := PaperTag.size_around(inner, PADDING)
-	card_rect = Rect2i(anchor - Vector2i(size.x / 2, size.y), size)
+	card_rect = Rect2i(_tag_origin(size), size)
 	PaperTag.draw_card(self, card_rect)
 	var content := card_rect.position + PaperTag.content_offset(PADDING)
 	if dot != Dot.NONE:
@@ -111,8 +112,28 @@ func _draw() -> void:
 		draw_rect(Rect2(dot_rect), color)
 	text_rect = Rect2i(content + Vector2i(dot_width, 0), Vector2i(inner.x - dot_width, inner.y))
 	PaperTag.draw_lines(self, font, text_rect.position, lines)
-	if agent.context_tokens > 0:
+	if _has_gauge():
 		_draw_gauge(float(agent.context_tokens) / agent.max_context_tokens)
+
+
+func _has_gauge() -> bool:
+	return agent.context_tokens > 0
+
+
+## The top-left of a tag `size` px whose bottom edge is centred on `anchor`,
+## slid along each axis just enough to keep it and its gauge in the frame.
+## Its top-left wins on a frame too small to hold it.
+func _tag_origin(size: Vector2i) -> Vector2i:
+	var frame := Vector2i(get_viewport_rect().size)
+	var extent := size
+	if _has_gauge():
+		extent.y += GAUGE_GAP_PX + GAUGE_SIZE.y
+	var centred := anchor - Vector2i(size.x / 2, size.y)
+	return Vector2i(_slid(centred.x, extent.x, frame.x), _slid(centred.y, extent.y, frame.y))
+
+
+static func _slid(start: int, length: int, frame_length: int) -> int:
+	return maxi(mini(start, frame_length - length), 0)
 
 
 func _unfitted_lines() -> Array[PaperTag.Line]:
@@ -129,7 +150,8 @@ func _unfitted_lines() -> Array[PaperTag.Line]:
 
 
 func _draw_gauge(ratio: float) -> void:
-	gauge_rect = Rect2i(Vector2i(anchor.x - GAUGE_SIZE.x / 2, card_rect.end.y + GAUGE_GAP_PX), GAUGE_SIZE)
+	var centre_x := card_rect.position.x + card_rect.size.x / 2
+	gauge_rect = Rect2i(Vector2i(centre_x - GAUGE_SIZE.x / 2, card_rect.end.y + GAUGE_GAP_PX), GAUGE_SIZE)
 	draw_rect(Rect2(gauge_rect), GAUGE_BACKGROUND)
 	var fill := Vector2i(floori(minf(ratio, 1.0) * GAUGE_SIZE.x + 0.5), GAUGE_SIZE.y)
 	draw_rect(Rect2(gauge_rect.position, fill), gauge_color(ratio))

@@ -11,9 +11,12 @@
  * character, every glyph pixel exactly the line's colour and one uniform
  * block of screen pixels. The label and the bubbles must stay attached at
  * zoom 2 and 3 and after a pan, and the label crisp with the frame shown at
- * 1×, 2× and 3×. Then quota meters must stand as jars on the coffee machine
- * with the beans and flags the current client gives them, their beans drawn,
- * and hovering a jar must read out the current client's numbers.
+ * 1×, 2× and 3×. Seated again at a back-row desk, at the fitted view and
+ * panned against the frame's top corners at zoom 3, the tag must slide
+ * inside the frame. Then quota meters must stand as jars on the coffee
+ * machine with the beans and flags the current client gives them, their
+ * beans drawn, and hovering a jar must read out the current client's
+ * numbers.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,6 +29,7 @@ import type { QuotaMeter } from '../../core/src/messages.js';
 import {
   CHARACTER_HIT_HEIGHT,
   CONTEXT_GAUGE_BG,
+  CONTEXT_GAUGE_HEIGHT_PX,
   CONTEXT_GAUGE_WIDTH_PX,
   TEAM_ROLE_COLOR,
   QUOTA_BEAN_COLOR,
@@ -49,12 +53,19 @@ import {
   usageText,
 } from '../../webview-ui/src/office/coffeeBeans.js';
 import { worldToIso } from '../../webview-ui/src/office/iso.js';
-import type { ToolActivity } from '../../webview-ui/src/office/types.js';
+import type { Seat, ToolActivity } from '../../webview-ui/src/office/types.js';
 import { TILE_SIZE } from '../../webview-ui/src/office/types.js';
 import { sendCommand } from './castCheck.js';
 import type { LiveCheck } from './liveCheck.js';
-import type { ExpectedAgents, FrameRect, LiveLabel, LiveState } from './liveExpectations.js';
+import {
+  type ExpectedAgents,
+  type FrameRect,
+  type LiveLabel,
+  type LiveState,
+  SeatRules,
+} from './liveExpectations.js';
 import { compareLive, type CompareFrame, readLive, waitForLive } from './liveState.js';
+import type { Message } from './transportProxy.js';
 
 export interface View {
   zoom: number;
@@ -67,6 +78,8 @@ const WEBVIEW_CSS = path.join(REPO_ROOT, 'webview-ui', 'src', 'index.css');
 const CHANGE_TIMEOUT_MS = 2000;
 /** The Godot camera's WHEEL_GESTURE_GAP_MS, so each wheel event is a gesture of its own. */
 const WHEEL_GAP_MS = 200;
+/** One notch of a mouse wheel, in the browser's wheel delta. */
+const WHEEL_NOTCH_PX = 100;
 const VIEW_TIMEOUT_MS = 5000;
 const RESIZE_TIMEOUT_MS = 5000;
 /** A drag of an odd number of half Godot pixels, in browser px. */
@@ -77,6 +90,11 @@ const OTHER_STRETCHES = [1, 3];
 const ZOOM_STEPS = 2;
 /** The Godot label's gauge: the current client's, halved into frame px. */
 const GAUGE_WIDTH_PX = CONTEXT_GAUGE_WIDTH_PX / 2;
+const GAUGE_HEIGHT_PX = CONTEXT_GAUGE_HEIGHT_PX / 2;
+/** The Godot label's GAUGE_GAP_PX between the tag and its gauge. */
+const GAUGE_GAP_PX = 1;
+/** Frame px off the frame's edges the label's anchor is panned to. */
+const EDGE_INSET_PX = 4;
 /** The Godot jar: its glass border, under a lid this tall, and a bean's pixels less its seam. */
 const JAR_LID_PX = 2;
 const JAR_BORDER_PX = 1;
@@ -176,6 +194,7 @@ export async function checkOverlays(
   failures.push(...(await checkJars(run)));
   failures.push(...(await checkStretches(run)));
   failures.push(...(await checkZoomAndPan(run)));
+  failures.push(...(await checkBackRowDesk(run)));
   await check.page.mouse.move(1, 1);
   return failures;
 }
@@ -338,7 +357,7 @@ async function expectLabel(run: OverlayRun, name: string, stretch: number): Prom
   const label = state.label!;
   const anchorIso = worldToIso(point.x, point.y, TOOL_OVERLAY_VERTICAL_OFFSET);
   const anchor = framePoint(view, anchorIso);
-  const failures = labelGeometryFailures(name, label, anchor);
+  const failures = labelGeometryFailures(name, label, anchor, frameSize(run.check));
   if ((label.dot === null) !== (want.dot === null)) {
     failures.push(
       `${name}: the label's dot is ${label.dot ? 'drawn' : 'missing'}, expected ${want.dot}`,
@@ -388,29 +407,55 @@ function sameLines(drawn: LiveLabel['lines'], want: LiveLabel['lines']): boolean
   );
 }
 
-/** The tag's bottom edge centred on the anchor, the gauge centred under it. */
+/**
+ * The tag's bottom edge centred on the anchor, slid along each axis only as
+ * far as keeps it and its gauge inside the frame, the gauge centred under it.
+ */
 function labelGeometryFailures(
   name: string,
   label: LiveLabel,
   anchor: { x: number; y: number },
+  frame: { width: number; height: number },
 ): string[] {
   const failures: string[] = [];
   if (label.anchor[0] !== anchor.x || label.anchor[1] !== anchor.y) {
     failures.push(`${name}: the label hangs at ${label.anchor}, expected ${anchor.x},${anchor.y}`);
   }
   const [x, y, width, height] = label.card;
-  if (y + height !== anchor.y || x !== anchor.x - Math.floor(width / 2)) {
+  const gaugeExtent = label.gauge ? GAUGE_GAP_PX + GAUGE_HEIGHT_PX : 0;
+  const want = {
+    x: slid(anchor.x - Math.floor(width / 2), width, frame.width),
+    y: slid(anchor.y - height, height + gaugeExtent, frame.height),
+  };
+  if (x !== want.x || y !== want.y) {
     failures.push(
-      `${name}: the label's tag is at ${label.card}, not centred over ${anchor.x},${anchor.y}`,
+      `${name}: the label's tag is at ${label.card}, expected at ${want.x},${want.y} over ${anchor.x},${anchor.y}`,
     );
   }
   if (label.gauge) {
     const [gx, gy, gw] = label.gauge;
-    if (gw !== GAUGE_WIDTH_PX || gy !== y + height + 1 || gx !== anchor.x - GAUGE_WIDTH_PX / 2) {
+    const centre = x + Math.floor(width / 2);
+    if (
+      gw !== GAUGE_WIDTH_PX ||
+      gy !== y + height + GAUGE_GAP_PX ||
+      gx !== centre - GAUGE_WIDTH_PX / 2
+    ) {
       failures.push(`${name}: the gauge is at ${label.gauge}, not centred under the tag`);
     }
   }
   return failures;
+}
+
+/** `start` moved just enough for `length` px from it to fit in `frameLength`, the start winning when it cannot. */
+function slid(start: number, length: number, frameLength: number): number {
+  return Math.max(Math.min(start, frameLength - length), 0);
+}
+
+function frameSize(check: LiveCheck): { width: number; height: number } {
+  return {
+    width: check.viewport.width / check.viewport.stretch,
+    height: check.viewport.height / check.viewport.stretch,
+  };
 }
 
 /**
@@ -766,6 +811,175 @@ async function checkZoomAndPan(run: OverlayRun): Promise<string[]> {
   if (!panned) return [...failures, 'overlays: a drag did not pan the office'];
   failures.push(...(await expectAtView(run, `overlays: zoom ${panned.zoom}, panned`)));
   return failures;
+}
+
+/**
+ * The agent seated at a back-row desk by a snapshot that drops it and one
+ * that brings it back on that saved desk, as a resync after a restart would,
+ * then named as a teammate with a task, a context gauge and a permission
+ * request up, so its tag is as tall as the lead's. At the fitted view its
+ * label's anchor lies so near the frame's top that the tag must slide
+ * down to stay whole in it, and panned at zoom 3 so the anchor lies against
+ * the frame's top-left and then top-right corner the tag must slide along
+ * both axes. At each the badge and bubble must stay where the current client
+ * draws them and the label read as everywhere else.
+ */
+async function checkBackRowDesk(run: OverlayRun): Promise<string[]> {
+  const { check, id } = run;
+  if (!(await wheelTo(check, null, 1))) return ['overlays: wheeling out never reached zoom 1'];
+  const desk = backRowDesk(check);
+  const failures = await seatAt(run, desk.uid);
+  failures.push(
+    ...(await expectState(
+      run,
+      'at a back-row desk, a teammate with a task and a context gauge asking a permission',
+      [
+        { type: 'agentTeamInfo', id, teamName: 'overlays', agentName: TEAMMATE_NAME },
+        { type: 'agentContextUsage', id, ...CONTEXT },
+        { type: 'agentInfo', id, task: TASK },
+        { type: 'agentToolStart', id, ...SECOND_TOOL, toolName: TOOL_NAME },
+        { type: 'agentToolPermission', id },
+      ],
+      () => {
+        run.facts.agentName = TEAMMATE_NAME;
+        run.facts.task = TASK;
+        run.facts.contextRatio = CONTEXT.contextTokens / CONTEXT.maxContextTokens;
+        run.facts.tools = [{ ...SECOND_TOOL, done: false, permissionWait: true }];
+        run.expected.startTool(id, TYPING);
+        run.expected.requestPermission(id, HOLDING_FORM_SEATED);
+      },
+    )),
+  );
+  failures.push(...(await slideFailures(run, 'overlays: at a back-row desk, fitted', false)));
+  const cast = await sendCommand(check.page, { op: 'advance', seconds: 0, steps: 1 });
+  const character = cast.characters.find((c) => c.id === String(id));
+  if (!character) return [...failures, `overlays: no character ${id} at ${desk.uid}`];
+  const iso = worldToIso(character.point[0], character.point[1], TOOL_OVERLAY_VERTICAL_OFFSET);
+  if (!(await wheelTo(check, iso, ZOOM_STEPS + 1))) {
+    return [...failures, `overlays: wheeling in never reached zoom ${ZOOM_STEPS + 1}`];
+  }
+  const frame = frameSize(check);
+  const corners = [
+    { name: 'top-left', x: EDGE_INSET_PX },
+    { name: 'top-right', x: frame.width - EDGE_INSET_PX },
+  ];
+  for (const corner of corners) {
+    const name = `overlays: at a back-row desk against the frame's ${corner.name}`;
+    if (!(await panTo(check, iso, { x: corner.x, y: EDGE_INSET_PX }))) {
+      failures.push(`${name}: a drag did not pan the office`);
+      continue;
+    }
+    failures.push(...(await expectAtView(run, name)));
+    failures.push(...(await slideFailures(run, name, true)));
+  }
+  return failures;
+}
+
+/** The first desk of the back row: the row nearest the office's top corner, so the top of the fitted view. */
+function backRowDesk(check: LiveCheck): Seat {
+  const desks = new SeatRules(check.plan.layout).desks();
+  const backDepth = Math.min(...desks.map((d) => d.seatCol + d.seatRow));
+  return desks.find((d) => d.seatCol + d.seatRow === backDepth)!;
+}
+
+/**
+ * Sends the snapshot without the agent, waits for its character to go, then
+ * the snapshot with it back on `seatId` saved, which brings it back as a new
+ * character with none of its activity, team or task.
+ */
+async function seatAt(run: OverlayRun, seatId: string): Promise<string[]> {
+  const { check, expected, id } = run;
+  const snapshot = [...check.proxy.frames]
+    .reverse()
+    .find((f) => f.message.type === 'existingAgents')!.message;
+  const meta = { ...(snapshot.agentMeta as Record<string, Message>)[String(id)], seatId };
+  const name = `overlays: the agent gone to take ${seatId}`;
+  check.proxy.send([JSON.stringify({ ...snapshot, agents: [] })]);
+  expected.leave(id);
+  try {
+    await waitForLive(
+      check.page,
+      (s) => expected.mismatches(s, name).length === 0,
+      CHANGE_TIMEOUT_MS,
+    );
+  } catch {
+    return [`${name}: still drawn ${CHANGE_TIMEOUT_MS} ms after a snapshot without it`];
+  }
+  check.proxy.send([
+    JSON.stringify({ ...snapshot, agents: [id], agentMeta: { [String(id)]: meta } }),
+  ]);
+  expected.join(id, meta, new Set([seatId]), TYPING);
+  Object.assign(run.facts, { tools: [], task: '', isLead: false, agentName: '', contextRatio: 0 });
+  return [];
+}
+
+/**
+ * Failures unless the hovered label's tag slid off the spot centred over its
+ * anchor: down, and sideways too when `isSideways`. Otherwise the step
+ * never put the tag against the frame's edge it is named for.
+ */
+async function slideFailures(
+  run: OverlayRun,
+  name: string,
+  isSideways: boolean,
+): Promise<string[]> {
+  const label = (await readLive(run.check.page))?.label;
+  if (!label) return [`${name}: no label once hovered`];
+  const [x, y, width, height] = label.card;
+  const slidDown = y !== label.anchor[1] - height;
+  const slidSideways = x !== label.anchor[0] - Math.floor(width / 2);
+  if (slidDown && (slidSideways || !isSideways)) return [];
+  return [
+    `${name}: the tag at ${label.card} never had to slide, so it was not against the frame's edge`,
+  ];
+}
+
+/**
+ * Wheels the office to `zoom`, one step a gesture, on frame point of `iso`
+ * or, for null, the page's centre. The view reached, or null when a step
+ * changed nothing.
+ */
+async function wheelTo(
+  check: LiveCheck,
+  iso: { x: number; y: number } | null,
+  zoom: number,
+): Promise<View | null> {
+  const { page, viewport } = check;
+  let view = (await check.readView())!;
+  const frameCentre = { x: frameSize(check).width / 2, y: frameSize(check).height / 2 };
+  while (view.zoom !== zoom) {
+    const at = iso ? framePoint(view, iso) : frameCentre;
+    const step = Math.sign(zoom - view.zoom);
+    await page.waitForTimeout(WHEEL_GAP_MS);
+    await page.mouse.move(at.x * viewport.stretch, at.y * viewport.stretch);
+    await page.mouse.wheel(0, -WHEEL_NOTCH_PX * step);
+    const from = view.zoom;
+    const next = await waitForView(check, (v) => v.zoom === from + step);
+    if (!next) return null;
+    view = next;
+  }
+  return view;
+}
+
+/**
+ * Drags the office so that `iso` lands on frame px `target`, as far as the
+ * camera's clamp allows, the drag centred on the page so it stays on it.
+ */
+async function panTo(
+  check: LiveCheck,
+  iso: { x: number; y: number },
+  target: { x: number; y: number },
+): Promise<View | null> {
+  const before = (await check.readView())!;
+  const from = framePoint(before, iso);
+  const { page, viewport } = check;
+  const dx = (target.x - from.x) * viewport.stretch;
+  const dy = (target.y - from.y) * viewport.stretch;
+  await page.mouse.move(viewport.width / 2 - dx / 2, viewport.height / 2 - dy / 2);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(viewport.width / 2 + dx / 2, viewport.height / 2 + dy / 2, { steps: 4 });
+  await page.mouse.up({ button: 'middle' });
+  return waitForView(check, (v) => v.offsetX !== before.offsetX || v.offsetY !== before.offsetY);
 }
 
 /** The badge and bubble at the view the page shows, then the label. */
