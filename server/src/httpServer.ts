@@ -5,18 +5,26 @@ import * as crypto from 'crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import Fastify from 'fastify';
 import * as fs from 'fs';
+import * as path from 'path';
 
 import type { AgentRuntime } from './agentRuntime.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import type { AssetCache, SetHooksEnabledSideEffect } from './clientMessageHandler.js';
 import { handleClientMessage } from './clientMessageHandler.js';
 import {
+  ASSETS_ROUTE_PREFIX,
+  DEFAULT_ROOT_CLIENT,
   GODOT_ROUTE_PREFIX,
   HOOK_API_PREFIX,
   MAX_HOOK_BODY_SIZE,
+  type OFFICE_CLIENTS,
+  PIXI_ROUTE_PREFIX,
   WS_CLOSE_FORBIDDEN_ORIGIN,
 } from './constants.js';
 import type { AgentState } from './types.js';
+
+/** An office client the server can serve while the Godot client replaces the Pixi one. */
+export type OfficeClient = (typeof OFFICE_CLIENTS)[number];
 
 /** Options for creating the HTTP + WebSocket server. */
 export interface HttpServerOptions {
@@ -30,10 +38,12 @@ export interface HttpServerOptions {
   store: AgentStateStore;
   /** Shared agent lifecycle core (toggle side effects, closing agents, connections). */
   runtime?: AgentRuntime;
-  /** Path to SPA dist directory for static serving (standalone only) */
-  staticDir?: string;
+  /** Path to the Pixi client's build, served under PIXI_ROUTE_PREFIX (standalone only) */
+  pixiDir?: string;
   /** Path to the Godot client's web export, served under GODOT_ROUTE_PREFIX when it was built (standalone only) */
   godotDir?: string;
+  /** The client the root route serves. Default: DEFAULT_ROOT_CLIENT */
+  rootClient?: OfficeClient;
   /** Cached assets loaded at startup (standalone only) */
   assetCache?: AssetCache;
   /** Callback when a hook event is received */
@@ -65,21 +75,7 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
   await app.register(fastifyCors, { origin: true });
   await app.register(fastifyWebsocket);
 
-  // Static SPA serving
-  if (options.staticDir) {
-    await app.register(fastifyStatic, {
-      root: options.staticDir,
-      prefix: '/',
-    });
-    // HTML5 history fallback: serve index.html for unmatched routes
-    app.setNotFoundHandler((_req, reply) => {
-      reply.sendFile('index.html');
-    });
-  }
-
-  if (options.godotDir && fs.existsSync(options.godotDir)) {
-    await registerGodotRoute(app, options.godotDir);
-  }
+  await registerOfficeClientRoutes(app, options);
 
   // ── Routes ──────────────────────────────────────────────────
 
@@ -96,32 +92,110 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
   return { app, port };
 }
 
-// ── Godot web client ───────────────────────────────────────────
+// ── Office clients ─────────────────────────────────────────────
 
 /**
- * Serves the export with the `.br` / `.gz` siblings `npm run godot:export`
- * writes, picked by Accept-Encoding. Its own scope so a missing file is a 404
- * instead of the SPA's index.html fallback.
+ * Serves every built client on its own route, `/pixi/` and `/godot/`, and the
+ * root client at `/` as well. Throws when the root client is the Godot client
+ * and its export was never built, so a server never starts with a root route
+ * that cannot load.
  */
-async function registerGodotRoute(app: FastifyInstance, godotDir: string): Promise<void> {
-  // The export's index.html loads its files by relative URL, so it only works from the directory URL.
-  app.get(GODOT_ROUTE_PREFIX, (req, reply) => {
-    const query = req.url.slice(GODOT_ROUTE_PREFIX.length);
-    return reply.redirect(`${GODOT_ROUTE_PREFIX}/${query}`, 301);
+async function registerOfficeClientRoutes(
+  app: FastifyInstance,
+  options: HttpServerOptions,
+): Promise<void> {
+  const { pixiDir } = options;
+  const godotDir =
+    options.godotDir !== undefined && fs.existsSync(options.godotDir)
+      ? options.godotDir
+      : undefined;
+
+  if ((options.rootClient ?? DEFAULT_ROOT_CLIENT) === 'godot') {
+    if (godotDir === undefined) {
+      throw new Error(
+        `The root route is set to the Godot client, but its export was not found at ${options.godotDir ?? '(no path)'}. Build it with \`npm run godot:export\`.`,
+      );
+    }
+    await registerGodotAtRoot(app, godotDir, pixiDir);
+  } else if (pixiDir !== undefined) {
+    await registerPixiAtRoot(app, pixiDir);
+  }
+
+  if (pixiDir !== undefined) {
+    await registerClientRoute(app, PIXI_ROUTE_PREFIX, { root: pixiDir, preCompressed: false });
+  }
+  if (godotDir !== undefined) {
+    await registerClientRoute(app, GODOT_ROUTE_PREFIX, { root: godotDir, preCompressed: true });
+  }
+}
+
+/** The Pixi client at `/`, with its index.html answering every unmatched route. */
+async function registerPixiAtRoot(app: FastifyInstance, pixiDir: string): Promise<void> {
+  await app.register(fastifyStatic, { root: pixiDir, prefix: '/' });
+  app.setNotFoundHandler((_req, reply) => {
+    reply.sendFile('index.html');
+  });
+}
+
+/**
+ * The Godot export at `/`. It loads the office manifest and sprite sheets from
+ * `/assets/`, which the Pixi client's build holds and serves at `/` when that
+ * client is the root one, so they are served from there here too.
+ */
+async function registerGodotAtRoot(
+  app: FastifyInstance,
+  godotDir: string,
+  pixiDir: string | undefined,
+): Promise<void> {
+  await app.register(async (scope) => {
+    await scope.register(fastifyStatic, {
+      root: godotDir,
+      prefix: '/',
+      decorateReply: false,
+      preCompressed: true,
+    });
+  });
+  if (pixiDir === undefined) return;
+  await app.register(
+    async (scope) => {
+      await scope.register(fastifyStatic, {
+        root: path.join(pixiDir, ASSETS_ROUTE_PREFIX),
+        prefix: '/',
+        decorateReply: false,
+      });
+    },
+    { prefix: ASSETS_ROUTE_PREFIX },
+  );
+}
+
+/**
+ * One client under its own prefix. `preCompressed` serves the `.br` / `.gz`
+ * siblings `npm run godot:export` writes, picked by Accept-Encoding. Its own
+ * scope so a missing file is a 404 instead of the root client's index.html.
+ */
+async function registerClientRoute(
+  app: FastifyInstance,
+  prefix: string,
+  files: { root: string; preCompressed: boolean },
+): Promise<void> {
+  // Both clients load their files by relative URL, so they only work from the directory URL.
+  app.get(prefix, (req, reply) => {
+    const query = req.url.slice(prefix.length);
+    return reply.redirect(`${prefix}/${query}`, 301);
   });
   await app.register(
     async (scope) => {
       await scope.register(fastifyStatic, {
-        root: godotDir,
+        root: files.root,
         prefix: '/',
         decorateReply: false,
-        preCompressed: true,
+        preCompressed: files.preCompressed,
       });
       scope.setNotFoundHandler((_req, reply) => {
         reply.code(404).send({ error: 'Not found' });
       });
     },
-    { prefix: GODOT_ROUTE_PREFIX },
+    { prefix },
   );
 }
 

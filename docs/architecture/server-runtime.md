@@ -36,15 +36,18 @@ Two classes that replaced ad-hoc module state.
 
 Fastify v5 with `@fastify/cors`, `@fastify/websocket` and `@fastify/static` (`server/src/httpServer.ts`):
 
-| Method | Path                     | Purpose                                 |
-| ------ | ------------------------ | --------------------------------------- |
-| POST   | `/api/hooks/:providerId` | Bearer-authenticated hook event ingress |
-| GET    | `/api/health`            | Liveness: `{ ok, version, port, pid }`  |
-| GET    | `/ws`                    | Bidirectional protocol channel          |
-| GET    | `/godot/*`               | Godot client web export, when built     |
-| GET    | `/*`                     | Webview SPA                             |
+| Method | Path                     | Purpose                                                                              |
+| ------ | ------------------------ | ------------------------------------------------------------------------------------ |
+| POST   | `/api/hooks/:providerId` | Bearer-authenticated hook event ingress                                              |
+| GET    | `/api/health`            | Liveness: `{ ok, version, port, pid }`                                               |
+| GET    | `/ws`                    | Bidirectional protocol channel                                                       |
+| GET    | `/godot/*`               | Godot client web export, when built                                                  |
+| GET    | `/pixi/*`                | Webview SPA (the Pixi client)                                                        |
+| GET    | `/*`                     | The root client: the webview SPA, or the Godot export under `TERRARIUM_CLIENT=godot` |
 
 `/godot/` exists only when `dist/godot/` was there when the server started (`npm run godot:export`, then restart the server: `npm run dev`'s `node --watch` does not watch `dist/`). A later re-export is served at once, because the files are read per request. It serves the export's `.br` or `.gz` sibling by `Accept-Encoding`, answers a missing file with 404 rather than the SPA, and redirects `/godot` to `/godot/`. Without an export the SPA fallback answers there as it always did. Details: [godot-client.md](godot-client.md).
+
+`TERRARIUM_CLIENT` is the one switch for the root route, read at startup: unset or `pixi` serves the SPA there exactly as before, `godot` serves the Godot export there, with `/assets/` still served from the SPA build, and refuses to start when there is no export. `/pixi/` and `/godot/` stay up whatever it says, so rolling back is a restart without it. Details: [godot-client.md](godot-client.md#cutover).
 
 `/ws` accepts same-origin connections and grants privileged messages only to a socket that presents the server token. The gate and why it is built that way are in [consent.md](consent.md#who-may-answer-the-ws-gate).
 

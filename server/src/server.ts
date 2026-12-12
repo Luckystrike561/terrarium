@@ -13,6 +13,7 @@ import {
   SERVER_REGISTRY_PROTOCOL_VERSION,
   SERVERS_DIR,
 } from './constants.js';
+import type { OfficeClient } from './httpServer.js';
 import { createHttpServer } from './httpServer.js';
 import type { ServerConfig } from './serverConfig.js';
 import { isServerConfig, isServerTarget } from './serverConfig.js';
@@ -24,7 +25,7 @@ type HookEventCallback = (providerId: string, event: Record<string, unknown>) =>
 
 /**
  * Terrarium server: receives hook events, broadcasts state via WebSocket,
- * and serves the SPA.
+ * and serves the office clients.
  *
  * Routes (via Fastify in httpServer.ts):
  * - `POST /api/hooks/:providerId` -- hook event (auth required, 64KB body limit)
@@ -59,8 +60,9 @@ export class TerrariumServer {
     runtime?: AgentRuntime;
     host?: string;
     port?: number;
-    staticDir?: string;
+    pixiDir?: string;
     godotDir?: string;
+    rootClient?: OfficeClient;
     assetCache?: AssetCache;
     onSetHooksEnabled?: SetHooksEnabledSideEffect;
   }): Promise<ServerConfig> {
@@ -89,8 +91,9 @@ export class TerrariumServer {
       token,
       store: store!,
       runtime: options?.runtime,
-      staticDir: options?.staticDir,
+      pixiDir: options?.pixiDir,
       godotDir: options?.godotDir,
+      rootClient: options?.rootClient,
       assetCache: options?.assetCache,
       onHookEvent: (providerId, event) => this.callback?.(providerId, event),
       onSetHooksEnabled: options?.onSetHooksEnabled,
