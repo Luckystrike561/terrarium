@@ -29,6 +29,19 @@ export const SortLayer = {
 } as const;
 
 const EPS = 1e-6;
+/** Half-extent (tiles) of a character's or pet's sort box around its feet. */
+const ACTOR_SORT_HALF = 0.01;
+
+/** Sort box of a character or pet standing or sitting at tile coordinates (col, row). */
+export function actorSortBox(col: number, row: number): SortBox {
+  return {
+    minCol: col - ACTOR_SORT_HALF,
+    minRow: row - ACTOR_SORT_HALF,
+    maxCol: col + ACTOR_SORT_HALF,
+    maxRow: row + ACTOR_SORT_HALF,
+    layer: SortLayer.ACTOR,
+  };
+}
 
 function depth(b: SortBox): number {
   return b.minCol + b.maxCol + b.minRow + b.maxRow;
