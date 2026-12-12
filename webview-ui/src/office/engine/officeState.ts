@@ -53,6 +53,7 @@ import {
   withPathableSeatsUnblocked,
 } from './seatAssignment.js';
 import { anchorTile } from './seatPlacement.js';
+import { tickSpeechBubble } from './speechBubbles.js';
 import { addSubagent, removeAllSubagents, removeSubagent, subagentKey } from './subagents.js';
 
 /** The `saveAgentSeats` payload: each agent's palette, hue and seat, by agent id. */
@@ -487,15 +488,7 @@ export class OfficeState {
         ),
       );
 
-      // Tick bubble timer for waiting bubbles. An agent queued at the CTO door
-      // for input keeps its "waiting for input" badge until the queue clears.
-      if (ch.bubbleType === 'waiting' && !(ch.ctoQueueSlot && ch.waitingAwaitingInput)) {
-        ch.bubbleTimer -= dt;
-        if (ch.bubbleTimer <= 0) {
-          ch.bubbleType = null;
-          ch.bubbleTimer = 0;
-        }
-      }
+      tickSpeechBubble(ch, dt);
     }
     // Remove characters that finished despawn
     for (const id of toDelete) {

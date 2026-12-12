@@ -8,8 +8,9 @@
  * edges, must equal the current client's office rasterised by
  * loadReferenceOffice, every office pixel a whole block of screen pixels.
  * Its characters must sit on every seat, play every animation and walk as
- * castCheck works them out from the office manifest, frames included, and
- * follow live agents through /ws as liveCheck requires.
+ * castCheck works them out from the office manifest, frames included,
+ * follow live agents through /ws as liveCheck requires and show their
+ * overlays and the quota jars as overlayCheck requires.
  * Needs `npm run build` and `npm run godot:export` first.
  */
 import { spawn } from 'node:child_process';
@@ -650,6 +651,15 @@ async function checkLive(browser) {
         plan,
         serverUrl: url,
         compare: compareAtFittedView(office.page, reference, plan.layout),
+        compareView: async (label, characters) => {
+          const view = await readView(office.page);
+          if (!view) return [`${label}: Godot never published its view`];
+          return compareFrame(office.page, reference, view, label, characters);
+        },
+        render: (view, characters) =>
+          reference.render({ ...view, ...GODOT_FRAME, background: CLEAR_COLOR }, characters),
+        readView: () => readView(office.page),
+        viewport: { ...BROWSER_VIEWPORT, stretch: STRETCH },
       };
       const failures = office.consoleProblems.map((problem) => `console ${problem}`);
       failures.push(...(await checkLiveState(check)));

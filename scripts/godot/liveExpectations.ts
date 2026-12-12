@@ -2,17 +2,44 @@
  * What the live office in `godot:check` must show: the current client's seat
  * rule for an agent that joins, taken from its own functions, and the agents
  * followed through the scenario with the look, seat and animation each
- * character must have.
+ * character must have, and the status badge and speech bubble the current
+ * client's own functions give it.
  */
+import {
+  clearPermissionBubble,
+  showPermissionBubble,
+  showWaitingBubble,
+} from '../../webview-ui/src/office/engine/agentStatus.js';
 import { computeOfficeTiles, findCtoSeatId } from '../../webview-ui/src/office/engine/ctoOffice.js';
 import { computeRestSeats, seatZone } from '../../webview-ui/src/office/engine/seatAssignment.js';
+import {
+  speechBubbleOf,
+  statusBadgeSprite,
+  tickSpeechBubble,
+} from '../../webview-ui/src/office/engine/speechBubbles.js';
 import {
   getBlockedTiles,
   layoutToSeats,
   layoutToTileMap,
 } from '../../webview-ui/src/office/layout/layoutSerializer.js';
 import { getWalkableTiles } from '../../webview-ui/src/office/layout/tileMap.js';
-import type { OfficeLayout, Seat } from '../../webview-ui/src/office/types.js';
+import {
+  BUBBLE_PERMISSION_SPRITE,
+  BUBBLE_WAITING_SPRITE,
+  STATUS_DONE_SPRITE,
+  STATUS_IDLE_SPRITE,
+  STATUS_PERMISSION_SPRITE,
+  STATUS_WAITING_INPUT_SPRITE,
+  STATUS_WORKING_SPRITE,
+} from '../../webview-ui/src/office/sprites/spriteData.js';
+import type {
+  Character,
+  CtoQueueReason,
+  OfficeLayout,
+  Seat,
+  SpriteData,
+} from '../../webview-ui/src/office/types.js';
+import type { ReferenceOverlay } from './officeReference.js';
 import type { Message } from './transportProxy.js';
 
 /** The current client's hue shifts for a palette handed out again: from HUE_SHIFT_MIN_DEG, HUE_SHIFT_RANGE_DEG of them. */
@@ -20,6 +47,19 @@ export const HUE_SHIFT_MIN_DEG = 45;
 export const HUE_SHIFT_RANGE_DEG = 271;
 
 export type Tile = [col: number, row: number];
+/** x, y, width, height in Godot frame px. */
+export type FrameRect = [x: number, y: number, width: number, height: number];
+
+/** The current client's bubble and badge sprites, by the name of the file each is drawn from. */
+export const OVERLAY_SPRITE_NAMES = new Map<SpriteData, string>([
+  [BUBBLE_PERMISSION_SPRITE, 'bubble-permission'],
+  [BUBBLE_WAITING_SPRITE, 'bubble-waiting'],
+  [STATUS_PERMISSION_SPRITE, 'status-permission'],
+  [STATUS_WORKING_SPRITE, 'status-working'],
+  [STATUS_WAITING_INPUT_SPRITE, 'status-waiting-input'],
+  [STATUS_DONE_SPRITE, 'status-done'],
+  [STATUS_IDLE_SPRITE, 'status-idle'],
+]);
 
 /** A character drawn for an agent, as the Godot client reports it. */
 export interface LiveCharacter {
@@ -29,12 +69,45 @@ export interface LiveCharacter {
   seat: string | null;
   tile: Tile;
   animation: string;
+  /** Its status badge's sprite, null until the overlays' art is fetched. */
+  badge: string | null;
+  bubble: { sprite: string; alpha: number } | null;
+}
+
+export interface LiveLabel {
+  id: number;
+  /** Where the tag's bottom edge is centred. */
+  anchor: [x: number, y: number];
+  card: FrameRect;
+  text: FrameRect;
+  dot: FrameRect | null;
+  gauge: FrameRect | null;
+  lines: Array<{ text: string; color: string; bold: boolean }>;
+}
+
+export interface LiveJar {
+  id: string;
+  beans: number;
+  empty: boolean;
+  unavailable: boolean;
+  stale: boolean;
+  rect: FrameRect;
 }
 
 export interface LiveState {
   snapshots: number;
   characters: LiveCharacter[];
+  hovered: number | null;
+  label: LiveLabel | null;
+  jars: LiveJar[];
+  readout: { id: string; rect: FrameRect; lines: string[] } | null;
 }
+
+/** The parts of a character the current client's bubble and badge functions read. */
+type BubbleModel = Pick<
+  Character,
+  'id' | 'isActive' | 'bubbleType' | 'bubbleTimer' | 'waitingAwaitingInput' | 'ctoQueueSlot'
+>;
 
 /** The current client's seat rule for an agent that joins, from its own functions. */
 export class SeatRules {
@@ -136,6 +209,12 @@ interface ExpectedAgent {
 /** The agents the office must draw, followed through the scenario. */
 export class ExpectedAgents {
   private readonly agents = new Map<number, ExpectedAgent>();
+  /**
+   * Each agent as the current client's bubble and badge functions see it,
+   * the CTO queue reduced to whether the agent is in it: this client has no
+   * queue to run out of spots.
+   */
+  private readonly bubbles = new Map<number, Character>();
 
   constructor(
     private readonly agentSheets: string[],
@@ -151,6 +230,7 @@ export class ExpectedAgents {
       seats,
       animation,
     });
+    this.resetActivity(id);
   }
 
   /**
@@ -171,10 +251,104 @@ export class ExpectedAgents {
       seats,
       animation,
     });
+    this.resetActivity(id);
   }
 
   leave(id: number): void {
     this.agents.delete(id);
+    this.bubbles.delete(id);
+  }
+
+  /** Back to how the current client creates a character: active, no bubble, as a resync leaves it before the replay. */
+  resetActivity(id: number): void {
+    const model: BubbleModel = {
+      id,
+      isActive: true,
+      bubbleType: null,
+      bubbleTimer: 0,
+      waitingAwaitingInput: false,
+      ctoQueueSlot: null,
+    };
+    this.bubbles.set(id, model as Character);
+  }
+
+  /** A tool starts with no permission pending: the agent is active again and its permission bubble goes. */
+  startTool(id: number, animation: string): void {
+    this.bubbles.get(id)!.isActive = true;
+    this.leaveQueue(id, 'input');
+    this.clearPermission(id, animation);
+  }
+
+  /** The agent's tools clear, and its permission bubble with them. */
+  clearTools(id: number, animation: string): void {
+    this.clearPermission(id, animation);
+  }
+
+  /** The turn ends with nothing pending. */
+  endTurn(id: number, animation: string): void {
+    this.stopTurn(id, animation, false);
+  }
+
+  /** The turn ends on a question to the user. */
+  waitForInput(id: number, animation: string): void {
+    this.stopTurn(id, animation, true);
+  }
+
+  requestPermission(id: number, animation: string): void {
+    showPermissionBubble(id, this.bubbles, (agent, reason) => this.joinQueue(agent, reason));
+    this.play(id, animation);
+  }
+
+  clearPermission(id: number, animation: string): void {
+    clearPermissionBubble(id, this.bubbles, (agent, reason) => this.leaveQueue(agent, reason));
+    this.play(id, animation);
+  }
+
+  /** Moves the office clock on, which runs finished turns' bubbles down. */
+  advance(seconds: number): void {
+    for (const model of this.bubbles.values()) tickSpeechBubble(model, seconds);
+  }
+
+  /** Agent `id` as the current client's bubble and badge functions see it. */
+  characterOf(id: number): Readonly<BubbleModel> {
+    return this.bubbles.get(id)!;
+  }
+
+  /** The badge and bubble agent `id`'s character must show, `seated` or not. */
+  overlayOf(id: number, seated: boolean): ReferenceOverlay {
+    const model = this.bubbles.get(id)!;
+    return { seated, badge: statusBadgeSprite(model), bubble: speechBubbleOf(model) };
+  }
+
+  private stopTurn(id: number, animation: string, awaitingInput: boolean): void {
+    this.bubbles.get(id)!.isActive = false;
+    showWaitingBubble(
+      id,
+      awaitingInput,
+      this.bubbles,
+      (agent, reason) => this.joinQueue(agent, reason),
+      (agent, reason) => this.leaveQueue(agent, reason),
+    );
+    this.play(id, animation);
+  }
+
+  /** The current client's CTO queue for one agent: a permission request is never replaced by waiting for input. */
+  private joinQueue(id: number, reason: CtoQueueReason): void {
+    const model = this.bubbles.get(id)!;
+    if (model.ctoQueueSlot?.reason === 'permission') return;
+    model.ctoQueueSlot = {
+      col: 0,
+      row: 0,
+      facing: 0,
+      seated: false,
+      reason,
+    } as Character['ctoQueueSlot'];
+  }
+
+  private leaveQueue(id: number, reason?: CtoQueueReason): void {
+    const model = this.bubbles.get(id)!;
+    if (!model.ctoQueueSlot || (reason && model.ctoQueueSlot.reason !== reason)) return;
+    model.ctoQueueSlot = null;
   }
 
   play(id: number, animation: string): void {
@@ -237,7 +411,28 @@ export class ExpectedAgents {
       if (ch.animation !== agent.animation) {
         failures.push(`${label}: ${id} plays ${ch.animation}, expected ${agent.animation}`);
       }
+      failures.push(...this.overlayMismatches(id, ch, label));
       failures.push(...this.placementMismatches(id, agent, ch, label));
+    }
+    return failures;
+  }
+
+  private overlayMismatches(id: number, ch: LiveCharacter, label: string): string[] {
+    const { badge, bubble } = this.overlayOf(id, ch.seat !== null);
+    const failures: string[] = [];
+    const badgeName = OVERLAY_SPRITE_NAMES.get(badge);
+    if (ch.badge !== badgeName) {
+      failures.push(`${label}: ${id} shows badge ${ch.badge}, expected ${badgeName}`);
+    }
+    const bubbleName = bubble ? OVERLAY_SPRITE_NAMES.get(bubble.sprite) : null;
+    const drawnBubble = ch.bubble?.sprite ?? null;
+    if (
+      drawnBubble !== bubbleName ||
+      Math.abs((ch.bubble?.alpha ?? 0) - (bubble?.alpha ?? 0)) > 1e-6
+    ) {
+      failures.push(
+        `${label}: ${id} shows bubble ${JSON.stringify(ch.bubble)}, expected ${bubbleName} at ${bubble?.alpha}`,
+      );
     }
     return failures;
   }

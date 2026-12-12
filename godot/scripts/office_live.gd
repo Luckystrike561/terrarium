@@ -66,6 +66,7 @@ func attach(cast: OfficeCast, seating: AgentSeating, agent_sheet_ids: PackedStri
 	_cast = cast
 	_seating = seating
 	_agent_sheet_ids = agent_sheet_ids
+	_cast.advanced.connect(_on_clock)
 	_is_dirty = true
 
 
@@ -79,6 +80,12 @@ func _process(_delta: float) -> void:
 
 func _on_message(message: Dictionary) -> void:
 	if roster.apply(message):
+		_is_dirty = true
+
+
+## Runs the turn ends' bubbles down on the office clock, which the web export check can stop.
+func _on_clock(seconds: float) -> void:
+	if roster.advance(seconds):
 		_is_dirty = true
 
 

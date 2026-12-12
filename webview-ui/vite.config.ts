@@ -24,6 +24,24 @@ interface DecodedCache {
   furniture: ReturnType<typeof decodeAllFurniture> | null;
 }
 
+// ── Overlay sprites for the Godot client ─────────────────────────────────────
+
+/** The speech bubble and status badge sprites the office bundles, which the Godot client reads from the build. */
+const OVERLAY_SPRITES_FILE = 'overlay-sprites.json';
+const SPRITES_DIR = path.resolve(__dirname, 'src/office/sprites');
+const OVERLAY_SPRITE_FILE_PATTERN = /^(bubble|status)-.+\.json$/;
+
+/** Sprite name → its { palette, pixels } JSON, for every bubble and badge sprite. */
+function readOverlaySprites(): Record<string, unknown> {
+  const sprites: Record<string, unknown> = {};
+  for (const file of fs.readdirSync(SPRITES_DIR).sort()) {
+    if (!OVERLAY_SPRITE_FILE_PATTERN.test(file)) continue;
+    const { palette, pixels } = JSON.parse(fs.readFileSync(path.join(SPRITES_DIR, file), 'utf8'));
+    sprites[path.basename(file, '.json')] = { palette, pixels };
+  }
+  return sprites;
+}
+
 // ── Vite plugin ───────────────────────────────────────────────────────────────
 
 function browserMockAssetsPlugin(): Plugin {
@@ -114,6 +132,10 @@ function browserMockAssetsPlugin(): Plugin {
       fs.writeFileSync(
         path.join(distAssetsDir, 'asset-index.json'),
         JSON.stringify(buildAssetIndex(assetsDir)),
+      );
+      fs.writeFileSync(
+        path.join(distAssetsDir, OVERLAY_SPRITES_FILE),
+        JSON.stringify(readOverlaySprites()),
       );
     },
   };
