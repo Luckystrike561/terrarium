@@ -1,10 +1,14 @@
 class_name OfficeManifest
 extends RefCounted
 
-## The parts of assets/office-manifest.json the static office needs: the
-## projection, the tile textures and every furniture frame a layout may place.
+## The parts of assets/office-manifest.json the office needs: the
+## projection, the tile textures, every furniture frame a layout may place
+## and how character sheets are cut, faced and played.
 
 const SCHEMA_VERSION := 1
+## Facing → the grid step a character with that facing looks along.
+const FACING_STEPS: Dictionary[String, Vector2i] = {
+	"down": Vector2i(0, 1), "up": Vector2i(0, -1), "right": Vector2i(1, 0), "left": Vector2i(-1, 0)}
 
 var projection: IsoProjection
 var void_tile: int
@@ -21,6 +25,7 @@ var carpet_grid_columns: int
 var carpet_corner_bits: Dictionary[String, int] = {}
 ## Catalog id → FurnitureFrame.
 var furniture: Dictionary[String, FurnitureFrame] = {}
+var characters: Characters
 
 
 class FurnitureFrame:
@@ -30,6 +35,38 @@ class FurnitureFrame:
 	var category: String
 	var placement: String
 	var orientation: String
+	## Seat surface above the floor, or -1 for an item nothing sits on.
+	var seat_z: int
+
+
+## Every character sheet shares one frame grid: a row per drawn facing, a
+## column per frame.
+class Characters:
+	var frame_size: Vector2i
+	## Frame pixel on the floor point under a standing character's feet.
+	var anchor: Vector2i
+	## Frame pixel on the seat point of a seated character.
+	var seated_anchor: Vector2i
+	## Facing name → CharacterFacing.
+	var facings: Dictionary[String, CharacterFacing] = {}
+	## Animation name → CharacterAnimation.
+	var animations: Dictionary[String, CharacterAnimation] = {}
+	## Sheet id → file.
+	var sheet_files: Dictionary[String, String] = {}
+
+
+class CharacterFacing:
+	var row: int
+	## The row is drawn flipped horizontally.
+	var mirrored: bool
+
+
+class CharacterAnimation:
+	## Sheet columns in play order.
+	var columns := PackedInt32Array()
+	var frame_duration_sec: float
+	## Drawn with the seated anchor on a seat point, not the anchor on the floor.
+	var seated: bool
 
 
 ## Null, with the reason logged, when the text is not a manifest this client reads.
@@ -73,4 +110,28 @@ func _read(document: Dictionary) -> void:
 				entry.category = item.category
 				entry.placement = item.placement
 				entry.orientation = variant.orientation if variant.orientation != null else ""
+				entry.seat_z = int(item.seatZ) if item.seatZ != null else -1
 				furniture[frame.id] = entry
+	characters = _read_characters(document.characters)
+
+
+static func _read_characters(document: Dictionary) -> Characters:
+	var result := Characters.new()
+	result.frame_size = Vector2i(int(document.frameSize.width), int(document.frameSize.height))
+	result.anchor = Vector2i(int(document.anchor.x), int(document.anchor.y))
+	result.seated_anchor = Vector2i(int(document.seatedAnchor.x), int(document.seatedAnchor.y))
+	for entry: Dictionary in document.facings:
+		var facing := CharacterFacing.new()
+		facing.row = int(entry.row)
+		facing.mirrored = bool(entry.mirrored)
+		result.facings[entry.facing] = facing
+	for entry: Dictionary in document.animations:
+		var animation := CharacterAnimation.new()
+		for column: Variant in entry.frames:
+			animation.columns.append(int(column))
+		animation.frame_duration_sec = float(entry.frameDurationSec)
+		animation.seated = bool(entry.seated)
+		result.animations[entry.name] = animation
+	for sheet: Dictionary in document.sheets:
+		result.sheet_files[sheet.id] = sheet.file
+	return result
