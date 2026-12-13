@@ -117,7 +117,7 @@ The scale check (`scale_check3d`) takes the desk, the cushioned chair and the mo
 
 - **Floor.** One quad per floor tile at height 0, split 4 × 4 so the baked occlusion and shadows have vertices to vary across, coloured with the mean of its floor texture colourised as the 2D client colourises it (`colorize.py` ports `colorizeSprite` and `flatColorizeSprite`, rounding included). A glass partition stands on the slab's colour, the dark band the 2D office shows under it.
 - **Slab.** The `FLOOR_SLAB_PX` (5 px, 0.255 units) faces below each open +row and +col edge, as the 2D slab draws them: the floor ends in a dark plinth on its two open sides.
-- **Walls.** A wall tile open behind it (at -row or -col) is a solid box of the full tile, 2.05 m tall, in its tile colour's flat colour or the 2D default, with a 0.08 m skirting board along each face it turns to the floor. Every other wall tile is a glass partition 1.58 m tall: a 2-world-px pane between a 3 px base rail and a 2 px top rail, with 1 world px posts. It runs along cols when a wall neighbours it left or right, along rows when one does above or below. At a junction, where walls neighbour it both ways, a pane runs from the tile's centre to each wall neighbour only, round one post at the centre, so partitions meet in an L or a T and never cross.
+- **Walls.** A wall tile open behind it (at -row or -col) is a solid box of the full tile, 2.05 m tall, in its tile colour's flat colour or the 2D default, with a 0.08 m skirting board along each face it turns to the floor. Its faces are split into quarter-metre cells, so the occlusion an item hung on it bakes stays close round the item. Every other wall tile is a glass partition 1.58 m tall: a 2-world-px pane between a 3 px base rail and a 2 px top rail, with 1 world px posts. It runs along cols when a wall neighbours it left or right, along rows when one does above or below. At a junction, where walls neighbour it both ways, a pane runs from the tile's centre to each wall neighbour only, round one post at the centre, so partitions meet in an L or a T and never cross.
 - **Diorama.** The default layout's solid walls are its -row and -col edges, so the room is cut away on its two front sides: two walls in the back corner, closed end caps where they stop, the floor bounded by its skirting and its slab, and nothing behind it but the clear colour.
 
 **Floor zones** keep the layout's floor textures and tile colours, so they differ by colour as in the 2D office:
@@ -227,17 +227,17 @@ Blender 4.5 LTS (measured with 4.5.17, its bundled Python 3.11) runs headless, f
 
 | Measured                                 | 3D office                                                                        | Pixel client (2D scene) |
 | ---------------------------------------- | -------------------------------------------------------------------------------- | ----------------------- |
-| Compressed payload                       | 7.53 MB (the wasm 7.1 MB, the pack with the models 0.35 MB, from 3.6 MB)         | 7.35 MB                 |
-| First frame with the office, on that LAN | 2.7 s                                                                            | 2.3 s, budget 4 s       |
-| Triangles drawn per frame                | 112 552 (shell 16 272, furniture 19 576, 34 characters and their shadows 76 704) | n/a                     |
+| Compressed payload                       | 7.57 MB (the wasm 7.1 MB, the pack with the models 0.39 MB, from 4.0 MB)         | 7.35 MB                 |
+| First frame with the office, on that LAN | 2.5 s                                                                            | 2.3 s, budget 4 s       |
+| Triangles drawn per frame                | 121 432 (shell 25 152, furniture 19 576, 34 characters and their shadows 76 704) | n/a                     |
 | Draw calls per frame                     | 858                                                                              | n/a                     |
 
 | Measured                                  | Value                                                                            |
 | ----------------------------------------- | -------------------------------------------------------------------------------- |
-| Whole `build.py` run, wall clock          | 18 s (character 0.7 s, showroom 5.8 s, room 11.7 s)                              |
-| Occlusion and shadow bakes                | room 3.3 s and 6.6 s, showroom 1.2 s and 3.5 s                                   |
-| `.glb` sizes                              | 220 412 B character, 1 207 548 B showroom, 2 062 260 B room                      |
-| Read and built at run time, in the export | 20 to 25 ms character, 100 to 140 ms room                                        |
-| Triangles                                 | 1 128 character, 16 272 shell, 19 576 the layout's 92 items, 56 to 2 424 an item |
+| Whole `build.py` run, wall clock          | 21 s (character 0.9 s, showroom 6.4 s, room 13.0 s)                              |
+| Occlusion and shadow bakes                | room 3.5 s and 7.4 s, showroom 1.3 s and 4.1 s                                   |
+| `.glb` sizes                              | 220 412 B character, 1 347 556 B showroom, 2 301 356 B room                      |
+| Read and built at run time, in the export | about 20 ms character, 100 to 140 ms room                                        |
+| Triangles                                 | 1 128 character, 25 152 shell, 19 576 the layout's 92 items, 56 to 2 424 an item |
 
 Run times are from one machine (Blender's CPU bake on the build machine, the export in headless Chromium on SwiftShader) and vary between runs.
