@@ -28,6 +28,7 @@ allure-report/
 
 # Build artifacts
 *.map
+__pycache__/
 
 # Environment files
 .env*

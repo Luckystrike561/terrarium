@@ -69,6 +69,7 @@
     "site:build": "tsx scripts/build-site.ts",
     "godot:export": "node scripts/godot/export.mjs",
     "godot:check": "tsx scripts/godot/check.mjs",
+    "models:build": "tsx scripts/blender/build.mjs",
     "knip": "knip"
   },
   "devDependencies": {

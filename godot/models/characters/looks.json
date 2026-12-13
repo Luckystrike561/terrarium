@@ -1,0 +1,93 @@
+{
+  "char_0": {
+    "skin": "#f7c79c",
+    "hair": "#8a5532",
+    "top": "#49b3a6",
+    "bottom": "#4a5a78",
+    "shoes": "#7a4a2c"
+  },
+  "char_1": {
+    "skin": "#c98f62",
+    "hair": "#2b2328",
+    "top": "#5a7fd6",
+    "bottom": "#2f3650",
+    "shoes": "#2a2226"
+  },
+  "char_2": {
+    "skin": "#fbd9c0",
+    "hair": "#8a4320",
+    "top": "#f0e8da",
+    "bottom": "#3b3030",
+    "shoes": "#3a2b26"
+  },
+  "char_3": {
+    "skin": "#c8875c",
+    "hair": "#241a16",
+    "top": "#79c266",
+    "bottom": "#6d6560",
+    "shoes": "#4a3a30"
+  },
+  "char_4": {
+    "skin": "#efbd96",
+    "hair": "#2a1810",
+    "top": "#d85f94",
+    "bottom": "#3c3a48",
+    "shoes": "#5a2e2e"
+  },
+  "char_5": {
+    "skin": "#8a5a3c",
+    "hair": "#241812",
+    "top": "#f2c94c",
+    "bottom": "#4d4560",
+    "shoes": "#5a3826"
+  },
+  "char_6": {
+    "skin": "#f1c9a3",
+    "hair": "#caa23c",
+    "top": "#9b6fd8",
+    "bottom": "#2f2a3c",
+    "shoes": "#3a2d26"
+  },
+  "char_7": {
+    "skin": "#6b4328",
+    "hair": "#1c1210",
+    "top": "#f29b3c",
+    "bottom": "#38322c",
+    "shoes": "#241a16"
+  },
+  "char_8": {
+    "skin": "#e4a876",
+    "hair": "#101418",
+    "top": "#6cd0d8",
+    "bottom": "#2e3038",
+    "shoes": "#302824"
+  },
+  "char_9": {
+    "skin": "#7a4a30",
+    "hair": "#5c3522",
+    "top": "#8ba35a",
+    "bottom": "#38342e",
+    "shoes": "#241c18"
+  },
+  "char_10": {
+    "skin": "#e8bc92",
+    "hair": "#241c18",
+    "top": "#4868b0",
+    "bottom": "#2e2e3a",
+    "shoes": "#30241e"
+  },
+  "char_11": {
+    "skin": "#d9a978",
+    "hair": "#8a2c2c",
+    "top": "#38a08e",
+    "bottom": "#2c3430",
+    "shoes": "#2a221c"
+  },
+  "cto": {
+    "skin": "#e4c09a",
+    "hair": "#9098a2",
+    "top": "#3a3a44",
+    "bottom": "#1e1e26",
+    "shoes": "#201a16"
+  }
+}
