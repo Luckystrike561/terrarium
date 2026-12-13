@@ -104,7 +104,7 @@ The web export no longer packs the models into `index.pck`: `npm run godot:expor
 
 **The payload is 0.21 MB over the pixel client's, all of it the three models**, on top of the engine and the pack both clients download (7.32 MB, 7.10 MB of it the engine's `index.wasm`). The reduction below took 55 KB of Brotli and 15 318 drawn triangles off. Below 7.35 MB lies only dropping the models, so it stops there. The first frame keeps 0.6 s of the budget. 0.42 to 0.46 s of it is the models' fetch, which starts once the engine runs.
 
-The pack the 2D office downloads before its first frame went from 2 188 920 B (833 616 B Brotli) to 167 188 B (145 129 B). On this machine `npm run godot:check` measured a payload of 9.20 MB and first frames of 4 110, 3 687 and 3 712 ms with the models in the pack, and 8.52 MB with 3 770, 3 650 and 3 827 ms without: the models cost the 2D start about 0.1 s and 0.68 MB, inside the runner's own spread.
+The pack the 2D office downloads before its first frame went from 2 188 920 B (833 616 B Brotli) to 167 188 B (145 269 B). On this machine `npm run godot:check` measured a payload of 9.20 MB and first frames of 4 110, 3 687 and 3 712 ms with the models in the pack, and 8.52 MB with 3 770, 3 650 and 3 827 ms without: the models cost the 2D start about 0.1 s and 0.68 MB, inside the runner's own spread.
 
 ## LOD rules
 

@@ -260,7 +260,7 @@ Blender 4.5 LTS (measured with 4.5.17, its bundled Python 3.11) runs headless, f
 | Whole `build.py` run, wall clock    | about 9 s on this machine, most of it the occlusion bakes and the contact proof                                                                                      |
 | `.glb` sizes                        | 976 376 B furniture, 360 156 B character, 1 185 688 B room, 39 912 B scale, 547 436 B catalogue: 3 109 568 B in all                                                  |
 | Beside the export, Brotli           | 87 899 B furniture, 37 729 B character, 112 379 B room: 238 007 B the office fetches                                                                                 |
-| The export's `index.pck`            | 167 188 B, 145 129 B Brotli (2 188 920 B and 833 616 B with M2's models packed in it)                                                                                |
+| The export's `index.pck`            | 167 188 B, 145 269 B Brotli (2 188 920 B and 833 616 B with M2's models packed in it)                                                                                |
 | Fetched, read and built at run time | 420 to 460 ms fetching the three, then about 70 ms furniture, 57 ms room, 15 ms character                                                                            |
 | Triangles                           | 13 180 for the 38 furniture models and two laptops, 22 290 room shell, 1 896 worker. The office draws **119 858**: shell, 92 placed items, 20 laptops and 34 workers |
 
