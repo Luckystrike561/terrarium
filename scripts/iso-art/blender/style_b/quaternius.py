@@ -50,6 +50,7 @@ QUATERNIUS_RIG = RigMap(
         for side in SIDES
     },
     thigh_bones=("UpperLeg.L", "UpperLeg.R"),
+    sole_bones={side: (f"Foot.{side}", f"LowerLeg.{side}") for side in SIDES},
 )
 
 

@@ -48,6 +48,17 @@ DOOR_THICKNESS = 0.04
 DOOR_GAP = 0.03
 DOOR_OPEN_RAD = 1.75
 """The open door turned a little past square into the room behind the glass."""
+RUG_INSET = 0.08
+RUG_THICKNESS = 0.012
+RUG_BORDER = 0.14
+"""The teal band round the rug's cream field."""
+RUG_FIELD_RISE = 0.002
+RUG_CHAMFER = Bevel(0.006)
+RUG_CELL = 0.3
+
+
+class ShellError(ValueError):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,10 +89,12 @@ class Shell:
     walls: bpy.types.Object
     frames: bpy.types.Object
     panes: bpy.types.Object
+    rug: bpy.types.Object | None
+    """The layout's carpet as one rug, None without one."""
 
     @property
     def baked(self) -> list[bpy.types.Object]:
-        return [self.floor, self.slab, self.walls, self.frames]
+        return [self.floor, self.slab, self.walls, self.frames, *([self.rug] if self.rug is not None else [])]
 
 
 def floor_rect(layout: OfficeLayout) -> FloorRect:
@@ -105,13 +118,36 @@ def build_shell(layout: OfficeLayout, runs: list[GlassRun], colors: Palette) -> 
     frames, panes = MeshBuilder(), MeshBuilder()
     for run in runs:
         _add_glass_run(frames, panes, run)
+    rug = _rug(layout)
     return Shell(
         floor=_floor(room).to_object("floor", colors),
         slab=_slab(rect).to_object("slab", colors),
         walls=_walls(rect, room).to_object("walls", colors),
         frames=frames.to_object("partition_frames", colors),
         panes=panes.to_object("partition_glass", colors),
+        rug=rug.to_object("rug", colors) if rug is not None else None,
     )
+
+
+def _rug(layout: OfficeLayout) -> MeshBuilder | None:
+    """The layout's carpet tiles, which must cover one rectangle, as a low
+    rug inset from its edges: a cream field in a teal border. Direction B
+    draws every carpet in these two colours, whatever the layout gives it."""
+    tiles = [(col, row) for row in range(layout.rows) for col in range(layout.cols) if layout.carpet(col, row) is not None]
+    if not tiles:
+        return None
+    col_min, col_max = min(col for col, _ in tiles), max(col for col, _ in tiles) + 1
+    row_min, row_max = min(row for _, row in tiles), max(row for _, row in tiles) + 1
+    if len(tiles) != (col_max - col_min) * (row_max - row_min):
+        raise ShellError(f"the carpet tiles from ({col_min}, {row_min}) to ({col_max - 1}, {row_max - 1}) leave holes: direction B draws one rectangular rug")
+    width, depth = col_max - col_min - 2 * RUG_INSET, row_max - row_min - 2 * RUG_INSET
+    centre = ((col_min + col_max) / 2, -(row_min + row_max) / 2, RUG_THICKNESS / 2)
+    builder = MeshBuilder()
+    builder.add_box((width, depth, RUG_THICKNESS), palette.ACCENT, Placement(centre), RUG_CHAMFER, cuts=(round(width / RUG_CELL), round(depth / RUG_CELL), 0))
+    field = (width - 2 * RUG_BORDER, depth - 2 * RUG_BORDER, RUG_THICKNESS)
+    field_centre = (centre[0], centre[1], centre[2] + RUG_FIELD_RISE)
+    builder.add_box(field, palette.UPHOLSTERY, Placement(field_centre), cuts=(round(field[0] / RUG_CELL), round(field[1] / RUG_CELL), 0))
+    return builder
 
 
 def _floor(room: FloorRect) -> MeshBuilder:
@@ -132,13 +168,13 @@ def _floor(room: FloorRect) -> MeshBuilder:
 
 
 def _plank_color(strip: int, index: int) -> str:
-    """Mostly walnut, a highlight plank in about one of seven and a dark one in
+    """Mostly walnut, a lighter plank in about one of seven and a darker one in
     about one of nine, the same on every build."""
     key = (strip * 31 + index * 17) % 63
     if key % 7 == 3:
-        return palette.FLOOR_HIGHLIGHT
+        return palette.FLOOR_LIGHT
     if key % 9 == 5:
-        return palette.FLOOR_SEAM
+        return palette.FLOOR_DARK
     return palette.FLOOR
 
 

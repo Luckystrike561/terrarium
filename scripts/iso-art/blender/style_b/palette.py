@@ -7,9 +7,12 @@ WALL_SHADE = "#75b780"
 """The walls' cut tops and ends, where the cutaway slices them."""
 BASEBOARD = "#a1a5cc"
 
-FLOOR = "#8b5a36"
-FLOOR_SEAM = "#6c4328"
-FLOOR_HIGHLIGHT = "#b77d50"
+FLOOR = "#7a4f2e"
+FLOOR_LIGHT = "#825535"
+FLOOR_DARK = "#73492a"
+"""The planks' only variation: a lighter and a darker board, each within 3 L* of the walnut."""
+FLOOR_SEAM = "#664226"
+"""The slab's top, showing through the seams between planks, and its cut edge."""
 SLAB_EDGE = FLOOR_SEAM
 
 OAK = "#c98e5d"

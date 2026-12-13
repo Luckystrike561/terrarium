@@ -44,8 +44,8 @@ from style_b.ergonomics import keyboard_target  # noqa: E402
 from style_b.figure import FIGURE_RIG, HEAD_RATIOS, Outfit, build_figure, proportions  # noqa: E402
 from style_b.figure_motion import WALK_CYCLE_SECONDS, bake_walk_and_idle, walk_stride_m  # noqa: E402
 from style_b.quaternius import CAST, QUATERNIUS_RIG, fetch, import_character  # noqa: E402
-from style_b.rig import RigMap  # noqa: E402
-from style_b.seated_pose import VertexGroups, bake_typing_loop, solve_seated_pose  # noqa: E402
+from style_b.rig import RigMap, reset_pose  # noqa: E402
+from style_b.seated_pose import VertexGroups, bake_typing_loop, millimetres, sole_gap, solve_seated_pose  # noqa: E402
 from style_b.shell import build_shell  # noqa: E402
 from style_b.zone import FLOOR_TILE, GLASS_RUNS, add_markers, build_item, seat_points, zone_layout, zone_plan  # noqa: E402
 
@@ -181,6 +181,7 @@ def _seat_and_export(
         bake_motion()
     target = keyboard_target()
     groups = VertexGroups(meshes)
+    standing = _standing_sole_gap_mm(armature, groups, rig)
     pose = solve_seated_pose(armature, groups, rig, target)
     loop = bake_typing_loop(armature, groups, rig, pose, target)
     triangles = triangle_count(meshes)
@@ -190,12 +191,14 @@ def _seat_and_export(
         "lean_deg": pose.lean_deg,
         "elbow_deg": {side: round(value, 1) for side, value in pose.elbow_deg.items()},
         "knee_deg": {side: round(value, 1) for side, value in pose.knee_deg.items()},
-        "foot_lift_m": {side: round(value, 3) for side, value in pose.foot_lift_m.items()},
+        "seated_sole_gap_mm": {side: millimetres(value) for side, value in pose.sole_gap_m.items()},
+        "standing_sole_gap_mm": standing,
         "reach_ratio": {side: round(value, 3) for side, value in pose.reach_ratio.items()},
         "shoulder_m": {side: [round(v, 3) for v in value] for side, value in pose.shoulder.items()},
         "hip_joint_z_m": round(pose.hip_joint_z, 3),
         "wrist_target_m": {side: [round(v, 3) for v in value] for side, value in pose.wrist_targets.items()},
-        "hand_gap_mm": loop.gap_mm,
+        "hand_gap_mm": {side: [min(values), max(values)] for side, values in loop.gap_mm.items()},
+        "hand_gap_mm_per_frame": loop.gap_mm,
         "hands_on_keyboard_whole_loop": loop.always_on_keyboard,
         "occlusion_bake_s": round(bake_seconds, 2),
         **extra,
@@ -203,10 +206,28 @@ def _seat_and_export(
     armature["triangles"] = triangles
     armature["lean_deg"] = pose.lean_deg
     armature["elbow_deg"] = round(sum(pose.elbow_deg.values()) / len(pose.elbow_deg), 1)
-    armature["hand_gap_mm"] = [min(low for low, _ in loop.gap_mm.values()), max(high for _, high in loop.gap_mm.values())]
+    armature["hand_gap_mm"] = [min(min(values) for values in loop.gap_mm.values()), max(max(values) for values in loop.gap_mm.values())]
+    armature["seated_sole_gap_mm"] = millimetres(max(abs(value) for value in pose.sole_gap_m.values()))
     armature["hands_on_keyboard"] = loop.always_on_keyboard
     path = _export(name)
     return {**numbers, "bytes": path.stat().st_size}
+
+
+def _standing_sole_gap_mm(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap) -> dict[str, object]:
+    """The lowest point of either shoe above the floor in the rest pose and
+    on every frame of `idle`."""
+    reset_pose(armature)
+    rest = min(sole_gap(groups, rig, side) for side in rig.sole_bones)
+    idle = bpy.data.actions["idle"]
+    armature.animation_data.action = idle
+    first, last = (round(frame) for frame in idle.frame_range)
+    frames = []
+    for frame in range(first, last + 1):
+        bpy.context.scene.frame_set(frame)
+        frames.append(min(sole_gap(groups, rig, side) for side in rig.sole_bones))
+    armature.animation_data.action = None
+    reset_pose(armature)
+    return {"rest": millimetres(rest), "idle": [millimetres(min(frames)), millimetres(max(frames))]}
 
 
 def _floor_patch(colors: Palette, low: tuple[float, float], high: tuple[float, float]) -> bpy.types.Object:

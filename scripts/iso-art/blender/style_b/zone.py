@@ -7,8 +7,9 @@ floor's right-hand edge, a monitor on each and a task chair at each; two of
 the chairs are taken, one at the back wall and one at the return, facing
 the camera. A full-height glass partition
 runs from the back wall to the floor's front edge with a door opening,
-closing off a side room whose back corner holds a plant. A worker walks
-the aisle in front of the desks, through the door and back.
+closing off a side room whose back corner holds a plant. A teal-bordered rug
+lies on the open floor before the desks. A worker walks the aisle in front of the
+desks, through the door and back.
 
 The default layout has no L of desks, so the zone is laid out here rather
 than cut from it; everything else (the items, their footprints and heights,
@@ -51,6 +52,9 @@ FURNITURE = (
 )
 OCCUPIED_SEATS = ((5, 2), (7, 2))
 """One worker with their back to the camera, one turned toward it at the L's return."""
+RUG_TILES = {(col, row) for col in range(5, 7) for row in range(5, 7)}
+"""Carpet tiles in the open floor before the desks, clear of the walker's
+route and of every wall: drawn as the zone's one rug, teal-bordered."""
 WALK_ROUTE = ((7.5, 4.5), (1.6, 4.5))
 """The walker goes back and forth between these floor points, through the door."""
 GLASS_RUNS = (GlassRun("rows", PARTITION_COL + 0.5, 1.0, float(ROWS), ((float(DOOR_ROW), float(DOOR_ROW + 1)),)),)
@@ -70,7 +74,8 @@ def zone_layout(manifest: OfficeManifest) -> OfficeLayout:
             is_wall = row == 0 or col == 0 or (col == PARTITION_COL and row != DOOR_ROW)
             tiles.append(manifest.wall_tile if is_wall else FLOOR_TILE)
     furniture = [PlacedFurniture(f"zone-{index}", frame, col, row) for index, (frame, col, row) in enumerate(FURNITURE)]
-    carpets: list[CarpetTile | None] = [None] * len(tiles)
+    rug = CarpetTile(0, NEUTRAL, NEUTRAL)
+    carpets = [rug if (col, row) in RUG_TILES else None for row in range(ROWS) for col in range(COLS)]
     return OfficeLayout(COLS, ROWS, tiles, [NEUTRAL] * len(tiles), carpets, furniture, manifest.void_tile, manifest.wall_tile)
 
 

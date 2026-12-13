@@ -121,7 +121,8 @@ func _caption(extras: Dictionary, path: String) -> String:
 		str(extras.get("label", path.get_file())),
 		"%.2f heads, %d triangles, %.0f KB glb" % [float(extras.get("head_ratio", 0.0)), int(extras.get("triangles_drawn", 0)), size_kb],
 		"lean %d deg, elbows %d deg" % [int(extras.get("lean_deg", 0)), int(extras.get("elbow_deg", 0))],
-		"hands %.0f to %.0f mm above the keys" % [float(gap[0]), float(gap[1])],
+		"hands %.2f to %.2f mm over the keys" % [float(gap[0]), float(gap[1])],
+		"soles %.2f mm over the floor, seated" % float(extras.get("seated_sole_gap_mm", 0.0)),
 		"on the keyboard all loop: %s" % ("yes" if extras.get("hands_on_keyboard", false) else "no"),
 	]
 	return "\n".join(lines)

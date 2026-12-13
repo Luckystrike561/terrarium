@@ -11,12 +11,15 @@ pose is built joint by joint:
    LEAN_MIN_DEG up, that brings the wrists within REACH_LIMIT of the arms'
    full length: an elbow left visibly bent, never a locked arm.
 3. Each thigh runs forward from the hip, sloping down just enough for the
-   shin, tilted a little forward, to put the ankle at its standing height.
+   shin, tilted a little forward, to put the ankle at its standing height,
+   the foot kept level. The skinned shoe is then measured and the ankle
+   moved by what is left, so the lowest point of the sole is on the floor.
 4. Each arm is a two-bone limb from the shoulder to a wrist placed so the
-   hand, lying flat and turned HAND_INWARD_DEG toward the middle, covers
-   its half of the home row. The skinned hand is then measured and the
-   wrist moved by what is left: the lowest point of the hand to REST_GAP
-   above the key tops, the middle of its contact patch onto the home row.
+   hand, fingertips pitched REST_PITCH_DEG down and turned HAND_INWARD_DEG
+   toward the middle, covers its half of the home row. The skinned hand is
+   then measured and the wrist moved by what is left: the lowest point of
+   the hand onto the key tops, the middle of its contact patch onto the
+   home row.
 
 The keyboard never moves: only the body does. `measure_contact` reads the
 skinned mesh, the same vertices the export draws, which is the proof.
@@ -30,7 +33,7 @@ import numpy as np
 from mathutils import Vector
 
 from .ergonomics import KEYBOARD_SIZE, SEAT_DEPTH, SEAT_HEIGHT, KeyboardTarget
-from .rig import SIDES, ArmChain, LegChain, RigMap, aim, curl_fingers, move, posed_head, reset_pose, rest_head, solve_two_bone, turn_about_x
+from .rig import SIDES, ArmChain, LegChain, RigMap, aim, curl_fingers, move, posed_head, reset_pose, rest_head, rest_tail, solve_two_bone, turn_about_x
 
 HIP_BACK_Y = 0.03
 """Hip joints sit this far behind the seat point, a little back of the cushion's middle."""
@@ -43,10 +46,14 @@ REACH_LIMIT = 0.9
 HEAD_SHARE_OF_LEAN = 0.35
 """The head turns back up by this much of the lean, to look at the screen."""
 HAND_INWARD_DEG = 12.0
-REST_GAP = 0.001
+REST_PITCH_DEG = 6.0
+"""Fingertips this far below the wrist at rest: the hand curves onto the keys."""
+CONTACT_TOLERANCE = 0.00002
+"""A hand or a sole is on its surface when its lowest point is within this of it."""
 CONTACT_PATCH = 0.006
 """Hand vertices this close to the hand's lowest point count as touching."""
 CORRECTIONS = 3
+CONTACT_CORRECTIONS = 6
 ARM_POLE = (0.6, 0.45, -0.65)
 """Elbows bend out, back and down from the shoulder-wrist line, per side's X."""
 THIGH_SLOPE_MIN_DEG = 2.0
@@ -62,8 +69,9 @@ FINGER_CURL_DEG = 14.0
 
 TYPE_CYCLE_SECONDS = 1.2
 FRAMES_PER_SECOND = 40
-TAP_LIFT = 0.006
-"""A tapping hand rises at most this far off the keys, then comes back down onto them."""
+TAP_PITCH_DEG = 10.0
+"""A tapping hand pitches its fingertips this much further down, the wrist
+rising while the fingertips stay on the keys."""
 TAP_DRIFT = 0.006
 NOD_DEG = 1.5
 
@@ -76,8 +84,10 @@ class SeatedPose:
     hand_direction: dict[str, Vector]
     elbow_deg: dict[str, float] = field(default_factory=dict)
     knee_deg: dict[str, float] = field(default_factory=dict)
-    foot_lift_m: dict[str, float] = field(default_factory=dict)
-    """How far each foot hangs above the floor: 0 when it reaches it."""
+    ankle_offset: dict[str, float] = field(default_factory=dict)
+    """Height added to each ankle's standing height so the measured sole lands on the floor."""
+    sole_gap_m: dict[str, float] = field(default_factory=dict)
+    """Lowest point of each shoe above the floor, measured on the skinned mesh."""
     reach_ratio: dict[str, float] = field(default_factory=dict)
     shoulder: dict[str, Vector] = field(default_factory=dict)
     hip_joint_z: float = 0.0
@@ -136,28 +146,70 @@ def solve_seated_pose(armature: bpy.types.Object, groups: VertexGroups, rig: Rig
         inward = math.radians(HAND_INWARD_DEG)
         pose.hand_direction[side] = Vector((-sign * math.sin(inward), -math.cos(inward), 0.0))
         pose.wrist_targets[side] = Vector((sign * target.half_span, target.home_row_y, target.key_top_z)) + Vector((sign * math.sin(inward), math.cos(inward), 0.0)) * 0.08
+        pose.ankle_offset[side] = 0.0
     for _ in range(CORRECTIONS):
         apply_seated_pose(armature, rig, pose)
         pose.pelvis_offset.z += SEAT_HEIGHT - CUSHION_SINK - _thigh_underside(groups, rig)
+    _put_soles_on_floor(armature, groups, rig, pose)
     while True:
         for _ in range(CORRECTIONS):
             apply_seated_pose(armature, rig, pose)
             for side in SIDES:
                 _rest_hand_on_home_row(armature, groups, rig, side, target, pose)
-        apply_seated_pose(armature, rig, pose)
+        _settle_hands_on_keys(armature, groups, rig, target, pose)
         if max(pose.reach_ratio.values()) <= REACH_LIMIT or pose.lean_deg >= LEAN_MAX_DEG:
             return pose
         pose.lean_deg += LEAN_STEP_DEG
 
 
+def _put_soles_on_floor(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap, pose: SeatedPose) -> None:
+    """Moves each ankle by what its skinned shoe still misses of the floor. A
+    leg too short for the seat stops at THIGH_SLOPE_MAX_DEG with the gap left."""
+    for _ in range(CONTACT_CORRECTIONS):
+        apply_seated_pose(armature, rig, pose)
+        for side in SIDES:
+            pose.sole_gap_m[side] = sole_gap(groups, rig, side)
+            pose.ankle_offset[side] -= pose.sole_gap_m[side]
+        if all(abs(gap) <= CONTACT_TOLERANCE for gap in pose.sole_gap_m.values()):
+            return
+
+
+def _settle_hands_on_keys(
+    armature: bpy.types.Object,
+    groups: VertexGroups,
+    rig: RigMap,
+    target: KeyboardTarget,
+    pose: SeatedPose,
+    offsets: dict[str, Vector] | None = None,
+    pitches: dict[str, float] | None = None,
+    nod_deg: float = 0.0,
+) -> dict[str, HandContact]:
+    """Moves each wrist up or down, `offsets` included, until the lowest point
+    of the skinned hand is on the key tops, and returns the last contact.
+    The hand's orientation is set by its aim, so moving the wrist moves the
+    hand rigidly and a correction or two lands it."""
+    wrists = {side: offsets[side].copy() if offsets else Vector() for side in SIDES}
+    for _ in range(CONTACT_CORRECTIONS):
+        apply_seated_pose(armature, rig, pose, nod_deg, wrists, pitches)
+        contacts = {side: measure_contact(groups, rig, side, target) for side in SIDES}
+        if all(abs(contact.gap_m) <= CONTACT_TOLERANCE for contact in contacts.values()):
+            break
+        for side, contact in contacts.items():
+            wrists[side].z -= contact.gap_m
+    if offsets is None:
+        for side in SIDES:
+            pose.wrist_targets[side] += wrists[side]
+    return contacts
+
+
 def _rest_hand_on_home_row(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap, side: str, target: KeyboardTarget, pose: SeatedPose) -> None:
     """Aims the wrist at where it is now plus what the skinned hand still
-    misses: its lowest point onto REST_GAP above the key tops, its contact
-    patch onto the home row. Measured from where the wrist got to rather
-    than where it was aimed, so a target out of reach does not run away."""
+    misses: its lowest point onto the key tops, its contact patch onto the
+    home row. Measured from where the wrist got to rather than where it was
+    aimed, so a target out of reach does not run away."""
     contact = measure_contact(groups, rig, side, target)
     wrist = posed_head(armature, rig.arms[side].hand)
-    pose.wrist_targets[side] = wrist + Vector((SIDES[side] * target.half_span - contact.centre.x, target.home_row_y - contact.centre.y, REST_GAP - contact.gap_m))
+    pose.wrist_targets[side] = wrist + Vector((SIDES[side] * target.half_span - contact.centre.x, target.home_row_y - contact.centre.y, -contact.gap_m))
 
 
 def _thigh_underside(groups: VertexGroups, rig: RigMap) -> float:
@@ -167,7 +219,16 @@ def _thigh_underside(groups: VertexGroups, rig: RigMap) -> float:
     return float(over_seat[:, 2].min())
 
 
-def apply_seated_pose(armature: bpy.types.Object, rig: RigMap, pose: SeatedPose, nod_deg: float = 0.0, offsets: dict[str, Vector] | None = None) -> None:
+def apply_seated_pose(
+    armature: bpy.types.Object,
+    rig: RigMap,
+    pose: SeatedPose,
+    nod_deg: float = 0.0,
+    offsets: dict[str, Vector] | None = None,
+    pitches: dict[str, float] | None = None,
+) -> None:
+    """Poses the armature: `offsets` move the wrists from their solved
+    targets and `pitches` set each hand's fingertip pitch, REST_PITCH_DEG by default."""
     reset_pose(armature)
     move(armature, rig.pelvis, pose.pelvis_offset)
     turn_about_x(armature, rig.lean, pose.lean_deg)
@@ -177,7 +238,15 @@ def apply_seated_pose(armature: bpy.types.Object, rig: RigMap, pose: SeatedPose,
         _place_leg(armature, side, leg, pose)
     for side, arm in rig.arms.items():
         target = pose.wrist_targets[side] + (offsets[side] if offsets else Vector())
-        _place_arm(armature, side, arm, target, pose)
+        pitch = pitches[side] if pitches else REST_PITCH_DEG
+        _place_arm(armature, side, arm, target, _pitched(pose.hand_direction[side], pitch), pose)
+
+
+def _pitched(direction: Vector, degrees: float) -> Vector:
+    """A level direction tipped `degrees` toward the floor."""
+    pitch = math.radians(degrees)
+    level = Vector((direction.x, direction.y, 0.0)).normalized()
+    return level * math.cos(pitch) + Vector((0.0, 0.0, -math.sin(pitch)))
 
 
 def _place_leg(armature: bpy.types.Object, side: str, leg: LegChain, pose: SeatedPose) -> None:
@@ -187,24 +256,27 @@ def _place_leg(armature: bpy.types.Object, side: str, leg: LegChain, pose: Seate
     hip = posed_head(armature, leg.thigh)
     knee_rest = rest_head(armature, leg.shin)
     ankle_rest = leg.leg_end(armature)
+    ankle_z = ankle_rest.z + pose.ankle_offset.get(side, 0.0)
     thigh_rest = knee_rest - rest_head(armature, leg.thigh)
     shin_rest = ankle_rest - knee_rest
     thigh, shin = thigh_rest.length, shin_rest.length
-    drop = hip.z - ankle_rest.z - shin * math.cos(math.radians(SHIN_FORWARD_DEG))
+    drop = hip.z - ankle_z - shin * math.cos(math.radians(SHIN_FORWARD_DEG))
     slope = math.degrees(math.asin(max(-1.0, min(1.0, drop / thigh))))
     slope = math.radians(max(THIGH_SLOPE_MIN_DEG, min(THIGH_SLOPE_MAX_DEG, slope)))
     knee = hip + Vector((0.0, -math.cos(slope), -math.sin(slope))) * thigh
-    shin_tilt = math.acos(max(-1.0, min(1.0, (knee.z - ankle_rest.z) / shin)))
+    shin_tilt = math.acos(max(-1.0, min(1.0, (knee.z - ankle_z) / shin)))
     ankle = knee + Vector((0.0, -math.sin(shin_tilt), -math.cos(shin_tilt))) * shin
     aim(armature, leg.thigh, thigh_rest, knee - hip)
     aim(armature, leg.shin, shin_rest, ankle - knee)
     if leg.foot is not None:
         move(armature, leg.foot, ankle - ankle_rest)
+    if leg.level_foot is not None:
+        foot_rest = rest_tail(armature, leg.level_foot) - rest_head(armature, leg.level_foot)
+        aim(armature, leg.level_foot, foot_rest, foot_rest)
     pose.knee_deg[side] = 180.0 - math.degrees((knee - hip).angle(ankle - knee))
-    pose.foot_lift_m[side] = ankle.z - ankle_rest.z
 
 
-def _place_arm(armature: bpy.types.Object, side: str, arm: ArmChain, wrist: Vector, pose: SeatedPose) -> None:
+def _place_arm(armature: bpy.types.Object, side: str, arm: ArmChain, wrist: Vector, hand_direction: Vector, pose: SeatedPose) -> None:
     shoulder = posed_head(armature, arm.upper)
     upper_rest = rest_head(armature, arm.fore) - rest_head(armature, arm.upper)
     fore_rest = rest_head(armature, arm.hand) - rest_head(armature, arm.fore)
@@ -213,12 +285,22 @@ def _place_arm(armature: bpy.types.Object, side: str, arm: ArmChain, wrist: Vect
     limb = solve_two_bone(shoulder, wrist, upper_rest.length, fore_rest.length, pole)
     aim(armature, arm.upper, upper_rest, limb.middle - shoulder)
     aim(armature, arm.fore, fore_rest, limb.end - limb.middle)
-    aim(armature, arm.hand, hand_rest, pose.hand_direction[side])
+    aim(armature, arm.hand, hand_rest, hand_direction)
     if arm.fingers:
         curl_fingers(armature, arm.fingers, FINGER_CURL_DEG)
     pose.elbow_deg[side] = limb.bend_deg
     pose.reach_ratio[side] = limb.reach_ratio
     pose.shoulder[side] = shoulder
+
+
+def millimetres(metres: float) -> float:
+    """Metres as millimetres to the micrometre, a negative zero printed as zero."""
+    return round(metres * 1000, 3) + 0.0
+
+
+def sole_gap(groups: VertexGroups, rig: RigMap, side: str) -> float:
+    """Lowest point of the skinned shoe above the floor."""
+    return float(groups.positions(rig.sole_bones[side])[:, 2].min())
 
 
 def measure_contact(groups: VertexGroups, rig: RigMap, side: str, target: KeyboardTarget) -> HandContact:
@@ -234,15 +316,17 @@ def measure_contact(groups: VertexGroups, rig: RigMap, side: str, target: Keyboa
 @dataclass
 class TypingLoop:
     action: bpy.types.Action
-    gap_mm: dict[str, tuple[float, float]]
-    """Lowest and highest gap between each hand and the key tops over the loop."""
+    gap_mm: dict[str, list[float]]
+    """Gap between each hand's lowest point and the key tops on every frame."""
     always_on_keyboard: bool
 
 
 def bake_typing_loop(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap, pose: SeatedPose, target: KeyboardTarget) -> TypingLoop:
-    """The `type` action: the solved pose, each hand in turn lifting off the
-    keys and tapping back down, both drifting along the row, a small nod.
-    Keyed on every frame, the last equal to the first."""
+    """The `type` action: the solved pose, each hand in turn pressing, its
+    wrist rising as its fingertips pitch down onto the keys, both drifting
+    along the row, a small nod. Every frame the wrists are settled so the
+    hands' lowest points are on the key tops. Keyed on every frame, the
+    last equal to the first."""
     bpy.context.scene.render.fps = FRAMES_PER_SECOND
     armature.animation_data_create()
     action = bpy.data.actions.new("type")
@@ -253,24 +337,23 @@ def bake_typing_loop(armature: bpy.types.Object, groups: VertexGroups, rig: RigM
     always_on = True
     for frame in range(frames + 1):
         phase = 2 * math.pi * frame / frames
-        offsets = {side: _tap_offset(phase, sign) for side, sign in SIDES.items()}
-        apply_seated_pose(armature, rig, pose, NOD_DEG * math.sin(phase), offsets)
+        drift = {side: Vector((TAP_DRIFT * math.sin(phase), 0.0, 0.0)) for side in SIDES}
+        pitches = {side: REST_PITCH_DEG + TAP_PITCH_DEG * _press(phase, sign) for side, sign in SIDES.items()}
+        contacts = _settle_hands_on_keys(armature, groups, rig, target, pose, drift, pitches, NOD_DEG * math.sin(phase))
         for bone in armature.pose.bones:
             bone.keyframe_insert("rotation_quaternion", frame=frame, group=bone.name)
             bone.keyframe_insert("location", frame=frame, group=bone.name)
-        for side in SIDES:
-            contact = measure_contact(groups, rig, side, target)
-            gaps[side].append(contact.gap_m * 1000)
+        for side, contact in contacts.items():
+            gaps[side].append(millimetres(contact.gap_m))
             always_on = always_on and contact.on_keyboard
     armature.animation_data.action = None
     # The glTF exporter evaluates the skinned mesh in the armature's current
     # pose: left seated, the mesh would ship seated and be posed again by the skin.
     reset_pose(armature)
-    return TypingLoop(action, {side: (round(min(values), 1), round(max(values), 1)) for side, values in gaps.items()}, always_on)
+    return TypingLoop(action, gaps, always_on)
 
 
-def _tap_offset(phase: float, sign: int) -> Vector:
-    """Left taps in the first half of the cycle, right in the second, twice each."""
-    tap = math.sin(2 * phase) * sign
-    lift = TAP_LIFT * max(0.0, tap) ** 2
-    return Vector((TAP_DRIFT * math.sin(phase), 0.0, lift))
+def _press(phase: float, sign: int) -> float:
+    """How far into a press each hand is, 0 to 1: left presses in the first
+    half of the cycle, right in the second, twice each."""
+    return max(0.0, math.sin(2 * phase) * sign) ** 2

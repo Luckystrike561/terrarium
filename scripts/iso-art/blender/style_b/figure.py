@@ -1,6 +1,6 @@
-"""Style B's own office worker, built at any head ratio on one 14-bone rig:
-root, hips, spine, head, and each side's upper arm, forearm, hand, thigh and
-shin. Clean low-poly hard surface in the B palette: tapered boxes chamfered
+"""Style B's own office worker, built at any head ratio on one 16-bone rig:
+root, hips, spine, head, and each side's upper arm, forearm, hand, thigh,
+shin and foot. Clean low-poly hard surface in the B palette: tapered boxes chamfered
 a little, a rounded head with a hair cap, mitten hands, flat shaded, every
 part on exactly one bone so nothing stretches, and a ball at every joint so
 a bent elbow or knee shows no gap.
@@ -29,15 +29,24 @@ HAND_LENGTH_AT_7_5 = 0.15
 SLIM_RATIO = 7.5
 CHUNKY_RATIO = 5.5
 HEAD_RATIOS = (5.5, 6.5, 7.5)
+THIGH_SHARE = 0.40
+"""The thigh's share of the leg from hip joint to ankle; the shin takes the
+rest. A bigger head lowers the hips, and the shortening goes to the thigh,
+hidden in the lap when seated, while the shin keeps close to a real 1.74 m
+person's (about 0.43 m knee to ankle) so the feet reach the floor from the
+office's 0.463 m seat."""
+FOOT_LENGTH_SHARE = 0.6
+"""A foot bone reaches this far along the shoe, toward the toe."""
 
 FIGURE_RIG = RigMap(
     pelvis="hips",
     lean="spine",
     head="head",
     arms={side: ArmChain(f"upper_arm.{side}", f"forearm.{side}", f"hand.{side}") for side in SIDES},
-    legs={side: LegChain(f"thigh.{side}", f"shin.{side}") for side in SIDES},
+    legs={side: LegChain(f"thigh.{side}", f"shin.{side}", level_foot=f"foot.{side}") for side in SIDES},
     hand_bones={side: (f"hand.{side}",) for side in SIDES},
     thigh_bones=("thigh.L", "thigh.R"),
+    sole_bones={side: (f"foot.{side}",) for side in SIDES},
 )
 
 
@@ -70,7 +79,7 @@ def proportions(head_ratio: float) -> Proportions:
     chunkiness = (SLIM_RATIO - head_ratio) / (SLIM_RATIO - CHUNKY_RATIO)
     hip = FIGURE_HEIGHT_M * (0.506 - 0.071 * chunkiness)
     wrist = hip - 0.07
-    knee = (hip + ANKLE_HEIGHT) / 2 + 0.01
+    knee = hip - THIGH_SHARE * (hip - ANKLE_HEIGHT)
     hand_scale = (head / (FIGURE_HEIGHT_M / SLIM_RATIO)) ** 0.5
     return Proportions(
         head_ratio=head_ratio,
@@ -130,6 +139,7 @@ def _bone_specs(body: Proportions) -> list[tuple[str, Vector, Vector, str | None
             (f"hand.{side}", Vector((x, 0, body.wrist)), Vector((x, 0, body.wrist - body.hand[2])), f"forearm.{side}"),
             (f"thigh.{side}", Vector((hip_x, 0, body.hip)), Vector((hip_x, 0, body.knee)), "hips"),
             (f"shin.{side}", Vector((hip_x, 0, body.knee)), Vector((hip_x, 0, ANKLE_HEIGHT)), f"thigh.{side}"),
+            (f"foot.{side}", Vector((hip_x, 0, ANKLE_HEIGHT)), Vector((hip_x, -_shoe_size(body)[1] * FOOT_LENGTH_SHARE, ANKLE_HEIGHT)), f"shin.{side}"),
         ]
     return specs
 
@@ -159,8 +169,13 @@ def _add_legs(builder: MeshBuilder, body: Proportions, outfit: Outfit) -> None:
         builder.add_frustum(thigh_bottom, thigh_top, body.hip + 0.04 - body.knee, outfit.trousers, Placement((x, 0, body.knee)), Bevel(0.02), f"thigh.{side}")
         builder.add_ico(shin_top[0] * 0.55, outfit.trousers, Placement((x, 0, body.knee)), (1.0, 1.05, 1.0), bone=f"shin.{side}")
         builder.add_frustum(shin_bottom, shin_top, body.knee - ANKLE_HEIGHT, outfit.trousers, Placement((x, 0, ANKLE_HEIGHT)), Bevel(0.015), f"shin.{side}")
-        shoe = (body.limb * 1.15, body.limb * 2.6, ANKLE_HEIGHT + 0.01)
-        builder.add_box(shoe, palette.SHOES, Placement((x, -shoe[1] * 0.22, shoe[2] / 2)), Bevel(0.02, 2), f"shin.{side}")
+        shoe = _shoe_size(body)
+        builder.add_box(shoe, palette.SHOES, Placement((x, -shoe[1] * 0.22, shoe[2] / 2)), Bevel(0.02, 2), f"foot.{side}")
+
+
+def _shoe_size(body: Proportions) -> tuple[float, float, float]:
+    """Width, length and height of a shoe, its sole on the floor."""
+    return (body.limb * 1.15, body.limb * 2.6, ANKLE_HEIGHT + 0.01)
 
 
 def _add_torso(builder: MeshBuilder, body: Proportions, outfit: Outfit) -> None:

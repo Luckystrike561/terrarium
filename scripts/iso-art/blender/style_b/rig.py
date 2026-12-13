@@ -39,6 +39,9 @@ class LegChain:
     foot: str | None = None
     """A foot bone that does not hang from the shin (an IK foot): its head is
     the leg's end, and it is moved there with the shin."""
+    level_foot: str | None = None
+    """A foot bone that hangs from the shin, kept at its rest orientation so
+    the sole stays flat on the floor whatever the shin's tilt."""
 
     def leg_end(self, armature: bpy.types.Object) -> Vector:
         return rest_head(armature, self.foot) if self.foot is not None else rest_tail(armature, self.shin)
@@ -56,6 +59,8 @@ class RigMap:
     hand_bones: dict[str, tuple[str, ...]]
     """The bones whose vertices are the hand, per side, for measuring contact."""
     thigh_bones: tuple[str, ...]
+    sole_bones: dict[str, tuple[str, ...]]
+    """The bones whose vertices are the shoe, per side, for measuring floor contact."""
 
 
 def update(armature: bpy.types.Object) -> None:

@@ -31,7 +31,7 @@ const CAPTURE_ROUTE_FRACTION := 0.62
 ## How far ahead of a seated worker the close-up looks: over the keyboard, not the head.
 const KEYBOARD_REACH := 0.5
 
-const CAPTION := "Game camera at zoom %d, three times the zone's zoom %d. %s, typing loop of 1.2 s:\nboth hands %.0f to %.0f mm above the key tops on every frame, the keyboard where the desk set puts it."
+const CAPTION := "Game camera at zoom %d, three times the zone's zoom %d. %s, typing loop of 1.2 s:\nboth hands %.2f to %.2f mm above the key tops on every frame (49 frames, measured on the skinned mesh)."
 const CAPTION_AT := Vector2(32, 984)
 const CAPTION_FONT_SIZE := 26
 const CAPTION_COLOR := Color("#333537")
