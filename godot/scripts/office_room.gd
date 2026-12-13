@@ -45,7 +45,8 @@ class Faces:
 	var indices := PackedInt32Array()
 
 
-## The room of `layout` as meshes, its floor tiles coloured from `floor_images` (texture file → image).
+## The room of `layout` as meshes, its floor tiles coloured from `floor_images`
+## (texture file → image), leaving out a mesh with no faces.
 static func build(layout: OfficeLayout, manifest: OfficeManifest, floor_images: Dictionary[String, Image]) -> Array[MeshInstance3D]:
 	var room := OfficeRoom.new(layout, manifest)
 	return room._meshes(floor_images)
@@ -62,10 +63,12 @@ func _meshes(floor_images: Dictionary[String, Image]) -> Array[MeshInstance3D]:
 	_add_floor(floor_images)
 	_add_carpets()
 	_add_walls()
-	var meshes: Array[MeshInstance3D] = [_mesh_instance("Room", _opaque, ModelMaterials.flat(Color.WHITE))]
-	var glass := _mesh_instance("Glass", _glass, ModelMaterials.translucent(Color.WHITE))
-	if glass != null:
-		meshes.append(glass)
+	var meshes: Array[MeshInstance3D] = []
+	for mesh in [
+			_mesh_instance("Room", _opaque, ModelMaterials.flat(Color.WHITE)),
+			_mesh_instance("Glass", _glass, ModelMaterials.translucent(Color.WHITE))]:
+		if mesh != null:
+			meshes.append(mesh)
 	return meshes
 
 
