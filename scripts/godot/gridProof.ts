@@ -40,8 +40,34 @@ const PANEL_MARGIN_PX = 8;
 const PANEL_SCALE = 6;
 const PANEL_GAP_PX = 16;
 
+/** The colours the proof scene draws its background and its two tiles in. */
+export interface ProofColors {
+  background: Rgb;
+  light: Rgb;
+  dark: Rgb;
+}
+
+/** Every frame pixel whose rendered class differs from its expected one. */
+export function mismatchedPixels(frame: Frame, view: ProofView, colors: ProofColors): Set<number> {
+  const candidates: [number, Rgb][] = [
+    [BACKGROUND, colors.background],
+    [LIGHT, colors.light],
+    [DARK, colors.dark],
+  ];
+  const mismatched = new Set<number>();
+  for (let y = 0; y < frame.height; y++) {
+    for (let x = 0; x < frame.width; x++) {
+      const pixel = y * frame.width + x;
+      if (renderedClass(frame, pixel, candidates) !== expectedClass(view, x, y)) {
+        mismatched.add(pixel);
+      }
+    }
+  }
+  return mismatched;
+}
+
 /** Tile class a frame pixel's centre falls in: BACKGROUND, LIGHT or DARK. */
-export function expectedClass(view: ProofView, x: number, y: number): number {
+function expectedClass(view: ProofView, x: number, y: number): number {
   const isoX = (x + 0.5 - view.originX) / view.zoom;
   const isoY = (y + 0.5 - view.originY) / view.zoom;
   const col = (isoY + isoX / 2) / TILE_HEIGHT_PX;
@@ -50,47 +76,19 @@ export function expectedClass(view: ProofView, x: number, y: number): number {
   return (Math.floor(col) + Math.floor(row)) % 2 === 0 ? LIGHT : DARK;
 }
 
-/** Tile class a rendered pixel shows: the nearest of the three colours drawn. */
-export function renderedClass(
-  frame: Frame,
-  x: number,
-  y: number,
-  colors: { background: Rgb; light: Rgb; dark: Rgb },
-): number {
-  const i = (y * frame.width + x) * 4;
-  const pixel = [frame.data[i], frame.data[i + 1], frame.data[i + 2]] as const;
-  const candidates: [number, Rgb][] = [
-    [BACKGROUND, colors.background],
-    [LIGHT, colors.light],
-    [DARK, colors.dark],
-  ];
+/** Tile class a rendered pixel shows: the class of the nearest colour drawn. */
+function renderedClass(frame: Frame, pixel: number, candidates: [number, Rgb][]): number {
+  const i = pixel * 4;
   let best = BACKGROUND;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const [tileClass, color] of candidates) {
-    const distance = color.reduce((sum, channel, k) => sum + (channel - pixel[k]) ** 2, 0);
+    const distance = color.reduce((sum, channel, k) => sum + (channel - frame.data[i + k]) ** 2, 0);
     if (distance < bestDistance) {
       best = tileClass;
       bestDistance = distance;
     }
   }
   return best;
-}
-
-/** Every frame pixel whose rendered class differs from its expected one. */
-export function mismatchedPixels(
-  frame: Frame,
-  view: ProofView,
-  colors: { background: Rgb; light: Rgb; dark: Rgb },
-): Set<number> {
-  const mismatched = new Set<number>();
-  for (let y = 0; y < frame.height; y++) {
-    for (let x = 0; x < frame.width; x++) {
-      if (renderedClass(frame, x, y, colors) !== expectedClass(view, x, y)) {
-        mismatched.add(y * frame.width + x);
-      }
-    }
-  }
-  return mismatched;
 }
 
 /**

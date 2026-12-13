@@ -35,6 +35,8 @@ FRAME_TOP_PX = 2
 FLOOR_CUTS = 3
 WALL_CUTS = (1, 1, 3)
 WALK_AREA_TILES = 7
+DESK_SPOT_MARKER = "DeskSpot"
+WALK_AREA_MARKER = "WalkArea"
 
 ORIENTATION_YAW_DEG = {"front": 0.0, "right": 90.0, "back": 180.0, "left": -90.0}
 """Turn about the up axis that faces a model's front (-Y, the office's +row)
@@ -93,8 +95,8 @@ def build_room(manifest: OfficeManifest, layout: OfficeLayout, palette: Palette)
         glass=_build_glass(manifest, layout, palette),
         desk=desk,
     )
-    _add_marker("DeskSpot", desk.centre, ORIENTATION_YAW_DEG[desk.orientation])
-    _add_marker("WalkArea", _walk_area_centre(layout, desk), 0.0)
+    _add_marker(DESK_SPOT_MARKER, desk.centre, ORIENTATION_YAW_DEG[desk.orientation])
+    _add_marker(WALK_AREA_MARKER, _walk_area_centre(layout, desk), 0.0)
     return room
 
 

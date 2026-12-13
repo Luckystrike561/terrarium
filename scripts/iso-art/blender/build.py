@@ -35,7 +35,7 @@ from office3d.manifest import OfficeManifest, load_manifest  # noqa: E402
 from office3d.materials import Palette  # noqa: E402
 from office3d.meshes import MeshBuilder  # noqa: E402
 from office3d.occlusion import OcclusionBake, bake_occlusion  # noqa: E402
-from office3d.room import DESK_ITEM, build_room  # noqa: E402
+from office3d.room import DESK_ITEM, DESK_SPOT_MARKER, build_room  # noqa: E402
 
 logger = logging.getLogger("terrarium.blender")
 
@@ -102,7 +102,7 @@ def stage_room(manifest: OfficeManifest, layout_path: Path) -> dict[str, object]
     layout = load_layout(layout_path, manifest.void_tile, manifest.wall_tile)
     room = build_room(manifest, layout, palette)
     desk = build_desk(room.desk.item, palette, name="desk_occluder")
-    desk_spot = bpy.data.objects["DeskSpot"]
+    desk_spot = bpy.data.objects[DESK_SPOT_MARKER]
     desk.matrix_world = desk_spot.matrix_world
     bake_seconds = bake_occlusion([room.floor, room.walls], ROOM_BAKE)
     bpy.data.objects.remove(desk)

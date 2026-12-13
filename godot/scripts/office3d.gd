@@ -65,12 +65,15 @@ func _init() -> void:
 func _ready() -> void:
 	_add_lighting()
 	var room := _load_model(ROOM_MODEL)
-	add_child(room)
 	_desk = _load_model(DESK_MODEL)
-	_desk.transform = _marker(room, DESK_SPOT).transform
+	var worker := _load_model(CHARACTER_MODEL)
+	if room == null or _desk == null or worker == null:
+		return
+	add_child(room)
+	_desk.transform = _marker(room, DESK_SPOT).global_transform
 	add_child(_desk)
-	var centre := _marker(room, WALK_AREA).position
-	_character = Character3D.new(_load_model(CHARACTER_MODEL), Vector2i(floori(centre.x), floori(centre.z)) + CORNER_OFFSET)
+	var centre := _marker(room, WALK_AREA).global_position
+	_character = Character3D.new(worker, Vector2i(floori(centre.x), floori(centre.z)) + CORNER_OFFSET)
 	add_child(_character)
 	_character.arrived.connect(_on_corner)
 	_camera.fit(_corners(room))

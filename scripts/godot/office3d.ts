@@ -32,6 +32,7 @@ import {
   type Frame,
   mismatchedPixels,
   panelGrid,
+  type ProofColors,
   proofPanel,
   type ProofView,
 } from './gridProof.js';
@@ -57,11 +58,11 @@ const BROWSER_VIEWPORT = {
 };
 const CHROMIUM_ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 /** The proof scene's clear colour and checker colours. */
-const PROOF_COLORS = {
+const PROOF_COLORS: ProofColors = {
   background: [20, 22, 28],
   light: [0xf2, 0xf2, 0xf2],
   dark: [0x30, 0x50, 0xc8],
-} as const;
+};
 const SERVER_START_TIMEOUT_MS = 15_000;
 const HOOK_TIMEOUT_MS = 30_000;
 /** How long the worker walks before the screenshot, so it is mid-route. */
