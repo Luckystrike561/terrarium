@@ -45,7 +45,7 @@ scripts/iso-art/blender/
   office3d/                     The models in code:
     units.py                    One tile is one metre, and the line that turns manifest heights into metres
     manifest.py, layout.py      What the models are built from
-    archetypes/                 The 32 hand-modelled families the 38 furniture items are built by
+    archetypes/                 The 33 hand-modelled families the 38 furniture items are built by
     furniture.py                Every manifest item built by its archetype, its occlusion baked
     placements.py, markers.py   Where a layout puts items, seats and the walker, as glTF empties
     room.py, walls.py, glass.py The shell: lightmapped floor and walls, slab and trim, skirting, partitions

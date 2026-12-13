@@ -90,7 +90,8 @@ static func shirt_in(color: Color, model: Node3D) -> StandardMaterial3D:
 	return null
 
 
-## Seats the character on a seat: its root on the seat point, facing the seat's way, typing.
+## Seats the character on a seat for good: its root on the seat point, facing
+## the seat's way, typing. A seated character never turns or walks again.
 func sit(seat: Transform3D) -> void:
 	_route.clear()
 	position = seat.origin
@@ -99,6 +100,7 @@ func sit(seat: Transform3D) -> void:
 	if _shadow != null:
 		_shadow.visible = false
 	_player.play(SIT)
+	set_process(false)
 
 
 ## Walks a route of tiles, each next to the one before, the first next to `tile`.
