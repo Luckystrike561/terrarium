@@ -31,7 +31,8 @@ DESK_CATEGORY = "desks"
 GLASS_FRAME_THICKNESS = 0.06
 """A glass partition's thickness: a wall item on one hangs half of it off the tile's centre line."""
 
-WALK_LEG_TILES = 1
+WALK_LEG_TILES = (2, 1)
+"""The octagon's leg lengths tried, longest first."""
 WALK_DIRECTIONS = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
 """The octagon's legs: a step along each grid direction in turn, clockwise from +col."""
 
@@ -72,10 +73,17 @@ class Seat:
 
 
 @dataclass(frozen=True, slots=True)
+class WalkStart:
+    col: int
+    row: int
+    leg_tiles: int
+
+
+@dataclass(frozen=True, slots=True)
 class OfficePlan:
     items: list[PlacedItem]
     seats: list[Seat]
-    walk_start: tuple[int, int] | None
+    walk_start: WalkStart | None
     """None when no octagon of free floor fits the layout."""
 
 
@@ -177,17 +185,25 @@ def _facing(variant: FurnitureVariant, tile: tuple[int, int], desk_tiles: set[tu
     return DEFAULT_FACING
 
 
-def _walk_start(layout: OfficeLayout, items: list[PlacedItem], seats: list[Seat]) -> tuple[int, int] | None:
+def _walk_start(layout: OfficeLayout, items: list[PlacedItem], seats: list[Seat]) -> WalkStart | None:
     """The start of the octagon of free floor (no wall, no furniture standing
-    on it, no seat) nearest the first desk."""
+    on it, no seat) nearest the first desk, its legs as long as any octagon fits."""
     blocked = {tile for placed in items if placed.item.placement not in (WALL_PLACEMENT, SURFACE_PLACEMENT) for tile in placed.tiles}
     blocked |= {(seat.col, seat.row) for seat in seats}
     desks = [placed for placed in items if placed.item.category == DESK_CATEGORY]
     anchor = (desks[0].col, desks[0].row) if desks else (layout.cols / 2, layout.rows / 2)
+    for leg_tiles in WALK_LEG_TILES:
+        start = _nearest_octagon(layout, blocked, anchor, leg_tiles)
+        if start is not None:
+            return WalkStart(start[0], start[1], leg_tiles)
+    return None
+
+
+def _nearest_octagon(layout: OfficeLayout, blocked: set[tuple[int, int]], anchor: tuple[float, float], leg_tiles: int) -> tuple[int, int] | None:
     best: tuple[float, tuple[int, int]] | None = None
     for row in range(layout.rows):
         for col in range(layout.cols):
-            route = _octagon((col, row))
+            route = _octagon((col, row), leg_tiles)
             if any(not layout.is_floor(*tile) or tile in blocked for tile in route):
                 continue
             centre = (sum(tile[0] for tile in route) / len(route), sum(tile[1] for tile in route) / len(route))
@@ -197,9 +213,9 @@ def _walk_start(layout: OfficeLayout, items: list[PlacedItem], seats: list[Seat]
     return best[1] if best is not None else None
 
 
-def _octagon(start: tuple[int, int]) -> list[tuple[int, int]]:
+def _octagon(start: tuple[int, int], leg_tiles: int) -> list[tuple[int, int]]:
     route = [start]
     for step in WALK_DIRECTIONS:
-        for _ in range(WALK_LEG_TILES):
+        for _ in range(leg_tiles):
             route.append((route[-1][0] + step[0], route[-1][1] + step[1]))
     return route

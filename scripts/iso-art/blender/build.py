@@ -182,7 +182,7 @@ def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str) -
     return {
         "placements": len(plan.items),
         "seats": len(plan.seats),
-        "walk_start": list(plan.walk_start) if plan.walk_start is not None else None,
+        "walk_start": [plan.walk_start.col, plan.walk_start.row, plan.walk_start.leg_tiles] if plan.walk_start is not None else None,
         "markers": len(markers),
         "overlapping_parts": len(overlaps),
         "triangles": sum(triangle_count(obj) for obj in shell),

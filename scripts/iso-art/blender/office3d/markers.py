@@ -15,7 +15,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 
-from .placements import WALK_LEG_TILES, OfficePlan, PlacedItem
+from .placements import OfficePlan, PlacedItem
 from .units import grid_to_world
 
 PLACE_PREFIX = "Place-"
@@ -39,8 +39,8 @@ def add_plan_markers(plan: OfficePlan) -> list[bpy.types.Object]:
     for seat in plan.seats:
         markers.append(_marker(SEAT_PREFIX + seat.id, seat.location, seat.yaw_deg, {"seat": seat.id, "col": seat.col, "row": seat.row, "facing": seat.facing}))
     if plan.walk_start is not None:
-        col, row = plan.walk_start
-        markers.append(_marker(WALK_START, grid_to_world(col + 0.5, row + 0.5), 0.0, {"col": col, "row": row, "leg_tiles": WALK_LEG_TILES}))
+        start = plan.walk_start
+        markers.append(_marker(WALK_START, grid_to_world(start.col + 0.5, start.row + 0.5), 0.0, {"col": start.col, "row": start.row, "leg_tiles": start.leg_tiles}))
     return markers
 
 
