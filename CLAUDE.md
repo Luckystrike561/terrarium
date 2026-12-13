@@ -165,7 +165,7 @@ godot/                               Godot 4 client (office, characters, live ag
                                      and the 3D scene: office3d.tscn + office3d.gd, office_room_3d.gd, furniture_library_3d.gd, office_light_3d.gd,
                                      office_camera_3d.gd, gltf_model.gd, character_3d.gd, scene_stats_3d.gd, scene_capture_3d.gd, and grid_proof3d, scale_check3d,
                                      catalogue3d (.tscn + .gd each: its projection proof, scale check and furniture catalogue)
-  models/                            furniture.glb (every manifest item, the laptops), room.glb, character.glb, scale.glb, catalogue.glb from Blender, read at run time (importer "keep"), fetched from beside the page in the web export
+  models/                            furniture.glb (every manifest item, the laptops), room.glb, character.glb, scale.glb, catalogue.glb from Blender, never imported (.gdignore), read at run time, fetched from beside the page in the web export
   style_b/                           Direction B's trial zone, cast sheet and office capture (zone.tscn, cast_sheet.tscn, office_view.tscn, their models), desktop runs only: the web export excludes it
   web-export.sha256                  Committed checksums of the files the export writes, the models included (siblings excluded), which must reproduce byte for byte
 
