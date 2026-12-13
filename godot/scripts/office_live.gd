@@ -136,17 +136,20 @@ func _place(agent: AgentRoster.Agent, taken_seat_ids: Dictionary) -> Placement:
 	return placement
 
 
-## Draws the character of `placement` playing what `agent` does, once its sheet is fetched.
+## Draws the character of `placement` playing what `agent` does, once its
+## sheet is fetched. A character on its way somewhere plays its walk.
 func _draw_character(agent: AgentRoster.Agent, placement: Placement) -> void:
-	var animation := _animation_of(agent, placement.seat != null)
-	if placement.character != null:
-		if placement.character.animator.animation_name != animation:
-			placement.character.play(animation)
+	var character := placement.character
+	if character != null:
+		var wanted := animation_of(agent, character.seat != null)
+		if not character.is_walking() and character.animator.animation_name != wanted:
+			character.play(wanted)
 		return
 	if not _cast.has_sheet(placement.look.sheet_id):
 		_request_sheet(placement.look.sheet_id)
 		return
 	var id := str(agent.id)
+	var animation := animation_of(agent, placement.seat != null)
 	if placement.seat != null:
 		placement.character = _cast.add_seated(id, placement.look, placement.seat.tile, animation)
 	else:
@@ -176,7 +179,8 @@ func _still_shows(agent: AgentRoster.Agent, placement: Placement) -> bool:
 	return agent.palette < 0 or (agent.palette == placement.palette and agent.hue_shift == placement.look.hue_shift)
 
 
-func _animation_of(agent: AgentRoster.Agent, seated: bool) -> String:
+## What `agent`'s character plays, seated or standing.
+func animation_of(agent: AgentRoster.Agent, seated: bool) -> String:
 	match agent.wait:
 		AgentRoster.Wait.PERMISSION_REQUEST:
 			return HOLDING_FORM_SEATED if seated else HOLDING_FORM

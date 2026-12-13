@@ -1,0 +1,22 @@
+[gd_scene format=3 uid="uid://bj6jtayh8h2my"]
+
+[ext_resource type="Script" uid="uid://bfnjx5fph2mrh" path="res://scripts/office_3d.gd" id="1_office"]
+[ext_resource type="Script" uid="uid://cwm3bk1c4t61n" path="res://scripts/office_world.gd" id="2_world"]
+[ext_resource type="Script" uid="uid://t8vcgvuef242" path="res://scripts/office_camera.gd" id="3_camera"]
+[ext_resource type="Script" uid="uid://b8o2cbh1ilq5q" path="res://scripts/office_feed.gd" id="4_feed"]
+[ext_resource type="Script" uid="uid://2yovh2pin41w" path="res://scripts/office_assets.gd" id="5_assets"]
+
+[node name="Office3D" type="Node3D" unique_id=2121560066]
+script = ExtResource("1_office")
+
+[node name="World" type="Node3D" parent="." unique_id=1469242981]
+script = ExtResource("2_world")
+
+[node name="Camera" type="Node" parent="." unique_id=826997400]
+script = ExtResource("3_camera")
+
+[node name="Feed" type="Node" parent="." unique_id=297911895]
+script = ExtResource("4_feed")
+
+[node name="Assets" type="Node" parent="." unique_id=1231275534]
+script = ExtResource("5_assets")

@@ -31,12 +31,18 @@ var characters: Characters
 
 
 class FurnitureFrame:
+	## The catalog item the frame is a variant of, which the 3D office's model is named after.
+	var item_id: String
 	var file: String
 	var anchor: Vector2i
 	var footprint: Vector2i
 	var category: String
 	var placement: String
 	var orientation: String
+	## "on", "off", or "" for an item with one state.
+	var state: String
+	## The item's top above the floor, in iso px. A surface item's includes the desk it stands on.
+	var height_z: int
 	## Seat surface above the floor, or -1 for an item nothing sits on.
 	var seat_z: int
 
@@ -109,12 +115,15 @@ func _read(document: Dictionary) -> void:
 		for variant: Dictionary in item.variants:
 			for frame: Dictionary in variant.frames:
 				var entry := FurnitureFrame.new()
+				entry.item_id = item.id
 				entry.file = frame.file
 				entry.anchor = Vector2i(int(variant.anchor.x), int(variant.anchor.y))
 				entry.footprint = Vector2i(int(variant.footprint.width), int(variant.footprint.depth))
 				entry.category = item.category
 				entry.placement = item.placement
 				entry.orientation = variant.orientation if variant.orientation != null else ""
+				entry.state = variant.state if variant.state != null else ""
+				entry.height_z = int(item.heightZ)
 				entry.seat_z = int(item.seatZ) if item.seatZ != null else -1
 				furniture[frame.id] = entry
 	characters = _read_characters(document.characters)

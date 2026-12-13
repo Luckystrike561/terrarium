@@ -76,9 +76,14 @@ func pick_seat(saved_seat_id: String, areas: PackedStringArray, taken_seat_ids: 
 	return desk if desk != null else _pick_by_area(free_lounge_seats, areas)
 
 
-## A walkable tile for an agent no seat is left for, or null when the floor has none.
-func pick_tile() -> Variant:
-	return _walkable_tiles.pick_random() if not _walkable_tiles.is_empty() else null
+## A walkable tile for an agent no seat is left for, or for a stroll, picked
+## by `rng` when given, or null when the floor has none.
+func pick_tile(rng: RandomNumberGenerator = null) -> Variant:
+	if _walkable_tiles.is_empty():
+		return null
+	if rng == null:
+		return _walkable_tiles.pick_random()
+	return _walkable_tiles[rng.randi_range(0, _walkable_tiles.size() - 1)]
 
 
 func _pick_by_area(free_seats: Array[OfficeSeats.Seat], areas: PackedStringArray) -> OfficeSeats.Seat:
