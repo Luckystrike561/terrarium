@@ -7,16 +7,19 @@ extends Camera3D
 ## cos(30) * 32 / sqrt(2) = 19.6 px at zoom 1. A unit square seen from
 ## elevation e is sin(e) times as tall as it is wide, and only sin(30) is
 ## 1/2: 26.565 degrees is the slope of the diamond's edges on screen, not the
-## elevation. The world origin always sits on a pixel corner, so every tile
-## corner does too. Zooms one whole step per wheel gesture around the cursor.
+## elevation. The world origin always sits on a pixel corner, so at a whole
+## zoom every tile corner does too. Zooms one whole step per wheel gesture
+## around the cursor, and below zoom 1 only to the view `fit` chose.
 
-signal view_changed(zoom: int, origin_px: Vector2i)
+signal view_changed(zoom: float, origin_px: Vector2i)
 
 const AZIMUTH_DEG := 45.0
 const ELEVATION_DEG := 30.0
 const TILE_WIDTH_PX := 32
 const ZOOM_MIN := 1
 const ZOOM_MAX := 4
+## The frame px `fit` leaves clear round the office on every side.
+const FIT_MARGIN_PX := 12
 ## How far back along the view axis the camera sits from the world origin until
 ## `fit` measures the office, and the room it leaves before the nearest point
 ## and after the farthest once it has.
@@ -26,7 +29,10 @@ const DEPTH_MARGIN_UNITS := 1.0
 ## as the 2D office's camera counts them.
 const WHEEL_GESTURE_GAP_MS := 150
 
-var zoom := ZOOM_MIN
+var zoom := float(ZOOM_MIN)
+## The lowest zoom the wheel reaches: ZOOM_MIN, or the fitted zoom when the
+## office fits the frame only below it.
+var _zoom_floor := float(ZOOM_MIN)
 var elevation_deg := ELEVATION_DEG
 ## Frame px, from the frame's top-left corner, the world origin sits on.
 var origin_px := Vector2i.ZERO
@@ -56,8 +62,8 @@ func view_basis() -> Basis:
 	return Basis.from_euler(Vector3(deg_to_rad(-elevation_deg), deg_to_rad(AZIMUTH_DEG), 0.0))
 
 
-func set_view(next_zoom: int, next_origin_px: Vector2i) -> void:
-	zoom = clampi(next_zoom, ZOOM_MIN, ZOOM_MAX)
+func set_view(next_zoom: float, next_origin_px: Vector2i) -> void:
+	zoom = clampf(next_zoom, _zoom_floor, ZOOM_MAX)
 	origin_px = next_origin_px
 	var frame := _frame_size()
 	var px := px_per_unit()
@@ -69,9 +75,11 @@ func set_view(next_zoom: int, next_origin_px: Vector2i) -> void:
 	view_changed.emit(zoom, origin_px)
 
 
-## The largest whole zoom at which every point shows, centred, with the near
-## and far planes just outside the nearest and farthest point, so an office of
-## any size is neither clipped nor behind the camera.
+## The largest whole zoom at which every point shows, centred, FIT_MARGIN_PX
+## clear of the frame's edges, or the fractional zoom below 1 that fits when
+## no whole one does, with the near and far planes just outside the nearest
+## and farthest point, so an office of any size is neither clipped nor behind
+## the camera.
 func fit(points: PackedVector3Array) -> void:
 	zoom = ZOOM_MIN
 	origin_px = Vector2i.ZERO
@@ -87,8 +95,22 @@ func fit(points: PackedVector3Array) -> void:
 	near = DEPTH_MARGIN_UNITS / 2
 	far = nearest - farthest + 2 * DEPTH_MARGIN_UNITS
 	var frame := _frame_size()
-	var fitted := clampi(floori(minf(frame.x / bounds.size.x, frame.y / bounds.size.y)), ZOOM_MIN, ZOOM_MAX)
+	var room := frame - Vector2.ONE * 2 * FIT_MARGIN_PX
+	var fitted := minf(minf(room.x / bounds.size.x, room.y / bounds.size.y), ZOOM_MAX)
+	if fitted >= ZOOM_MIN:
+		fitted = floorf(fitted)
+	_zoom_floor = minf(ZOOM_MIN, fitted)
 	set_view(fitted, Vector2i((frame / 2 - bounds.get_center() * fitted).round()))
+
+
+## Fits every corner of every mesh's bounds under `model`.
+func fit_model(model: Node3D) -> void:
+	var points := PackedVector3Array()
+	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		var box := mesh.global_transform * mesh.get_aabb()
+		for index in 8:
+			points.append(box.get_endpoint(index))
+	fit(points)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -104,8 +126,8 @@ func _wheel_at(step: int, anchor: Vector2) -> void:
 	var now := Time.get_ticks_msec()
 	var starts_gesture := now - _last_wheel_ms >= WHEEL_GESTURE_GAP_MS
 	_last_wheel_ms = now
-	var next_zoom := clampi(zoom + step, ZOOM_MIN, ZOOM_MAX)
-	if not starts_gesture or next_zoom == zoom:
+	var next_zoom := clampf(floorf(zoom) + 1.0 if step > 0 else ceilf(zoom) - 1.0, _zoom_floor, ZOOM_MAX)
+	if not starts_gesture or is_equal_approx(next_zoom, zoom):
 		return
 	var point := (anchor - Vector2(origin_px)) / zoom
 	set_view(next_zoom, Vector2i((anchor - point * next_zoom).round()))

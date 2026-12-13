@@ -3,16 +3,18 @@ extends Node3D
 
 ## One character of the 3D office: the rigged worker walked from tile centre
 ## to tile centre, one step to any of the eight neighbouring tiles at a time,
-## and turned toward each step. The facing turns at TURN_DEG_PER_SEC instead
-## of snapping, and `walk` and `idle` cross-fade over BLEND_SEC with the
-## clip under way left where it is, so a new facing never makes the model pop.
-## The tile is the last one reached. A soft dark disc on the floor under it
-## stands in for the shadow the sun does not cast.
+## and turned toward each step, or seated on a seat point. The facing turns at
+## TURN_DEG_PER_SEC instead of snapping, and its clips cross-fade over
+## BLEND_SEC with the clip under way left where it is, so a new facing never
+## makes the model pop. The tile is the last one reached. Its shadow is its
+## own mesh flattened onto the floor along the sun, darkened as much as the
+## shadows baked into the room.
 
 signal arrived
 
 const WALK := "walk"
 const IDLE := "idle"
+const SIT := "sit"
 ## Ground the walk clip covers per cycle and the cycle's length, as the worker
 ## was animated (character_motion.WALK_STRIDE_UNITS and WALK_CYCLE_SECONDS):
 ## walking at their ratio keeps the feet from sliding.
@@ -21,10 +23,14 @@ const WALK_CYCLE_SEC := 0.6
 const WALK_UNITS_PER_SEC := WALK_UNITS_PER_CYCLE / WALK_CYCLE_SEC
 const TURN_DEG_PER_SEC := 540.0
 const BLEND_SEC := 0.2
-const CONTACT_SHADOW_RADIUS_UNITS := 0.34
-const CONTACT_SHADOW_ALPHA := 0.4
-## Over the floor by this much, so the disc never fights the floor for depth.
-const CONTACT_SHADOW_LIFT_UNITS := 0.005
+const SHADOW_SHADER := preload("res://shaders/projected_shadow.gdshader")
+## The baked shadows' strength (occlusion.SHADOW_STRENGTH), so a character's
+## shadow is as dark as a desk's.
+const SHADOW_DARKNESS := 0.5
+## Over the floor by this much, so the shadow never fights the floor for depth.
+const SHADOW_LIFT_UNITS := 0.004
+## The flattened shadow reaches past the body's bounds along the sun.
+const SHADOW_CULL_MARGIN_UNITS := 2.0
 
 var tile: Vector2i
 var _route: Array[Vector2i] = []
@@ -32,15 +38,28 @@ var _player: AnimationPlayer
 var _facing_rad := 0.0
 
 
-func _init(model: Node3D, start: Vector2i) -> void:
-	add_child(_contact_shadow())
+func _init(model: Node3D, toward_sun: Vector3) -> void:
 	add_child(model)
 	_player = model.find_children("*", "AnimationPlayer", true, false)[0]
-	for clip in [WALK, IDLE]:
+	for clip in [WALK, IDLE, SIT]:
 		_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
-	tile = start
-	position = tile_centre(start)
+	var body: MeshInstance3D = model.find_children("*", "MeshInstance3D", true, false)[0]
+	body.add_sibling(_projected_shadow(body, toward_sun))
 	_player.play(IDLE)
+
+
+## Stands on a tile's centre, idle.
+func stand_on(at: Vector2i) -> void:
+	tile = at
+	position = tile_centre(at)
+	_player.play(IDLE)
+
+
+## Sits on a seat point, facing the way the seat turns.
+func sit_on(seat: Transform3D) -> void:
+	transform = seat
+	_facing_rad = rotation.y
+	_player.play(SIT)
 
 
 ## The floor point at a tile's centre.
@@ -69,6 +88,11 @@ func is_walking() -> bool:
 	return not _route.is_empty()
 
 
+## The clip playing or blending in: walk, idle or sit.
+func current_clip() -> String:
+	return _player.current_animation
+
+
 func _process(delta: float) -> void:
 	if is_walking():
 		_step(delta * WALK_UNITS_PER_SEC)
@@ -93,23 +117,14 @@ func _step(distance: float) -> void:
 		arrived.emit()
 
 
-static func _contact_shadow() -> MeshInstance3D:
-	var gradient := Gradient.new()
-	gradient.set_color(0, Color(0, 0, 0, CONTACT_SHADOW_ALPHA))
-	gradient.set_color(1, Color(0, 0, 0, 0))
-	var texture := GradientTexture2D.new()
-	texture.gradient = gradient
-	texture.fill = GradientTexture2D.FILL_RADIAL
-	texture.fill_from = Vector2(0.5, 0.5)
-	texture.fill_to = Vector2(1.0, 0.5)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_texture = texture
-	var mesh := PlaneMesh.new()
-	mesh.size = Vector2.ONE * 2 * CONTACT_SHADOW_RADIUS_UNITS
-	mesh.material = material
-	var shadow := MeshInstance3D.new()
-	shadow.mesh = mesh
-	shadow.position.y = CONTACT_SHADOW_LIFT_UNITS
+static func _projected_shadow(body: MeshInstance3D, toward_sun: Vector3) -> MeshInstance3D:
+	var material := ShaderMaterial.new()
+	material.shader = SHADOW_SHADER
+	material.set_shader_parameter("toward_sun", toward_sun)
+	material.set_shader_parameter("floor_height", SHADOW_LIFT_UNITS)
+	material.set_shader_parameter("darkness", SHADOW_DARKNESS)
+	var shadow := body.duplicate() as MeshInstance3D
+	shadow.name = "%sShadow" % body.name
+	shadow.material_override = material
+	shadow.extra_cull_margin = SHADOW_CULL_MARGIN_UNITS
 	return shadow
