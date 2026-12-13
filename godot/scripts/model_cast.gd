@@ -44,17 +44,21 @@ func _new_character(look: Look) -> OfficeCharacter:
 
 
 func _stage(character: OfficeCharacter) -> void:
-	var model := (character as ModelCharacter).model
+	var drawn := character as ModelCharacter
 	_world.add_character(character)
-	model.scale = SPAWN_SCALE
-	model.create_tween().tween_property(model, "scale", Vector3.ONE, SPAWN_DURATION_SEC)
+	drawn.model.scale = SPAWN_SCALE
+	drawn.scale_tween = drawn.model.create_tween()
+	drawn.scale_tween.tween_property(drawn.model, "scale", Vector3.ONE, SPAWN_DURATION_SEC)
 
 
 func _leave(character: OfficeCharacter) -> void:
-	var model := (character as ModelCharacter).model
-	var despawn := model.create_tween()
-	despawn.tween_property(model, "scale", SPAWN_SCALE, SPAWN_DURATION_SEC)
-	despawn.tween_callback(func() -> void:
+	var drawn := character as ModelCharacter
+	var model := drawn.model
+	# A character leaving while it still grows shrinks from where it got to.
+	drawn.scale_tween.kill()
+	drawn.scale_tween = model.create_tween()
+	drawn.scale_tween.tween_property(model, "scale", SPAWN_SCALE, SPAWN_DURATION_SEC)
+	drawn.scale_tween.tween_callback(func() -> void:
 		_world.remove_character(character)
 		model.queue_free())
 

@@ -22,6 +22,8 @@ const PLAYER_NODE := "AnimationPlayer"
 const SHADOW_NODE := "ContactShadow"
 
 var model: Node3D
+## The spawn or despawn tween scaling the model, once one started.
+var scale_tween: Tween
 
 var _projection: IsoProjection
 var _player: AnimationPlayer
