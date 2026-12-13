@@ -93,8 +93,8 @@ export interface LiveCheck {
   compare: CompareFrame;
   /** Compares the canvas, at the view the page shows, with the reference office holding `characters`. */
   compareView: CompareFrame;
-  /** The reference office holding `characters` at `view`, as the comparisons render it. */
-  render(view: View, characters: readonly ReferenceCharacter[]): Raster;
+  /** The reference office holding `characters` at `view`, as the comparisons render it, or null for an office drawn with no reference canvas. */
+  render: ((view: View, characters: readonly ReferenceCharacter[]) => Raster) | null;
   /** The view the page last published. */
   readView(): Promise<View | null>;
   /** The page's viewport, in browser px, and how many of them a Godot frame pixel spans there. */
@@ -628,6 +628,12 @@ async function checkOverlaysOverFurniture(
   characters: readonly ReferenceCharacter[],
   label: string,
 ): Promise<string[]> {
+  if (!check.render) {
+    console.log(
+      `[godot:check] ${label}: no reference canvas to find overlays over walls and furniture in`,
+    );
+    return [];
+  }
   const view = await check.readView();
   if (!view) return [`${label}: Godot never published its view`];
   const covered = check.render(view, characters).overlayOverFurniture;
