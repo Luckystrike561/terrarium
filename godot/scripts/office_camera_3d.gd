@@ -17,8 +17,11 @@ const ELEVATION_DEG := 30.0
 const TILE_WIDTH_PX := 32
 const ZOOM_MIN := 1
 const ZOOM_MAX := 4
-## Far enough back along the view axis that nothing in the office is behind the camera.
-const DISTANCE_UNITS := 40.0
+## How far back along the view axis the camera sits from the world origin until
+## `fit` measures the office, and the room it leaves before the nearest point
+## and after the farthest once it has.
+const DEFAULT_DEPTH_UNITS := 40.0
+const DEPTH_MARGIN_UNITS := 1.0
 ## Wheel events closer together than this are one gesture and zoom one step,
 ## as the 2D office's camera counts them.
 const WHEEL_GESTURE_GAP_MS := 150
@@ -28,13 +31,14 @@ var elevation_deg := ELEVATION_DEG
 ## Frame px, from the frame's top-left corner, the world origin sits on.
 var origin_px := Vector2i.ZERO
 var _last_wheel_ms := -WHEEL_GESTURE_GAP_MS
+var _depth_units := DEFAULT_DEPTH_UNITS
 
 
 func _init() -> void:
 	projection = PROJECTION_ORTHOGONAL
 	keep_aspect = KEEP_HEIGHT
 	near = 0.1
-	far = 2 * DISTANCE_UNITS
+	far = 2 * DEFAULT_DEPTH_UNITS
 
 
 ## Frame px per world unit on the image plane.
@@ -61,17 +65,27 @@ func set_view(next_zoom: int, next_origin_px: Vector2i) -> void:
 	size = frame.y / px
 	var right := view.x * (frame.x / 2.0 - origin_px.x) / px
 	var up := view.y * (origin_px.y - frame.y / 2.0) / px
-	transform = Transform3D(view, right + up + view.z * DISTANCE_UNITS)
+	transform = Transform3D(view, right + up + view.z * _depth_units)
 	view_changed.emit(zoom, origin_px)
 
 
-## The largest whole zoom at which every point shows, centred.
+## The largest whole zoom at which every point shows, centred, with the near
+## and far planes just outside the nearest and farthest point, so an office of
+## any size is neither clipped nor behind the camera.
 func fit(points: PackedVector3Array) -> void:
 	zoom = ZOOM_MIN
 	origin_px = Vector2i.ZERO
+	var back := view_basis().z
 	var bounds := Rect2(frame_point(points[0]), Vector2.ZERO)
+	var nearest := points[0].dot(back)
+	var farthest := nearest
 	for point in points:
 		bounds = bounds.expand(frame_point(point))
+		nearest = maxf(nearest, point.dot(back))
+		farthest = minf(farthest, point.dot(back))
+	_depth_units = nearest + DEPTH_MARGIN_UNITS
+	near = DEPTH_MARGIN_UNITS / 2
+	far = nearest - farthest + 2 * DEPTH_MARGIN_UNITS
 	var frame := _frame_size()
 	var fitted := clampi(floori(minf(frame.x / bounds.size.x, frame.y / bounds.size.y)), ZOOM_MIN, ZOOM_MAX)
 	set_view(fitted, Vector2i((frame / 2 - bounds.get_center() * fitted).round()))

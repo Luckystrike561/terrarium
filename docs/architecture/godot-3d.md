@@ -49,19 +49,19 @@ server/src/godotLaunchPage.ts The page with its launch arguments filled in, and 
 
 `OfficeCamera3D` is an orthographic `Camera3D` on the office manifest's projection. One world unit is one tile (16 world px). Grid `(col, row)` at a height is Godot `(col, height, row)`.
 
-| Parameter   | Value                                                                                                        |
-| ----------- | ------------------------------------------------------------------------------------------------------------ |
-| Projection  | orthographic, `keep_aspect = KEEP_HEIGHT`                                                                    |
-| Azimuth     | 45°, on the +col +row side, looking toward -col -row                                                         |
-| Elevation   | 30° (`rotation = (-30°, 45°, 0)`, Euler YXZ)                                                                 |
-| Frame       | the project's fixed 640 × 360, integer-scaled to the window like the 2D scene                                |
-| Zoom        | whole steps 1 to 4                                                                                           |
-| Image plane | 32 · zoom / √2 px per unit: 22.627 at zoom 1, 67.882 at zoom 3                                               |
-| `size`      | 360 / (32 · zoom / √2) units of height: 15.910 at zoom 1, 7.955 at 2, 5.303 at 3, 3.977 at 4                 |
-| Floor tile  | 32 × 16 diamond at zoom 1, 96 × 48 at zoom 3: screen x = 16 · zoom · (col - row), y = 8 · zoom · (col + row) |
-| Height      | cos 30° · 22.627 = 19.596 px per unit at zoom 1                                                              |
-| Distance    | 40 units back along the view axis, `near` 0.1, `far` 80                                                      |
-| Pixel snap  | the world origin always lands on a pixel corner (`origin_px`), so every tile corner does too                 |
+| Parameter   | Value                                                                                                                                                                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Projection  | orthographic, `keep_aspect = KEEP_HEIGHT`                                                                                                                                                                                          |
+| Azimuth     | 45°, on the +col +row side, looking toward -col -row                                                                                                                                                                               |
+| Elevation   | 30° (`rotation = (-30°, 45°, 0)`, Euler YXZ)                                                                                                                                                                                       |
+| Frame       | the project's fixed 640 × 360, integer-scaled to the window like the 2D scene                                                                                                                                                      |
+| Zoom        | whole steps 1 to 4                                                                                                                                                                                                                 |
+| Image plane | 32 · zoom / √2 px per unit: 22.627 at zoom 1, 67.882 at zoom 3                                                                                                                                                                     |
+| `size`      | 360 / (32 · zoom / √2) units of height: 15.910 at zoom 1, 7.955 at 2, 5.303 at 3, 3.977 at 4                                                                                                                                       |
+| Floor tile  | 32 × 16 diamond at zoom 1, 96 × 48 at zoom 3: screen x = 16 · zoom · (col - row), y = 8 · zoom · (col + row)                                                                                                                       |
+| Height      | cos 30° · 22.627 = 19.596 px per unit at zoom 1                                                                                                                                                                                    |
+| Distance    | `fit` puts the camera 1 unit behind the room's nearest corner along the view axis, `near` 0.5 and `far` 1 unit past its farthest corner, so a layout of any size is drawn whole. 40 units back before a fit, as in the proof scene |
+| Pixel snap  | the world origin always lands on a pixel corner (`origin_px`), so every tile corner does too                                                                                                                                       |
 
 A unit square seen from elevation _e_ is sin _e_ times as tall as it is wide on screen, so a 2:1 diamond needs sin _e_ = ½: 30°. 26.565° (atan ½) is the slope of the diamond's edges on screen, not the elevation, and draws a tile 32 × 14.3.
 
