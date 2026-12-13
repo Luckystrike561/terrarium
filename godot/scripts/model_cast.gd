@@ -14,8 +14,8 @@ const LOOKS_PATH := "res://models/characters/looks.json"
 const LOOK_PARTS: Array[String] = ["skin", "hair", "top", "bottom", "shoes"]
 ## The current client's spawn and despawn effect lasts as long.
 const SPAWN_DURATION_SEC := 0.3
-## Not quite flat, so the model's basis stays invertible.
-const SPAWN_SCALE := Vector3(1.0, 0.01, 1.0)
+## A character's growth as it starts to spawn and once it has despawned.
+const SPAWN_GROWTH := 0.01
 
 var _world: OfficeWorld
 var _worker: PackedScene
@@ -46,19 +46,19 @@ func _new_character(look: Look) -> OfficeCharacter:
 func _stage(character: OfficeCharacter) -> void:
 	var drawn := character as ModelCharacter
 	_world.add_character(character)
-	drawn.model.scale = SPAWN_SCALE
-	drawn.scale_tween = drawn.model.create_tween()
-	drawn.scale_tween.tween_property(drawn.model, "scale", Vector3.ONE, SPAWN_DURATION_SEC)
+	drawn.growth = SPAWN_GROWTH
+	drawn.growth_tween = drawn.model.create_tween()
+	drawn.growth_tween.tween_property(drawn, "growth", 1.0, SPAWN_DURATION_SEC)
 
 
 func _leave(character: OfficeCharacter) -> void:
 	var drawn := character as ModelCharacter
 	var model := drawn.model
-	# A character leaving while it still grows shrinks from where it got to.
-	drawn.scale_tween.kill()
-	drawn.scale_tween = model.create_tween()
-	drawn.scale_tween.tween_property(model, "scale", SPAWN_SCALE, SPAWN_DURATION_SEC)
-	drawn.scale_tween.tween_callback(func() -> void:
+	# A character leaving while it still grows sinks from where it got to.
+	drawn.growth_tween.kill()
+	drawn.growth_tween = model.create_tween()
+	drawn.growth_tween.tween_property(drawn, "growth", SPAWN_GROWTH, SPAWN_DURATION_SEC)
+	drawn.growth_tween.tween_callback(func() -> void:
 		_world.remove_character(character)
 		model.queue_free())
 

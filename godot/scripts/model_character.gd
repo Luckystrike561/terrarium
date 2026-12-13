@@ -22,8 +22,15 @@ const PLAYER_NODE := "AnimationPlayer"
 const SHADOW_NODE := "ContactShadow"
 
 var model: Node3D
-## The spawn or despawn tween scaling the model, once one started.
-var scale_tween: Tween
+## The spawn or despawn tween growing or sinking the model, once one started.
+var growth_tween: Tween
+## How far the model has grown out of the floor, 1 when whole: it is squashed
+## onto the floor under it, so a seated one grows up from the floor, not from
+## its seat. Kept above 0 so the model's basis stays invertible.
+var growth := 1.0:
+	set(value):
+		growth = value
+		_place()
 
 var _projection: IsoProjection
 var _player: AnimationPlayer
@@ -47,9 +54,12 @@ static func yaw_of(toward: String) -> float:
 	return atan2(step.x, step.y)
 
 
+## Where the model stands whole, its growth aside.
 func drawn_state() -> Dictionary:
+	var at := _projection.to_3d(point)
 	return {
-		"position": [model.position.x, model.position.y, model.position.z],
+		"position": [at.x, at.y, at.z],
+		"growth": growth,
 		"yaw": model.rotation.y,
 		"clip": _player.current_animation,
 		"clipTime": _player.current_animation_position,
@@ -61,9 +71,17 @@ func _facing_steps() -> Dictionary[String, Vector2i]:
 
 
 func _show() -> void:
-	model.position = _projection.to_3d(point)
+	_place()
 	model.rotation.y = yaw_of(facing)
-	_shadow.position.y = -model.position.y
 	if _player.current_animation != animator.animation_name:
 		_player.play(animator.animation_name)
 	_player.seek(animator.loop_time(), true)
+
+
+## Stands the model on its point, squashed by its growth onto the floor, its
+## contact shadow on the floor under it.
+func _place() -> void:
+	var at := _projection.to_3d(point)
+	model.position = Vector3(at.x, at.y * growth, at.z)
+	model.scale = Vector3(1.0, growth, 1.0)
+	_shadow.position.y = -at.y
