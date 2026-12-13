@@ -55,7 +55,7 @@ def floor_lamp(shape: ItemShape, builder: MeshBuilder) -> None:
     """A thin charcoal pole on a round foot under a warm conical shade."""
     builder.add_prism(0.14, 0.025, ROUND_SIDES, colors.CHARCOAL)
     shade = 0.26
-    builder.add_prism(0.012, shape.height - shade * 0.6, 6, colors.CHARCOAL)
+    builder.add_prism(0.02, shape.height - shade * 0.6, 6, colors.CHARCOAL)
     builder.add_frustum(0.2, 0.12, shade, ROUND_SIDES, colors.MUSTARD, Placement((0, 0, shape.height - shade)))
 
 

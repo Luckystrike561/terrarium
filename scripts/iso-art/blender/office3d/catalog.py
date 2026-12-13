@@ -20,7 +20,7 @@ from .lighting import add_sun_marker
 from .manifest import FurnitureItem, OfficeManifest
 from .materials import Palette
 from .meshes import MeshBuilder, Placement
-from .room import DEFAULT_WALL_COLOR, FLOOR_CUTS, SKIRTING_COLOR, SKIRTING_DEPTH, SKIRTING_HEIGHT
+from .room import DEFAULT_WALL_COLOR, FLOOR_CUTS, SKIRTING_COLOR, SKIRTING_DEPTH, SKIRTING_HEIGHT, WALL_CUTS
 from .units import grid_to_world, scaled_height
 
 ROW_UNITS = 25
@@ -81,7 +81,9 @@ def _place(item: FurnitureItem, centre: tuple[float, float], ground: MeshBuilder
 def _add_wall_behind(ground: MeshBuilder, centre: tuple[float, float], width: float, depth: int, height: float) -> None:
     """A solid wall over a wall item's footprint, its gap shared with the next
     item's, so a row of them stands on one wall: the item hangs on its +row face."""
-    ground.add_box((width, depth, height), DEFAULT_WALL_COLOR, Placement(tuple(grid_to_world(*centre, height / 2))), cuts=(round(width), 1, 3))
+    cells_per_tile = WALL_CUTS[0] + 1
+    cuts = (round(width * cells_per_tile) - 1, WALL_CUTS[1], WALL_CUTS[2])
+    ground.add_box((width, depth, height), DEFAULT_WALL_COLOR, Placement(tuple(grid_to_world(*centre, height / 2))), cuts=cuts)
     skirting = grid_to_world(centre[0], centre[1] + depth / 2 + SKIRTING_DEPTH / 2, SKIRTING_HEIGHT / 2)
     ground.add_box((width, SKIRTING_DEPTH, SKIRTING_HEIGHT), SKIRTING_COLOR, Placement(tuple(skirting)), cuts=(round(width) * 4, 0, 0))
 

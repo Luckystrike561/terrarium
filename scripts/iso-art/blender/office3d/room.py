@@ -29,7 +29,9 @@ MULLION_WORLD_PX = 1
 FRAME_BASE_PX = 3
 FRAME_TOP_PX = 2
 FLOOR_CUTS = 3
-WALL_CUTS = (1, 1, 3)
+WALL_CUTS = (3, 3, 7)
+"""A wall face split into quarter-metre cells, so the occlusion an item hung on
+it bakes stays close round the item instead of spreading half a tile."""
 SKIRTING_HEIGHT = 0.08
 SKIRTING_DEPTH = 0.015
 SKIRTING_COLOR = colors.CHARCOAL_LIGHT
