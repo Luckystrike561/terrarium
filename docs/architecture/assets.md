@@ -101,6 +101,16 @@ The cache is keyed by an arbitrary string that includes the colorize flag.
 
 The frame order is `CHARACTER_FRAMES` in `core/src/assets/constants.ts`: walk1–3, type1–2, read1–2, idle1–2, rest1–2, raiseHand1–2, raiseHandSeated1–2, holdForm1–2, holdFormSeated1–2. `decodeCharacterPng` rejects a sheet of any other size. When `hueShift !== 0`, `hueShiftSheet()` applies `adjustSprite()` to every frame before the pose sets are built and cached.
 
+## 3D models
+
+The Godot client's 3D office draws models, not sprites, and reads everything else (layout, footprints, heights, seats, animations) from the office manifest like the sprites do. Its models are not generated at runtime: their sources are Blender Python in `scripts/blender/`, and `npm run models:build` builds them with Blender 4.5, exports them as glTF and imports them into Godot, which saves them as the scenes `godot/models/` commits (see [godot-client.md](godot-client.md#models)):
+
+- `models/furniture/<item id>.scn`: one model per furniture item of the manifest, sized to its footprint and `heightZ`, authored in its front orientation, its ambient occlusion and contact shadow baked into vertex colours. The build fails when an item has no model or a model leaves its item's room.
+- `models/characters/worker.scn`: the rigged worker every agent's character is, with one clip per character animation of the manifest, named after it and one loop of it long.
+- `models/characters/looks.json`: each character sheet's colours for the worker (skin, hair, top, bottom, shoes), taken from the same worker definitions (`scripts/iso-art/characters/workers.ts`) the sprite generator draws the sheets from.
+
+A model's materials are named after the palette entries of `scripts/blender/modelling/palette.py`, so the client can light screens and recolour the worker by name.
+
 ## Load order
 
 On `webviewReady` the server sends, in order:

@@ -22,7 +22,7 @@ Code, paths and commands use the Terrarium name too: the npm package and CLI `te
 | Hooks consent, the hook installer, the Claude status line, the `/ws` privilege gate                                                                                                                | [docs/architecture/consent.md](docs/architecture/consent.md)                                                                              |
 | Context gauge                                                                                                                                                                                      | [docs/architecture/context-usage.md](docs/architecture/context-usage.md)                                                                  |
 | Pixi iso renderer, UI styling, characters, CTO queue, seats, layout                                                                                                                                | [docs/architecture/renderer.md](docs/architecture/renderer.md)                                                                            |
-| Godot client: project, office loading, characters, live agents, overlays, camera, pinned web export, `/godot/` and `/pixi/` routes, the `TERRARIUM_CLIENT` cutover switch, budget and parity check | [docs/architecture/godot-client.md](docs/architecture/godot-client.md)                                                                    |
+| Godot client: 3D office (room, models, light, characters, wander, Blender sources), 2D rollback, live agents, overlays, camera, pinned web export, routes, `TERRARIUM_CLIENT` switch, budget check | [docs/architecture/godot-client.md](docs/architecture/godot-client.md)                                                                    |
 | Assets, generated art, catalog, office manifest, load order                                                                                                                                        | [docs/architecture/assets.md](docs/architecture/assets.md)                                                                                |
 | Test tiers, mocks, inventory, drift checks                                                                                                                                                         | [docs/architecture/testing.md](docs/architecture/testing.md)                                                                              |
 | Consent revision rule (ADR)                                                                                                                                                                        | [docs/adr/0001-…](docs/adr/0001-consent-choices-send-immediately-and-revise-as-absolute-state.md)                                         |
@@ -149,15 +149,22 @@ webview-ui/                          React 19 HUD + PixiJS (WebGL) office
 
 site/                                GitHub Pages website source (index.html template + style.css), built by scripts/build-site.ts
 
-godot/                               Godot 4 client (office, characters, live agents and their overlays), web export served at /godot/, and at / under TERRARIUM_CLIENT=godot
-  project.godot, export_presets.cfg  Pixel-art rendering settings, the single-threaded Web preset
-  scenes/, scripts/                  office.tscn + office.gd (load, first frame), office_feed.gd (/ws transport held open, reopened with backoff), office_assets.gd,
-                                     server_origin.gd, office_manifest.gd, office_layout.gd, tile_grid.gd, office_map.gd, office_camera.gd,
+godot/                               Godot 4 client: the 3D office by default, the 2D office at ?scene=2d as rollback, web export served at /godot/, and at / under TERRARIUM_CLIENT=godot
+  project.godot, export_presets.cfg  Pixel-art rendering settings, model import defaults, the single-threaded Web preset
+  scenes/                            main.tscn (scene_switch.gd picks the office), office_3d.tscn, office.tscn
+  models/                            furniture/<item id>.scn, characters/worker.scn and characters/looks.json: built by npm run models:build
+  shaders/                           flat.gdshader, flat_translucent.gdshader, office_light.gdshaderinc: the 3D office's one light
+  scripts/                           3D: office_3d.gd (load, first frame), office_world.gd (units, camera), office_room.gd (room shell, baked occlusion),
+                                     office_furniture.gd, model_materials.gd, model_cast.gd + model_character.gd (worker model, eight facings),
+                                     office_routes.gd + wandering.gd (wander, walk back to the seat), world_check_hook.gd (godot:check's grid and furniture)
+                                     2D: office.gd, office_map.gd, sprite_cast.gd + sprite_character.gd, and the current client's ports
+                                     colorize, wall_sprites, carpet_sprites, iso_sort
+                                     Both: office_feed.gd (/ws transport held open, reopened with backoff), office_assets.gd, server_origin.gd,
+                                     office_manifest.gd, office_layout.gd, tile_grid.gd, iso_projection.gd (2:1 projection and 3D units), office_camera.gd,
                                      office_seats.gd, office_cast.gd + office_character.gd + character_animator.gd (characters),
                                      office_live.gd + agent_roster.gd + agent_seating.gd (live agents drawn as characters),
                                      office_overlays.gd + agent_label.gd + quota_jars.gd + quota_meters.gd + paper_tag.gd (badges, bubbles, labels, quota jars),
-                                     cast_check_hook.gd + live_check_hook.gd (godot:check's handles on them), and the current client's ports
-                                     colorize, wall_sprites, carpet_sprites, iso_sort, iso_projection
+                                     cast_check_hook.gd + live_check_hook.gd (godot:check's handles on them)
   web-export.sha256                  Committed checksums of the files Godot exports (siblings excluded), which must reproduce byte for byte
 
 e2e/                                 Playwright, Chromium only
@@ -184,7 +191,9 @@ scripts/
   iso-art/                           Generators for furniture, characters, floors, the default layout and the office manifest
   validate-assets.ts                 Validates the office manifest against every sprite sheet
   asset-manager.html, wall-tile-editor.html, jsonl-viewer.html
-  godot/                             pin.mjs (pinned Godot + hashes), export.mjs (godot:export), check.mjs (godot:check), officeReference.ts (its parity reference), castCheck.ts (its character checks), liveCheck.ts (its live state checks), overlayCheck.ts (its overlay checks), liveExpectations.ts, liveState.ts, transportProxy.ts and ompSessions.ts (what the live office must show, what it publishes, its /ws proxy, its omp sessions), everyFurnitureLayout.mjs (its every-furniture layout), zip.mjs
+  blender/                           The 3D models' Blender sources: build.mjs (models:build), office_models.py, character.py, furniture/, modelling/, save_scenes.gd
+  godot/                             pin.mjs (pinned Godot + hashes), editor.mjs (the pinned editor), export.mjs (godot:export), check.mjs (godot:check, the 2D office's parity), harness.mjs (its server, page, budget and views),
+                                     office3dCheck.mjs, worldCheck.ts, modelCastCheck.ts and wanderCheck.ts (the 3D office's budget, grid, furniture, characters and wander), officeReference.ts (its parity reference), castCheck.ts (its character checks), liveCheck.ts (its live state checks), overlayCheck.ts (its overlay checks), liveExpectations.ts, liveState.ts, transportProxy.ts and ompSessions.ts (what the live office must show, what it publishes, its /ws proxy, its omp sessions), everyFurnitureLayout.mjs (its every-furniture layout), zip.mjs
 
 eslint-rules/terrarium-rules.mjs  no-inline-colors, pixel-shadow, pixel-font
 Dockerfile                           Standalone server image (herdr + omp)
@@ -194,7 +203,7 @@ Dockerfile                           Standalone server image (herdr + omp)
 
 - **npm package** (`terrarium`). `terrarium [--port 3100]` runs the Fastify server and serves the SPA on the same port. Nothing from this fork is published to npm, and the `terrarium` name on npm belongs to an unrelated package, so never document `npx terrarium`. Run Terrarium from source (`node dist/cli.js`) or Docker. The `package.json` `files` allowlist is `CHANGELOG.md`, `LICENSE`, `dist/cli.js`, `dist/hooks/claude-hook.js`, `dist/assets/`, `dist/webview/` and `icon.png`. `scripts/npm-package-contract.mjs` pins it.
 - **Docker image** (`Dockerfile`): multi-stage, `npm ci` + `npm run package`, then a runtime stage with only the server workspace's production dependencies plus `dist/`, running as `node` (UID 1000, `HOME=/home/node`) with `--provider herdr,omp --host 0.0.0.0 --port 8790`. herdr and omp by default, never Claude, because Claude hooks installed from a container would point at container paths. [docs/guide.md](docs/guide.md#docker) is the source of truth for the mounts.
-- **Godot export** (`dist/godot/`, `npm run godot:export`) is in neither yet: the server serves it at `/godot/` only when it was built beside `dist/cli.js`, and at `/` too when `TERRARIUM_CLIENT=godot`, which refuses to start without it. The Pixi client is always at `/pixi/` as well, so rolling back is restarting without the variable. See [godot-client.md](docs/architecture/godot-client.md#cutover).
+- **Godot export** (`dist/godot/`, `npm run godot:export`) is in neither yet: the server serves it at `/godot/` only when it was built beside `dist/cli.js`, and at `/` too when `TERRARIUM_CLIENT=godot`, which refuses to start without it. It opens the 3D office, and keeps the 2D office at `?scene=2d`. The Pixi client is always at `/pixi/` as well, so rolling back is restarting without the variable. See [godot-client.md](docs/architecture/godot-client.md#cutover).
 
 ## Communication flow
 
@@ -285,7 +294,8 @@ npm run assets:validate    # check every sprite sheet against the office manifes
 npm run verify:npm-package # pack, install and smoke-test the tarball
 npm run site:build         # build the website from site/ into dist/site/
 npm run godot:export       # pinned Godot → dist/godot/ (+ .br/.gz), rewrites godot/web-export.sha256
-npm run godot:check        # needs build + godot:export: browser check of /godot/ against its budget and the current client's office
+npm run godot:check        # needs build + godot:export: browser check of the 3D office (budget, grid, models, live agents) and of the 2D one against the current client
+npm run models:build       # Blender 4.5 (PATH or $BLENDER) → .glb → pinned Godot import → godot/models/*.scn, and looks.json
 ```
 
 `esbuild.js` bundles the CLI (`dist/cli.js`, Fastify externals) and the hook script (`dist/hooks/claude-hook.js`, CJS with shebang), and copies `webview-ui/public/assets/` to `dist/assets/`. `process.env.TERRARIUM_VERSION` is stamped into all bundles.

@@ -111,7 +111,7 @@ Binding to `0.0.0.0` exposes the office and its WebSocket to your network. Do it
 Two clients draw the office while the Godot client replaces the Pixi one. The `TERRARIUM_CLIENT` environment variable picks the one the root route `/` serves:
 
 - **unset or `pixi`**: the Pixi client, exactly as before.
-- **`godot`**: the Godot client. It needs `dist/godot/`, which `npm run godot:export` builds on Linux (x86_64 or arm64). Without it the server refuses to start and says why.
+- **`godot`**: the Godot client, which draws the office as a 3D isometric diorama. It needs `dist/godot/`, which `npm run godot:export` builds on Linux (x86_64 or arm64). Without it the server refuses to start and says why.
 
 Any other value is refused at startup. Whatever the variable says, each client stays on its own route of the same server, showing the same office: `/pixi/` and, once exported, `/godot/`. Both can be open at the same time. The Pixi client takes the printed `?token=…` on `/pixi/` as it does on `/`.
 
@@ -119,7 +119,7 @@ Any other value is refused at startup. Whatever the variable says, each client s
 TERRARIUM_CLIENT=godot node dist/cli.js --provider herdr,omp
 ```
 
-**Rolling back** is restarting the server without `TERRARIUM_CLIENT`, or with `TERRARIUM_CLIENT=pixi`. Nothing is rebuilt or copied, because both clients are already in `dist/`. Until the restart, the Pixi client stays at `/pixi/`.
+**Rolling back** is restarting the server without `TERRARIUM_CLIENT`, or with `TERRARIUM_CLIENT=pixi`. Nothing is rebuilt or copied, because both clients are already in `dist/`. Until the restart, the Pixi client stays at `/pixi/`, and the Godot client's earlier pixel-art office stays at `?scene=2d` (`/?scene=2d` under `godot`, `/godot/?scene=2d` otherwise).
 
 The Godot client runs only in a secure context: open it on `127.0.0.1` or `localhost`, or over HTTPS. A browser on another machine reaching the server over plain HTTP stops at a secure-context error, so use `/pixi/` there. The Docker image does not include the Godot export yet, so it serves the Pixi client only.
 

@@ -1,28 +1,45 @@
 # Godot client
 
-The Godot client is the office renderer that replaces the Pixi one at cutover. Until then it is a second, independent web build served by the same server: the Godot export lives under `/godot/`, the current client under `/pixi/`, and `TERRARIUM_CLIENT` picks the one `/` serves, the current client unless it says `godot` (see [Cutover](#cutover)). Today it draws the first floor's office (floor, carpets, walls and furniture) with the current client's camera rules, and every agent of that floor as a character faced, animated and seated from the office manifest, live from the server's `/ws`, with the status badges, speech bubbles, labels and quota jars the current client draws over the office.
+The Godot client is the office renderer that replaces the Pixi one at cutover. It is a second, independent web build served by the same server: the Godot export lives under `/godot/`, the current client under `/pixi/`, and `TERRARIUM_CLIENT` picks the one `/` serves, the current client unless it says `godot` (see [Cutover](#cutover)). The export opens the [3D office](#the-3d-office): a low-poly isometric diorama of the first floor, its room built from the layout, its furniture modelled from the office manifest in Blender, every agent of that floor a rigged character seated, animated and wandering live from the server's `/ws`, with the status badges, speech bubbles, labels and quota jars the current client draws over the office. The [2D office](#the-2d-office), which draws the same office from the current client's sprites with its camera rules, stays in the same export as the rollback at `?scene=2d` until the pixel-art office is retired.
 
 ## Layout
 
 ```
 godot/                       Godot 4 project (open this directory in the editor)
-  project.godot              Rendering settings (below)
-  export_presets.cfg         The one "Web" preset: single-threaded, no GDExtension, no PWA
+  project.godot              Rendering settings and import defaults (below)
+  export_presets.cfg         The one "Web" preset: single-threaded, no GDExtension, no PWA, looks.json included
   icon.png, icon.png.import  The tab icon (a copy of the repo's icon.png) and its import settings, uid included
-  scenes/office.tscn         Main scene: Office (root) → OfficeMap, Camera, Feed, Assets
-  scripts/office.gd          Loads manifest, layout and sheets, builds the map, starts the cast and the live state, marks the first frame, publishes the view
+  scenes/main.tscn           Main scene: opens the 3D office, or the 2D one with ?scene=2d (scripts/scene_switch.gd)
+  scenes/office_3d.tscn      The 3D office: Office3D (root) → World, Camera, Feed, Assets
+  scenes/office.tscn         The 2D office, the rollback: Office (root) → OfficeMap, Camera, Feed, Assets
+  models/furniture/*.scn     One model per furniture item of the office manifest, built by npm run models:build
+  models/characters/         worker.scn (the rigged worker and its clips) and looks.json (each sheet's colours)
+  shaders/                   flat.gdshader, flat_translucent.gdshader and office_light.gdshaderinc: every 3D surface's light
+  scripts/office_3d.gd       Loads manifest, layout and floor textures, builds the world, starts the cast, the live state and the wander, marks the first frame, publishes the view
+  scripts/office_world.gd    The 3D office in world units: room, furniture, characters and the orthographic camera that keeps the 2D grid
+  scripts/office_room.gd     The room shell built from the layout: slab, floor, carpets, solid walls and glass, occlusion baked into vertex colours
+  scripts/office_furniture.gd The furniture models placed, turned and stood on what is under them
+  scripts/model_materials.gd The flat shader materials every 3D surface uses, screens lit, items recoloured
+  scripts/model_cast.gd      The 3D characters: the worker model dressed in each sheet's look, grown out of the floor and sunk back
+  scripts/model_character.gd One 3D character: the worker model on its floor or seat point, in eight facings, playing its clip
+  scripts/office_routes.gd   The shortest eight-way routes through unfurnished floor
+  scripts/wandering.gd       The wander of done agents' characters, and the walk back to the seat when work resumes
+  scripts/world_check_hook.gd godot:check's handle on the 3D office: the floor grid, the furniture placed, the wander's switch and seed
+  scripts/office.gd          The 2D office: loads manifest, layout and sheets, builds the map, starts the cast and the live state, marks the first frame, publishes the view
   scripts/office_feed.gd     The transport to /ws, held open: webviewReady each time it opens, reopened with backoff, the first layout
   scripts/office_assets.gd   The office manifest, sprite sheets and overlay sprites, from /assets/, and the pixel font, from /fonts/
   scripts/server_origin.gd   The server's origin: the page's in the export, npm run dev's in the editor
-  scripts/office_manifest.gd The office manifest: projection, tile textures, furniture frames, anchors and seat heights, character frames, facings and animations
+  scripts/office_manifest.gd The office manifest: projection, tile textures, furniture frames, items, heights and seat heights, character frames, facings and animations
   scripts/office_layout.gd   The layout, with the current client's legacy migrations
   scripts/tile_grid.gd       Tile values on the grid: walls, void, back walls, content bounds
-  scripts/office_map.gd      Builds the map: slab, floor and carpet TileMapLayers, walls, furniture and characters in draw order
+  scripts/office_map.gd      Builds the 2D map: slab, floor and carpet TileMapLayers, walls, furniture and characters in draw order
   scripts/office_seats.gd    The layout's seats: the current client's seat id, seat point and facing
-  scripts/office_cast.gd     The characters by id, stepped every frame, their sheets fetched when first used, hue-shifted when asked
-  scripts/office_character.gd One character: standing, seated or walking a route, drawn from its sheet
+  scripts/office_cast.gd     The characters by id, stepped every frame: each office's cast makes, stages and lets go of its own
+  scripts/office_character.gd One character as the manifest animates it: standing, seated or walking a route, each office drawing it its way
+  scripts/sprite_cast.gd, sprite_character.gd
+                             The 2D characters: sprites cut from sheets fetched when first used, hue-shifted when asked, in draw order
   scripts/character_animator.gd Plays a manifest animation, each frame for its duration
-  scripts/cast_check_hook.gd godot:check's handle on the cast
+  scripts/cast_check_hook.gd godot:check's handle on the cast, in either office
   scripts/office_live.gd     The live agents drawn as characters: spawn, despawn, what each plays
   scripts/agent_roster.gd    The agents as the server last reported them, read from its messages
   scripts/agent_seating.gd   The current client's rule for the seat or tile of an agent that joins
@@ -32,16 +49,30 @@ godot/                       Godot 4 project (open this directory in the editor)
   scripts/quota_meters.gd    The quota meters as the server last reported them
   scripts/paper_tag.gd       The current client's paper tag and the pixel font's lines on it
   scripts/live_check_hook.gd godot:check's view of the live state and the overlays
-  scripts/office_camera.gd   Fit, wheel zoom, drag pan, pan clamp
-  scripts/colorize.gd, wall_sprites.gd, carpet_sprites.gd, iso_sort.gd, iso_projection.gd
-                             Ports of the current client's colouring, wall tracer, carpet autotiling, draw order and projection
+  scripts/office_camera.gd   Fit, wheel zoom, drag pan, pan clamp: the view either office follows
+  scripts/iso_projection.gd  The manifest's 2:1 projection, and its 3D world units
+  scripts/colorize.gd, wall_sprites.gd, carpet_sprites.gd, iso_sort.gd
+                             Ports of the current client's colouring, wall tracer, carpet autotiling and draw order
   web-export.sha256          SHA-256 of every file Godot exports (not the .br/.gz siblings), committed
+scripts/blender/             The 3D models' Blender sources (see The 3D office)
+  build.mjs                  npm run models:build: looks.json, Blender, then Godot's import of each model saved as a scene
+  office_models.py           Blender entry: builds, checks, bakes and exports every furniture item and the worker as .glb
+  save_scenes.gd             Run in the imported project copy: saves each imported model as a scene, keeping its uid
+  character.py               The worker: its parts, rig and one action per manifest animation
+  furniture/                 One builder per furniture item: desks, seating, decor, surface and wall items
+  modelling/                 Solids, palette, units, the manifest's items and fit rules, occlusion baking, glTF export, previews
 scripts/godot/
   pin.mjs                    The pinned Godot release and the hashes of what is downloaded
+  editor.mjs                 The pinned editor, downloaded and hash-checked once, and the project's import settings files
   export.mjs                 npm run godot:export
-  check.mjs                  npm run godot:check
-  officeReference.ts         The current client's office and character frames rasterised in Node, the reference godot:check compares against
-  castCheck.ts               The check's characters: where each must be and which frame it shows, from the manifest
+  check.mjs                  npm run godot:check, and the 2D office's comparisons with the current client
+  harness.mjs                What every part of the check runs on: the server, the page, the budget, the camera's views
+  office3dCheck.mjs          The check's 3D office: budget, grid, furniture, characters, live agents, wander
+  worldCheck.ts              The 3D floor on the 2D grid at every view, and every furniture model in its item
+  modelCastCheck.ts          The 3D characters: on every seat, every clip at the manifest's rate, a walk in eight directions
+  wanderCheck.ts             A done agent's character wandering and walking back to its seat when its agent works again
+  officeReference.ts         The current client's office and character frames rasterised in Node, the reference the 2D office is compared against
+  castCheck.ts               The 2D characters: where each must be and which frame it shows, from the manifest
   liveCheck.ts               The check's live agents: the scenario and how long each change took to draw
   liveExpectations.ts        What the live office must show: the current client's seat rule and each agent's look, seat, animation, badge and bubble
   liveState.ts               The live state the page publishes, and the canvas compared with the reference holding its characters and their overlays
@@ -52,7 +83,7 @@ scripts/godot/
   zip.mjs                    Reads single ZIP members, from a buffer or by HTTP range
 ```
 
-Scenes carry their `uid` and every node its `unique_id`, and every script has its `.gd.uid`. Godot invents random ones for anything missing on each import, and they end up in `index.pck`, so a file without them makes the export differ from run to run. The editor writes them on save. A scene written by hand needs them added before it is committed.
+Scenes carry their `uid` and every node its `unique_id`, every script its `.gd.uid`, every shader its `.uid`, and every imported file its `.import`, uid included. Godot invents random ones for anything missing on each import, and they end up in `index.pck`, so a file without them makes the export differ from run to run. The editor writes them on save. A scene written by hand needs them added before it is committed. For the same reason the project holds no `.glb`: importing one names the sub-resources of the scene it becomes at random every time, so the models are imported once, by `npm run models:build`, and committed as the scenes that import gave.
 
 ## Rendering settings
 
@@ -65,10 +96,37 @@ Scenes carry their `uid` and every node its `unique_id`, and every script has it
 | Texture import mipmaps        | Off                                             | Mipmaps blur sprites drawn below 1:1                                                   |
 | 2D snap                       | Transforms and vertices to pixel                | No half-pixel shimmer                                                                  |
 | Renderer                      | `gl_compatibility` everywhere                   | The only renderer the web export runs. Forward+ would fall back with a console warning |
+| Model import defaults         | No LODs, shadow meshes, tangents, light baking  | The 3D office needs none, and each costs payload and import time                       |
 
-The camera angle is the office manifest's projection: a tile is a 32 × 16 diamond, the same 2:1 dimetric view the Pixi renderer draws.
+The camera angle is the office manifest's projection: a tile is a 32 × 16 diamond, the same 2:1 dimetric view the Pixi renderer draws. Both offices render in the same 640 × 360 frame at the same whole-number zooms.
 
-## The office
+## The 3D office
+
+The export opens the 3D office: a low-poly diorama of flat colours, its depth drawn by ambient occlusion baked ahead of time, since WebGL2 in the Compatibility renderer has no screen-space occlusion or post-processing. It draws what the 2D office draws, from the same layout, manifest and `/ws`, and keeps everything that is not a picture: the camera's views, the seats and the seat rule, the roster, the overlays and the check hooks are the 2D office's own code.
+
+![The 3D office at its fitted view, characters at their desks, on the sofa and on their feet](../media/godot-3d-office.png)
+
+![The same office one zoom step in: typing, reading, a raised hand, a form held up, a walk](../media/godot-3d-office-zoomed.png)
+
+- **Which office.** `scenes/main.tscn` is the main scene. Its `scene_switch.gd` opens `scenes/office_3d.tscn`, or `scenes/office.tscn` when the page URL says `?scene=2d` (`--scene=2d` after `--` when run from the editor). The 2D office stays until the pixel-art office is retired.
+- **World units.** `IsoProjection` lays the grid out in units of one tile: x along +col, z along +row, y up. The orthographic `Camera3D` of `OfficeWorld` looks down 30° from the +col +row corner, so a tile is a 32 × 16 diamond at zoom 1, and a vertical unit spans cos 30° of the 16 √2 iso px a unit spans across the screen: a height of z iso px is z / 8 √6 units. Every 3D point therefore lands on the iso pixel the 2D office draws it on. `OfficeCamera` works the view out for both offices (fit, whole-step wheel zoom around the cursor, drag pan, the current client's pan clamp) and only emits `view_changed(zoom, offset)`: the 2D office moves its map, the 3D office points its camera so the iso origin sits on that frame pixel. The overlays follow the same signal, so badges, bubbles, labels and jars stand on the 3D characters and the coffee machine as they stand on the 2D ones.
+- **Room.** `OfficeRoom` builds the shell from the layout once: the floor slab, every floor tile in the commonest colour of its texture coloured as the current client colours it (the colour of its planks, not of its seams), carpets in their flat colour, solid back walls of the manifest's `solidHeight` in their tile colour, and glass partitions of its `glassHeight` along their run, with frames, rails and a see-through pane. The camera never sees a face looking down, towards −col or towards −row, so none is built. Occlusion is baked into the vertex colours as the mesh is built: the floor darkens towards the walls it meets (the nearest wall along each axis, so corners are darkest, glass half as much), cut into 4 × 4 cells only where a wall is within reach, and wall faces darken towards the floor. Godot reads vertex colours as sRGB, so each shade is scaled in linear light and stored back as sRGB.
+- **Furniture.** `OfficeFurniture` places one model per layout item, `models/furniture/<item id>.scn`, the item the manifest names for the variant. A model is authored once, facing +row in its front orientation, and turned for the variant's (`right` +90°, `back` 180°, `left` −90° about +y), centred on the variant's footprint. A floor item stands on the floor, a surface item on the top of the highest floor item under it, and a wall item hangs out from the room-side face of its wall tile. The variant's state lights the model's screens (`on`), and a layout colour recolours its materials as the current client recolours the sprite. Its own contact shadow, baked under it, stands with it.
+- **Light.** Every surface uses one of two shaders, `shaders/flat.gdshader` (opaque) and `shaders/flat_translucent.gdshader` (glass, contact shadows), so WebGL2 compiles two small programs for the whole office. Both multiply a flat colour by the vertex colour's baked occlusion and light it Lambert's way by a fixed sun and a flat sky (`office_light.gdshaderinc`): tops, +row faces and +col faces light up 1, 0.81 and 0.67, as the 2D office shades them. Godot's own lights are not used. `ModelMaterials` swaps every imported material for one of these once per model, named after the palette entry the Blender source picked, and lights screens with a glow uniform.
+- **Characters.** `ModelCast` and `ModelCharacter` are the 3D office's kind of `OfficeCast` and `OfficeCharacter` (below): the same seating, standing, playing and walking, drawn as `models/characters/worker.scn`, a rigged worker 6.5 heads tall. It stands with its feet on the floor point and sits with its hips on the seat point, faces any of eight facings (the manifest's four and the diagonals between them, `down_right` and so on), and plays the model's clip named after the manifest animation, seeked to the time into its loop the office clock gives, so a stopped clock stops it. Its colours are the look of the sheet the agent is drawn from (`looks.json`: skin, hair, top, bottom and shoes of the worker the sprite generator draws on that sheet), hue-shifted as the current client shifts a sheet. A character grows out of the floor as it spawns and sinks back as it despawns, over the current client's 0.3 s.
+- **Wander.** `Wandering` gives the 3D office's characters the current client's wander, on the office clock: a done agent's character rests in its seat for 2 to 20 s, then strolls to 3 to 6 random walkable tiles outside the CTO's office, pausing as long at each, walks back to its seat and rests again. An agent that is active, waiting for input or awaiting a permission has its character walk back to its seat and sit, playing what it does. Routes (`OfficeRoutes`) are the shortest through unfurnished floor, each step to one of the eight neighbours, a diagonal only past two open sides, starting and ending on a seat. A character with no seat stands where it was put. `OfficeLive` leaves a walking character's animation to its walk.
+
+### Models
+
+The models are authored as Blender Python, committed in `scripts/blender/`, and built by `npm run models:build` with Blender 4.5 (on `PATH`, or `$BLENDER`), offline and with nothing downloaded but the pinned Godot editor. It writes `godot/models/characters/looks.json` from the worker definitions the sprite generator draws the sheets from, then runs Blender on `office_models.py`:
+
+- **Furniture.** One builder per item of the office manifest (`scripts/blender/furniture/`), from boxes, cylinders, frustums, faceted spheres and prisms in the palette's flat colours (`modelling/palette.py`: teal, coral and wood over warm neutrals), front facing −y, footprint centred on the origin. The build fails when an item has no builder, or when a model strays outside its footprint (a wall item more than 0.4 tiles out from its wall face) or misses its heightZ by more than half an iso px. A surface item's heightZ counts the 12 iso px desk it is drawn on, which its model leaves out. Every face is cut into cells no wider than 1/12 tile, Cycles bakes how much sky each face corner sees into the vertex colours, with an endless floor (and wall, for a wall item) as occluders, and then into the alpha of a patch of floor under the model, its contact shadow.
+- **Worker.** `character.py` builds the worker from parts each moved by one bone, bakes its occlusion in its rest pose, and keys one action per character animation of the manifest, named as the manifest names it and one loop of it long: standing actions keep the feet on the origin, seated ones lower the hips onto a seat at the origin. The paper the reading and form poses hold is scaled to nothing elsewhere. The build fails when the manifest's animations and the worker's differ.
+- **Import.** Blender writes each model as `.glb`, Y up, its occlusion as `COLOR_0`, into a copy of the Godot project. The build imports that copy with the pinned editor, under the project's model import defaults, and `save_scenes.gd` saves each imported model as a compressed scene beside it, keeping the uid of the committed scene it replaces. Those scenes replace the committed ones in `godot/models/`. Importing a `.glb` names its scene's sub-resources at random on every import, which would make every export differ, so the `.glb` files stay out of the repo and the project loads the scenes.
+
+`--preview <dir>` (pass it to `office_models.py` after `--`, with `--only <ids>`) also renders every model from the office camera with Cycles, for checking one by eye. Nothing rebuilds the committed scenes in CI, which has no Blender, so a change to a Blender source commits the models it rebuilds with it.
+
+## The 2D office
 
 Nothing about the office is authored twice. The client reads what the server already serves the current client:
 
@@ -93,17 +151,17 @@ Nor is mirrored furniture. The current client flips an instance whose asset sets
 
 ## Characters
 
-`OfficeCast` holds the office's characters by id and steps them every frame. Each is a `Sprite2D` (`OfficeCharacter`) cut from its sheet as the manifest's `characters` section says, and nothing else about a character is authored in the client:
+`OfficeCast` holds the office's characters by id and steps them every frame. Each is an `OfficeCharacter`: where it stands, sits or walks, which way it faces and what it plays, as the manifest's `characters` section says. Each office has its kind of both: in the 2D office `SpriteCast` makes `SpriteCharacter`s, a `Sprite2D` each, cut from its sheet and kept in the map's draw order, and in the 3D office `ModelCast` makes `ModelCharacter`s (see [The 3D office](#the-3d-office)). Nothing else about a character is authored in the client:
 
 - **Frames.** Every sheet shares one `frameSize` grid. The frame for step `s` of an animation, facing `f`, is column `animations[].frames[s]` of row `facings[f].row`, flipped when that facing is `mirrored`.
-- **Facings.** A walking character faces the way its current step goes: the facing whose grid direction (down +row, right +col, up -row, left -col) is that step. A route steps between adjacent tiles only, as the current client's paths do, so a step never lies between two facings and nothing is interpolated. A seated character faces the way its seat does, a standing one the way it was put down. These are the four facings the manifest declares: schema version 1 has no name for a diagonal, and the sheets draw three rows, `left` being `up` mirrored.
+- **Facings.** A walking character faces the way its current step goes: the facing whose grid direction (down +row, right +col, up -row, left -col) is that step. In the 2D office a route steps between adjacent tiles only, as the current client's paths do, so a step never lies between two facings and nothing is interpolated: these are the four facings the manifest declares, schema version 1 has no name for a diagonal, and the sheets draw three rows, `left` being `up` mirrored. The 3D office's characters also step and face along the diagonals, a diagonal step √2 tiles long. A seated character faces the way its seat does, a standing one the way it was put down.
 - **Animations.** `CharacterAnimator` plays an animation by its manifest name, each frame for its `frameDurationSec`, looping. The step is worked out from the time since the animation started, not advanced once per tick, so playback keeps the manifest's rate at any frame rate. Switching to another animation starts it at its first frame in the same frame as the switch, and replaying the one already playing changes nothing. A standing character plays the animations the manifest marks standing, a seated one those it marks `seated`, `walk` plays exactly while the character walks, and a walk ends in `idle`.
 - **Grounding.** Standing, the frame's `anchor` sits on the iso point of the floor under the feet. Seated, its `seatedAnchor` sits on the seat point: the seat tile's centre at the `seatZ` of the item that seat belongs to, never a client constant. A mirrored frame mirrors the anchor. The frame's top-left is rounded to whole iso pixels as the current client rounds it.
 - **Seats.** `OfficeSeats` gives every footprint tile of every layout item with a `seatZ` one seat, named and facing as the current client's `layoutToSeats` names and faces it. Its id is the item's `uid` on the first footprint tile, then `uid:1`, `uid:2` and so on, which saved seat assignments use. It faces the item's orientation (front down, back up, right and left alike), else the first adjacent desk tile looking up, down, left, then right, else down.
 - **Walking.** A route is a list of tiles, each adjacent to the one before, starting next to the tile the character is on. It walks from tile centre to tile centre at the current client's `WALK_SPEED_PX_PER_SEC` (48, so one tile every third of a second), and a step that overruns a tile carries into the next one, so the tiles go by at that cadence at any frame rate. The current client drops that overrun instead, so its walk runs up to one frame per tile slower than its speed. The tile a walking character is on is the last one it reached.
-- **Draw order.** Characters sort among walls and furniture by the current client's rule, each a tiny `ACTOR` box around its point. `IsoSort.Relations` compares the walls and furniture with each other once, at load, and the order is redone only when a character moved, joined or left, once a frame however many joined or left in it.
+- **Draw order.** In the 2D office, characters sort among walls and furniture by the current client's rule, each a tiny `ACTOR` box around its point. `IsoSort.Relations` compares the walls and furniture with each other once, at load, and the order is redone only when a character moved, joined or left, once a frame however many joined or left in it.
 
-Live state places the agents' characters through `OfficeCast` (below). `godot:check` places its own through `CastCheckHook`: a page function that takes one command (replace the cast, walk, play, step the clock) and publishes every character's state once the frame showing it is drawn. Its first command stops the frame clock, so the check alone moves time on.
+Live state places the agents' characters through `OfficeCast` (below). `godot:check` places its own through `CastCheckHook`, in either office: a page function that takes one command (replace the cast, walk, play, step the clock) and publishes every character's state once the frame showing it is drawn, with how its office draws it (the sprite's region, flip and position, or the model's position, turn, clip and time into it). Its first command stops the frame clock, so the check alone moves time on.
 
 ## Live state
 
@@ -115,8 +173,8 @@ The client follows the agents over the same `/ws` the current client holds, with
 
 The current client does more with the same messages, which this client does not do yet:
 
-- It walks a done agent to the lounge, an agent that waits on the human to the CTO queue, lets idle ones wander and walks an active one back to its desk. Here a character stays where it was placed and shows the inactive form by what it plays.
-- It draws sub-agents, seats a teammate next to its lead in the lead's palette, and plays the spawn and despawn effect.
+- It walks a done agent to the lounge and an agent that waits on the human to the CTO queue. The 3D office lets a done agent's character wander and walks it back to its seat when it works again, waits for input or asks a permission. The 2D office's characters stay where they were placed and show the inactive form by what they play.
+- It draws sub-agents and seats a teammate next to its lead in the lead's palette. Its spawn and despawn effect is a matrix rain. The 3D office's characters grow out of the floor and sink back instead, and the 2D office's appear and vanish.
 - It saves seat assignments (`saveAgentSeats`). This client sends nothing but `webviewReady`, so a seat it picks lasts until the page reloads.
 - It selects a character on a click, outlines the one hovered or selected, and puts a close button on the selected one's label. Here hovering shows the label and nothing selects.
 
@@ -145,7 +203,7 @@ From a clean checkout this is the only step. It:
 1. Downloads the pinned Godot editor (`scripts/godot/pin.mjs`, Linux x86_64 and arm64) and checks its SHA-512 against the value copied from the release's `SHA512-SUMS.txt`.
 2. Reads `templates/web_nothreads_release.zip` out of the 1.3 GB export templates archive by HTTP range, without downloading the rest, and checks its pinned SHA-256.
 3. Keeps both under `.cache/godot/<version>/`, with a `_sc_` marker so Godot runs self-contained and never touches `~/.local/share/godot`.
-4. Copies `godot/` without `.godot/` to a temporary directory, imports it and exports the `Web` preset into `dist/godot/`.
+4. Copies `godot/` without `.godot/` to a temporary directory, imports it and exports the `Web` preset into `dist/godot/`. It stops when the import had to write a `.import` file the repo lacks, since that one's random uid would make the export differ from run to run.
 5. Writes a Brotli (quality 11) and a gzip (level 9) sibling for every `.html`, `.js`, `.wasm` and `.pck`.
 6. Rewrites `godot/web-export.sha256` from the files step 4 exported, siblings excluded.
 
@@ -163,21 +221,31 @@ The export is not part of `npm run build`, the npm package or the Docker image y
 
 Whatever the switch says, each client keeps its own route: `/godot/` once exported, and `/pixi/` for the webview build, which Vite builds with a relative `base` so it loads from any directory URL. As under `/godot/`, a missing file there is a 404 and `/pixi` redirects to `/pixi/` with its query, the `?token=` included. Both clients are clients of the same `/ws`: every socket gets its own handshake and its own store subscriptions, so they run side by side against one office without seeing each other.
 
-Rollback is the same switch: restart the server without it. Nothing is rebuilt or swapped, since both clients are already in `dist/`.
+The export opens the 3D office, so `godot` serves the 3D office at `/` (and at `/godot/`). The 2D office stays in the same export as the rollback, until the pixel-art office is retired: `/?scene=2d` under `godot`, `/godot/?scene=2d` otherwise. Rolling back the root route to the current client is the same switch: restart the server without it. Nothing is rebuilt or swapped, since every client is already in `dist/`.
 
 The switch is ready before the client is. A browser on another machine over plain HTTP cannot run the export (see [Budget](#budget)), and the Docker image does not ship it, so `godot` fits a browser on the server's own machine or behind HTTPS until both change.
 
 ## Budget
 
-|                                                | Budget      | Measured (Godot 4.7.2)                                        |
-| ---------------------------------------------- | ----------- | ------------------------------------------------------------- |
-| Compressed payload                             | under 25 MB | 7.3 MB (`index.wasm` 7.1 MB Brotli, from 39.5 MB, and sheets) |
-| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s   | 2.3 s                                                         |
-| Console errors and warnings                    | none        | none                                                          |
+Measured on the 3D office, the one the export opens:
 
-`npm run godot:check` enforces it, after `npm run build` and `npm run godot:export`. It starts the real server with a throwaway `HOME`, opens `/godot/` in Chromium throttled to that LAN, and fails on any console error or warning, on an uncompressed `.html`, `.js`, `.wasm` or `.pck` response, on a wasm not sent as `application/wasm`, or past either budget. The first frame is the `terrarium:first-frame` performance mark `office.gd` sets after the first frame with the office in it is drawn, measured from navigation start. Chromium renders WebGL through SwiftShader for the check on every machine, as a CI runner without a GPU does anyway, because headless Chromium on a GPU reads each WebGL frame back and the driver logs "GPU stall due to ReadPixels" warnings that a headed browser never shows. For the same reason the client never reads a texture back: its `TileSetAtlasSource`s have texture padding off, since padding reads the atlas back from the GPU.
+|                                                | Budget      | Measured (Godot 4.7.2)                                                           |
+| ---------------------------------------------- | ----------- | -------------------------------------------------------------------------------- |
+| Compressed payload                             | under 25 MB | 9.4 MB (`index.wasm` 7.1 MB Brotli, the pack with the models 1.1 MB, and sheets) |
+| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s   | 3.5 to 4.0 s, the 2D office 3.5 to 3.7 s on the same machine                     |
+| Console errors and warnings                    | none        | none                                                                             |
 
-The check also holds the drawn office to the current client's, pixel for pixel. `scripts/godot/officeReference.ts` rasterises the office from the server's own asset cache through the webview's own layout migration, colouring, wall tracer, carpet autotiling, tile and furniture placement and draw order, its floor, wall and furniture loops following the scene's own, and reimplements the compositing WebGL does. For each view the check reads the zoom and the office origin `office.gd` publishes as `window.__terrariumGodot`, requires every Godot pixel to be one uniform 2 × 2 block of the 1280 × 720 canvas (no filtering, no half-pixel offset) and to match the reference exactly, or within 2 per channel where the reference's top layer is translucent (each blend rounds once in WebGL and once in the reference), and saves both frames to `test-results/godot-check/<view>/` when they differ, which the workflow uploads as the `godot-check-frames` artifact when it fails. It does so:
+`npm run godot:check` enforces it, after `npm run build` and `npm run godot:export`. It starts the real server with a throwaway `HOME`, opens `/godot/` (the 3D office) in Chromium throttled to that LAN, and fails on any console error or warning, on an uncompressed `.html`, `.js`, `.wasm` or `.pck` response, on a wasm not sent as `application/wasm`, or past either budget. The first frame is the `terrarium:first-frame` performance mark `office_3d.gd` sets after the first frame with the office in it is drawn (`office.gd` in the 2D office), measured from navigation start. Chromium renders WebGL through SwiftShader for the check on every machine, as a CI runner without a GPU does anyway, because headless Chromium on a GPU reads each WebGL frame back and the driver logs "GPU stall due to ReadPixels" warnings that a headed browser never shows. For the same reason the client never reads a texture back: its `TileSetAtlasSource`s have texture padding off, since padding reads the atlas back from the GPU.
+
+The 3D office's picture is not the current client's, so the check holds it to what it keeps of the 2D one instead (`scripts/godot/office3dCheck.mjs`), through its world check hook (`WorldCheckHook`), with every Godot pixel one uniform 2 × 2 block of the 1280 × 720 canvas:
+
+- **Grid.** The floor alone, each tile flat in its own colour, unlit: every canvas pixel must hold the tile the 2D grid puts there, or no tile off the floor, with no pixel off. At zoom 1 that is the tile whose 32 × 16 floor diamond, the current client's own `projectToDiamond`, stamped at its `tileSpriteOrigin`, covers the pixel. Deeper, it is the tile of the same diamond grid scaled by the zoom: the tile corners land on the same frame pixels as the 2D office's, while the 3D office draws its edges at the frame's resolution rather than magnifying the 32 × 16 staircase. It runs on a 3 × 3 floor (fitted at zoom 4, then each zoom out to 1) and on the default layout, at the fitted view, at each wheel step in to `ZOOM_MAX` (the views the current client's rules give), dragged to each corner there, and back out to `ZOOM_MIN`.
+- **Furniture.** Every model placed in the default layout, then every furniture frame of the manifest in the every-furniture layout, so every one of the manifest's items in every orientation and state: its model must be the variant's item's, turned to the variant's orientation, stand on the floor or on the top of the floor item under a surface item, reach its heightZ within half an iso px (a surface item's less the desk's 12), and stay inside its footprint, a wall item within 0.4 tiles out from its wall face instead.
+- **Characters.** Through `CastCheckHook`, as for the 2D office, `scripts/godot/modelCastCheck.ts` works out where each character must be, which way it faces and which clip it plays how far in: a sitter on every seat of the default layout (33) and of the every-furniture layout, each on its seat point facing as the current client seats it; every animation but the walk switched to on a sitter or a stander and stepped through two loops, its clip the manifest animation's and its time into it the manifest's loop; and a walk of eight steps, one along each of the eight directions and back to where it started, every clock step checked down to `idle`, every facing used.
+- **Live agents and overlays.** `liveCheck.ts` and `overlayCheck.ts` run on the 3D office as on the 2D one, its wander switched off so characters stay where the seat rule puts them: every state, latency, resync, stall and departure must hold, and every overlay's pixels (the label's lines, dot and gauge, the jars and their readouts) must be the current client's over the 3D office. Only their comparisons with the current client's canvas are left out, and the proof that overlays lie over furniture, which a canvas layer over the 3D office gives by construction.
+- **Wander.** One omp session in the server's `HOME`, the clock stopped and the wander seeded (`scripts/godot/wanderCheck.ts`): the agent working must sit working, its turn ended must leave its character resting, then up and walking off its seat within 30 s of office clock, and a tool started must bring it back to sit working on its seat.
+
+The 2D office, kept at `?scene=2d` as the rollback, is still held to the current client's office, pixel for pixel. `scripts/godot/officeReference.ts` rasterises the office from the server's own asset cache through the webview's own layout migration, colouring, wall tracer, carpet autotiling, tile and furniture placement and draw order, its floor, wall and furniture loops following the scene's own, and reimplements the compositing WebGL does. For each view the check reads the zoom and the office origin `office.gd` publishes as `window.__terrariumGodot`, requires every Godot pixel to be one uniform 2 × 2 block of the 1280 × 720 canvas (no filtering, no half-pixel offset) and to match the reference exactly, or within 2 per channel where the reference's top layer is translucent (each blend rounds once in WebGL and once in the reference), and saves both frames to `test-results/godot-check/<view>/` when they differ, which the workflow uploads as the `godot-check-frames` artifact when it fails. It does so:
 
 - with the bundled default layout: at the fitted view (the zoom and origin the current client's `fitZoom`, floored and capped at `ZOOM_MAX`, and `centeredPan` give), at each wheel step in to `ZOOM_MAX` and back out to `ZOOM_MIN` with the cursor off the frame centre (one notch, one step, the office point under the cursor kept in place, then the origin the current client's `clampPan` gives), dragged past each corner at every zoom (the origin the current client's `clampPan` gives), after a 7 px drag from the last corner, which is 3.5 Godot pixels (the origin `clampPan` gives that drag), and after a burst of ten small wheel events, which must zoom exactly one step.
 - with `everyFurnitureLayout.mjs` as `~/.terrarium/layout.json`: every furniture frame of the manifest, both furniture colour modes, every floor texture, wall colours with and without a tile colour, default-coloured and stacked carpets, a void band in front of the office (so the fitted and clamped views follow the office, not the grid) and a void notch beside the glass wall (inner slab faces, glass turned back wall), at the fitted view and dragged to each corner, which together show the whole office.
