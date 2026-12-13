@@ -123,7 +123,7 @@ export async function loadExpectations(distRoot: string): Promise<OfficeExpectat
   for (const seat of layoutToSeats(layout.furniture).values()) {
     const height = seatHeights.get(seat.uid.split(':')[0]);
     if (height === undefined) throw new Error(`seat ${seat.uid} is on an item with no seat height`);
-    seats.set(SEAT_PREFIX + seat.uid.replace(':', '_'), {
+    seats.set(SEAT_PREFIX + seat.uid.replaceAll(':', '_'), {
       x: seat.seatCol + 0.5,
       y: height,
       z: seat.seatRow + 0.5,
