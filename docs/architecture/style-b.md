@@ -77,10 +77,10 @@ Triangles of each model, every state part counted (a PC holds both its lit and i
 | `WALL_TV`           | wall screen          | electronics | 2 × 1 |       140 |             1 |         140 |
 | `CTO_SIGN`          | sign                 | wall        | 1 × 1 |        92 |             1 |          92 |
 | `WALL_SHELF`        | wall shelf           | wall        | 1 × 1 |       188 |             3 |         564 |
-| `LAPTOP` (prop)     | laptop               |             |       |       112 |            12 |        1344 |
+| `LAPTOP` (prop)     | laptop               |             |       |       112 |            12 |       1 344 |
 | `LAP_LAPTOP` (prop) | laptop               |             |       |       112 |             8 |         896 |
 
-The 38 items hold 12 956 unique triangles and the two laptops 224. As the default layout places them, items and laptops draw 33 104 (each item in its placed state).
+The 38 items hold 12 956 unique triangles and the two laptops 224. The "Drawn there" column, every state part counted, sums to 33 284. As placed, each showing only its placement's state, items and laptops draw 33 104: 180 fewer, the parts of the states not shown, such as each PC's dark screen.
 
 ## Triangles, payload and first frame
 
