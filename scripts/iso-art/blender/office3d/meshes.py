@@ -60,16 +60,38 @@ class MeshBuilder:
 
     def add_prism(self, radius: float, height: float, sides: int, color: str, placement: Placement = Placement(), bone: str | None = None) -> None:
         """An upright prism, its base on the placement's location."""
+        self.add_frustum(radius, radius, height, sides, color, placement, bone)
+
+    def add_frustum(
+        self,
+        bottom_radius: float,
+        top_radius: float,
+        height: float,
+        sides: int,
+        color: str,
+        placement: Placement = Placement(),
+        bone: str | None = None,
+    ) -> None:
+        """An upright prism narrowing (or widening) toward its top, its base on
+        the placement's location."""
         part = bmesh.new()
-        ring = [(radius * math.cos(2 * math.pi * i / sides), radius * math.sin(2 * math.pi * i / sides)) for i in range(sides)]
-        bottom = [part.verts.new((x, y, 0.0)) for x, y in ring]
-        top = [part.verts.new((x, y, height)) for x, y in ring]
+        angles = [2 * math.pi * i / sides for i in range(sides)]
+        bottom = [part.verts.new((bottom_radius * math.cos(a), bottom_radius * math.sin(a), 0.0)) for a in angles]
+        top = [part.verts.new((top_radius * math.cos(a), top_radius * math.sin(a), height)) for a in angles]
         for i in range(sides):
             j = (i + 1) % sides
             part.faces.new((bottom[i], bottom[j], top[j], top[i]))
         part.faces.new(list(reversed(bottom)))
         part.faces.new(top)
         self._append(part, color, placement, bone)
+
+    def add_blob(self, radii: Vec3, color: str, placement: Placement = Placement()) -> None:
+        """A faceted ellipsoid (an icosahedron scaled to `radii`) centred on the
+        placement's location: foliage, a lamp bulb, a dome."""
+        part = bmesh.new()
+        bmesh.ops.create_icosphere(part, subdivisions=1, radius=1.0)
+        bmesh.ops.scale(part, vec=Vector(radii), verts=part.verts)
+        self._append(part, color, placement, None)
 
     def add_pyramid(self, base: float, height: float, color: str, placement: Placement = Placement(), bone: str | None = None) -> None:
         """A square pyramid, its base centred on the placement's location."""
