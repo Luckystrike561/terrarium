@@ -112,11 +112,11 @@ Every model's occlusion is baked in Blender, into a colour attribute the glTF ex
 4. Soften it: each corner becomes `1 - strength · (1 - occlusion)`.
 5. Remove the helper occluders and export with `export_vertex_color="ACTIVE"`.
 
-| Model     | AO distance | Strength | Occluders while baking |
-| --------- | ----------: | -------: | ---------------------- |
-| Character |  0.25 units |      0.7 | itself                 |
-| Desk      |   0.4 units |     0.85 | a floor under it       |
-| Room      |   0.8 units |     0.85 | its walls, the desk    |
+| Model     | AO distance | Strength | Occluders while baking   |
+| --------- | ----------: | -------: | ------------------------ |
+| Character |  0.25 units |      0.7 | itself, a floor under it |
+| Desk      |   0.4 units |     0.85 | a floor under it         |
+| Room      |   0.8 units |     0.85 | its walls, the desk      |
 
 Corners rather than vertices, so a crease between two faces darkens one without bleeding into the other. The bake repeats bit for bit on one machine.
 

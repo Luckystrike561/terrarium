@@ -82,8 +82,11 @@ def stage_desk(manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
 
 def stage_character(_manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
     reset_scene()
-    armature, body = build_character(Palette())
+    palette = Palette()
+    armature, body = build_character(palette)
+    ground = _add_ground(palette)
     bake_seconds = bake_occlusion([body], CHARACTER_BAKE)
+    bpy.data.objects.remove(ground)
     actions = build_actions(armature)
     metrics = {
         "triangles": triangle_count(body),

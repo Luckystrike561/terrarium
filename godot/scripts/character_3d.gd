@@ -4,7 +4,7 @@ extends Node3D
 ## One character of the 3D office: the rigged worker walked from tile centre
 ## to tile centre, one step to any of the eight neighbouring tiles at a time,
 ## and turned toward each step. The facing turns at TURN_DEG_PER_SEC instead
-## of snapping, and `walk` and `idle` cross-fade over BLEND_SECONDS with the
+## of snapping, and `walk` and `idle` cross-fade over BLEND_SEC with the
 ## clip under way left where it is, so a new facing never makes the model pop.
 ## The tile is the last one reached. A soft dark disc on the floor under it
 ## stands in for the shadow the sun does not cast.
@@ -18,13 +18,13 @@ const IDLE := "idle"
 ## walking at their ratio keeps the feet from sliding.
 const WALK_UNITS_PER_CYCLE := 1.2827
 const WALK_CYCLE_SEC := 0.6
-const WALK_SPEED := WALK_UNITS_PER_CYCLE / WALK_CYCLE_SEC
+const WALK_UNITS_PER_SEC := WALK_UNITS_PER_CYCLE / WALK_CYCLE_SEC
 const TURN_DEG_PER_SEC := 540.0
-const BLEND_SECONDS := 0.2
-const CONTACT_SHADOW_RADIUS := 0.34
+const BLEND_SEC := 0.2
+const CONTACT_SHADOW_RADIUS_UNITS := 0.34
 const CONTACT_SHADOW_ALPHA := 0.4
 ## Over the floor by this much, so the disc never fights the floor for depth.
-const CONTACT_SHADOW_LIFT := 0.005
+const CONTACT_SHADOW_LIFT_UNITS := 0.005
 
 var tile: Vector2i
 var _route: Array[Vector2i] = []
@@ -62,7 +62,7 @@ func walk(route: Array[Vector2i]) -> void:
 	_route = route.duplicate()
 	if not _route.is_empty():
 		_facing_rad = facing_of(_route[0] - tile)
-		_player.play(WALK, BLEND_SECONDS)
+		_player.play(WALK, BLEND_SEC)
 
 
 func is_walking() -> bool:
@@ -71,7 +71,7 @@ func is_walking() -> bool:
 
 func _process(delta: float) -> void:
 	if is_walking():
-		_step(delta * WALK_SPEED)
+		_step(delta * WALK_UNITS_PER_SEC)
 	rotation.y = rotate_toward(rotation.y, _facing_rad, deg_to_rad(TURN_DEG_PER_SEC) * delta)
 
 
@@ -89,7 +89,7 @@ func _step(distance: float) -> void:
 		tile = next
 		_route.pop_front()
 	if not is_walking():
-		_player.play(IDLE, BLEND_SECONDS)
+		_player.play(IDLE, BLEND_SEC)
 		arrived.emit()
 
 
@@ -107,9 +107,9 @@ static func _contact_shadow() -> MeshInstance3D:
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.albedo_texture = texture
 	var mesh := PlaneMesh.new()
-	mesh.size = Vector2.ONE * 2 * CONTACT_SHADOW_RADIUS
+	mesh.size = Vector2.ONE * 2 * CONTACT_SHADOW_RADIUS_UNITS
 	mesh.material = material
 	var shadow := MeshInstance3D.new()
 	shadow.mesh = mesh
-	shadow.position.y = CONTACT_SHADOW_LIFT
+	shadow.position.y = CONTACT_SHADOW_LIFT_UNITS
 	return shadow
