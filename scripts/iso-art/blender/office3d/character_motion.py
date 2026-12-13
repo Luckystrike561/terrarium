@@ -1,11 +1,16 @@
-"""The worker's `walk` and `idle` actions, keyed on every frame from periodic
-functions of the cycle's phase, so the last frame equals the first and both
-loop without a seam.
+"""The worker's `walk`, `idle` and `sit` actions, keyed on every frame from
+periodic functions of the cycle's phase, so the last frame equals the first
+and each loops without a seam.
 
 A walk cycle lasts the 2D walk's four frames of 0.15 s and covers two
 strides. The game moves the character across the floor and turns it to one
-of eight facings: neither action moves or turns the root, so both play the
+of eight facings: no action moves or turns the root, so each plays the
 same in every direction.
+
+`sit` lowers the hips so the seat of the trousers rests on the root, thighs
+forward and shins hanging: the game puts the root on a seat point (a seat
+tile's centre at its seat height) and the feet reach the floor from a
+0.45 m seat.
 """
 
 import math
@@ -33,6 +38,15 @@ IDLE_BREATH_UNITS = 0.012
 IDLE_ARM_SPREAD_DEG = 2.5
 IDLE_ELBOW_BEND_DEG = 6.0
 IDLE_NOD_DEG = 2.0
+
+SIT_CYCLE_SECONDS = 2.0
+SIT_HIP_LIFT_UNITS = 0.07
+"""The hip joint above the seat: half a thigh's thickness."""
+SIT_THIGH_DEG = 80.0
+SIT_LEAN_DEG = 5.0
+SIT_UPPER_ARM_DEG = 30.0
+SIT_FOREARM_DEG = 50.0
+SIT_BREATH_UNITS = 0.008
 
 LEG_LENGTH = (HIP_HEIGHT - SHOE_HEIGHT) * BODY_SCALE
 WALK_STRIDE_UNITS = 2 * LEG_LENGTH * math.sin(math.radians(WALK_THIGH_SWING_DEG))
@@ -62,6 +76,7 @@ def build_actions(armature: bpy.types.Object) -> dict[str, bpy.types.Action]:
     actions = {
         "walk": _bake_action(armature, "walk", WALK_CYCLE_SECONDS, walk_pose),
         "idle": _bake_action(armature, "idle", IDLE_CYCLE_SECONDS, idle_pose),
+        "sit": _bake_action(armature, "sit", SIT_CYCLE_SECONDS, sit_pose),
     }
     armature.animation_data.action = None
     for bone in armature.pose.bones:
@@ -99,6 +114,22 @@ def idle_pose(phase: float) -> Pose:
     for suffix, side in SIDES.items():
         pose[f"upper_arm.{suffix}"] = BonePose(_limb_out(side, ARM_SPREAD_DEG + IDLE_ARM_SPREAD_DEG * breath), Vector())
         pose[f"forearm.{suffix}"] = BonePose(_limb_forward(IDLE_ELBOW_BEND_DEG), Vector())
+    return pose
+
+
+def sit_pose(phase: float) -> Pose:
+    """Seated upright, leaning in a little, hands forward over the lap, breathing."""
+    breath = (1 - math.cos(phase)) / 2
+    pose: Pose = {
+        "hips": BonePose(Quaternion(), Vector((0, 0, SIT_HIP_LIFT_UNITS - HIP_HEIGHT * BODY_SCALE))),
+        "spine": BonePose(_turn(X_AXIS, SIT_LEAN_DEG), Vector((0, 0, SIT_BREATH_UNITS * breath))),
+        "head": BonePose(_turn(X_AXIS, IDLE_NOD_DEG * breath), Vector()),
+    }
+    for suffix, side in SIDES.items():
+        pose[f"thigh.{suffix}"] = BonePose(_limb_forward(SIT_THIGH_DEG), Vector())
+        pose[f"shin.{suffix}"] = BonePose(_limb_forward(-SIT_THIGH_DEG), Vector())
+        pose[f"upper_arm.{suffix}"] = BonePose(_limb_out(side, ARM_SPREAD_DEG) @ _limb_forward(SIT_UPPER_ARM_DEG), Vector())
+        pose[f"forearm.{suffix}"] = BonePose(_limb_forward(SIT_FOREARM_DEG), Vector())
     return pose
 
 
