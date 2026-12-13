@@ -65,6 +65,7 @@ import {
   SeatRules,
 } from './liveExpectations.js';
 import { compareLive, type CompareFrame, readLive, waitForLive } from './liveState.js';
+import { blurredScreenPixels } from './screenBlocks.js';
 import type { Message } from './transportProxy.js';
 
 export interface View {
@@ -1045,19 +1046,8 @@ function pixel(shot: Shot, x: number, y: number): string {
 
 /** Frame pixels of `rect` whose block of screen pixels is not one colour. */
 function blurredIn(shot: Shot, rect: FrameRect): number {
-  return rectPixels(rect).filter(([x, y]) => {
-    const corner = pixel(shot, x, y);
-    for (let dy = 0; dy < shot.stretch; dy++) {
-      for (let dx = 0; dx < shot.stretch; dx++) {
-        const i = ((y * shot.stretch + dy) * shot.png.width + x * shot.stretch + dx) * 4;
-        const color = [0, 1, 2]
-          .map((k) => shot.png.data[i + k].toString(16).padStart(2, '0'))
-          .join('');
-        if (color !== corner) return true;
-      }
-    }
-    return false;
-  }).length;
+  return rectPixels(rect).filter(([x, y]) => blurredScreenPixels(shot.png, x, y, shot.stretch) > 0)
+    .length;
 }
 
 function rectPixels([x, y, width, height]: FrameRect): Array<[number, number]> {

@@ -16,6 +16,7 @@ import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
 import { projectToDiamond, tileSpriteOrigin } from '../../webview-ui/src/office/iso.js';
 import type { OfficeLayout, SpriteData } from '../../webview-ui/src/office/types.js';
 import { TILE_SIZE, TileType } from '../../webview-ui/src/office/types.js';
+import { blurredScreenPixels } from './screenBlocks.js';
 
 const COMMAND_HOOK = '__terrariumGodotWorld';
 const STATE_HOOK = '__terrariumGodotWorldState';
@@ -24,6 +25,8 @@ const COMMAND_TIMEOUT_MS = 15_000;
 const GRID_CHANNEL_BASE = 140;
 const GRID_CHANNEL_STEP = 5;
 const GRID_BLUE = 200;
+/** Columns or rows the grid colours tell apart before a channel tops out at 255. */
+const GRID_MAX_TILES = Math.floor((255 - GRID_CHANNEL_BASE) / GRID_CHANNEL_STEP) + 1;
 /** Godot keeps vertex colours as 8-bit linear light: one step of it is about one sRGB step at these channels. */
 const GRID_CHANNEL_TOLERANCE = 2;
 /** Iso px a vertical world unit spans on screen: 8 √6. */
@@ -94,7 +97,7 @@ export async function sendWorldCommand(page: Page, command: object): Promise<Wor
  * Compares the canvas, showing the grid at `view`, with the tile each pixel
  * belongs to. Every Godot frame pixel must be a uniform `stretch` ×
  * `stretch` block of the canvas and hold its tile's colour, or the clear
- * colour off the floor.
+ * colour off the floor. With `requireFloor`, the view must show floor.
  */
 export async function checkGrid(
   page: Page,
@@ -102,7 +105,13 @@ export async function checkGrid(
   view: View,
   frame: { width: number; height: number; stretch: number },
   label: string,
+  requireFloor = false,
 ): Promise<string[]> {
+  if (layout.cols > GRID_MAX_TILES || layout.rows > GRID_MAX_TILES) {
+    return [
+      `${label}: the grid colours tell ${GRID_MAX_TILES} columns and rows apart, the layout is ${layout.cols} × ${layout.rows}`,
+    ];
+  }
   const shot = PNG.sync.read(await page.locator('canvas').screenshot());
   const expected =
     view.zoom === 1 ? stampedDiamonds(layout, view, frame) : scaledGrid(layout, view, frame);
@@ -113,12 +122,7 @@ export async function checkGrid(
   for (let y = 0; y < frame.height; y++) {
     for (let x = 0; x < frame.width; x++) {
       const corner = (y * frame.stretch * shot.width + x * frame.stretch) * 4;
-      for (let dy = 0; dy < frame.stretch; dy++) {
-        for (let dx = 0; dx < frame.stretch; dx++) {
-          const i = ((y * frame.stretch + dy) * shot.width + x * frame.stretch + dx) * 4;
-          if ([0, 1, 2].some((k) => shot.data[i + k] !== shot.data[corner + k])) blurred++;
-        }
-      }
+      blurred += blurredScreenPixels(shot, x, y, frame.stretch);
       const tile = expected[y * frame.width + x];
       const actual = tileOfColor(shot.data[corner], shot.data[corner + 1], shot.data[corner + 2]);
       if (tile !== null) floorPixels++;
@@ -133,6 +137,7 @@ export async function checkGrid(
     `[godot:check] ${label}: zoom ${view.zoom}, origin (${view.offsetX}, ${view.offsetY}), ${floorPixels} floor pixels, ${mismatched} off the grid, ${blurred} blurred`,
   );
   const failures: string[] = [];
+  if (requireFloor && floorPixels === 0) failures.push(`${label}: the view shows no floor`);
   if (mismatched > 0)
     failures.push(`${label}: ${mismatched} pixels off the 2D grid, ${examples.join(', ')}`);
   if (blurred > 0) failures.push(`${label}: ${blurred} screen pixels are blurred`);
@@ -154,7 +159,10 @@ export async function checkFurniture(
   const placed = (await sendWorldCommand(page, { op: 'furniture' })).furniture ?? [];
   const variants = variantsById(manifest);
   const failures: string[] = [];
-  const expectedCount = layout.furniture.filter((item) => variants.has(item.type)).length;
+  for (const item of layout.furniture.filter((item) => !variants.has(item.type))) {
+    failures.push(`${label}: ${item.uid} is ${item.type}, which the manifest lacks`);
+  }
+  const expectedCount = layout.furniture.length;
   if (placed.length !== expectedCount) {
     failures.push(`${label}: ${placed.length} models placed for ${expectedCount} items`);
   }

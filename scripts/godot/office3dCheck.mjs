@@ -108,7 +108,7 @@ async function checkGridViews(page, layout, label) {
       (v) => sameView(v, fitted),
       `${label} fit, expected ${JSON.stringify(fitted)}`,
     );
-    failures.push(...(await checkGrid(page, layout, view, FRAME, `${label} grid, fitted`)));
+    failures.push(...(await checkGrid(page, layout, view, FRAME, `${label} grid, fitted`, true)));
   } catch (error) {
     failures.push(error.message);
   }

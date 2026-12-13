@@ -126,8 +126,11 @@ export async function checkModelAnimations(check: ModelCastCheck): Promise<strin
   const stand = openPatch(check.layout, [[0, 0]]);
   if (!seat || !stand) return ['3D animations: the layout has no seat or no walkable tile'];
   const animations = check.manifest.characters.animations.filter((a) => a.name !== WALK_ANIMATION);
-  const firstSeated = animations.find((a) => a.seated)!;
-  const firstStanding = animations.find((a) => !a.seated)!;
+  const firstSeated = animations.find((a) => a.seated);
+  const firstStanding = animations.find((a) => !a.seated);
+  if (!firstSeated || !firstStanding) {
+    return ['3D animations: the manifest has no seated or no standing animation'];
+  }
   const seatTile: Tile = [seat.seatCol, seat.seatRow];
   const sheet = check.manifest.characters.sheets[0].id;
   const cast = new ExpectedModels(check.manifest);

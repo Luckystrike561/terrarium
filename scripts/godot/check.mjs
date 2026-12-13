@@ -61,6 +61,7 @@ import { checkLiveState, planLiveOffice, prepareLiveHome } from './liveCheck.js'
 import { checkOffice3d } from './office3dCheck.mjs';
 import { loadReferenceOffice } from './officeReference.js';
 import { OmpSessions } from './ompSessions.js';
+import { blurredScreenPixels } from './screenBlocks.js';
 import { TransportProxy } from './transportProxy.js';
 
 /** Where a frame that differs from the current client's is saved, one directory per view. */
@@ -91,12 +92,7 @@ async function compareFrame(page, reference, view, label, characters = []) {
   for (let y = 0; y < GODOT_FRAME.height; y++) {
     for (let x = 0; x < GODOT_FRAME.width; x++) {
       const corner = (y * STRETCH * shot.width + x * STRETCH) * 4;
-      for (let dy = 0; dy < STRETCH; dy++) {
-        for (let dx = 0; dx < STRETCH; dx++) {
-          const i = ((y * STRETCH + dy) * shot.width + x * STRETCH + dx) * 4;
-          if ([0, 1, 2].some((k) => shot.data[i + k] !== shot.data[corner + k])) blurred++;
-        }
-      }
+      blurred += blurredScreenPixels(shot, x, y, STRETCH);
       const j = (y * GODOT_FRAME.width + x) * 4;
       for (let k = 0; k < 4; k++) actual.data[j + k] = k === 3 ? 255 : shot.data[corner + k];
       const tolerance = expected.blended[j / 4] ? CHANNEL_TOLERANCE : 0;
