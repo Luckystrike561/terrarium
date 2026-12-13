@@ -1,6 +1,6 @@
-"""Low-poly parts (bevelled boxes, prisms, pyramids) gathered into one flat-shaded
-mesh, each part with one flat colour and, for a skinned mesh, the one bone it
-follows."""
+"""Low-poly parts (bevelled boxes, prisms, pyramids, icospheres) gathered into
+one flat-shaded mesh, each part with one flat colour and, for a skinned mesh,
+the one bone it follows. Quads may carry lightmap UVs."""
 
 import math
 from collections.abc import Sequence
@@ -58,18 +58,36 @@ class MeshBuilder:
         _cut(part, size, cuts)
         self._append(part, color, placement, bone)
 
-    def add_prism(self, radius: float, height: float, sides: int, color: str, placement: Placement = Placement(), bone: str | None = None) -> None:
-        """An upright prism, its base on the placement's location."""
+    def add_prism(
+        self,
+        radius: float,
+        height: float,
+        sides: int,
+        color: str,
+        placement: Placement = Placement(),
+        bone: str | None = None,
+        top_radius: float | None = None,
+    ) -> None:
+        """An upright prism, its base on the placement's location, tapered to
+        `top_radius` at the top when given."""
         part = bmesh.new()
-        ring = [(radius * math.cos(2 * math.pi * i / sides), radius * math.sin(2 * math.pi * i / sides)) for i in range(sides)]
-        bottom = [part.verts.new((x, y, 0.0)) for x, y in ring]
-        top = [part.verts.new((x, y, height)) for x, y in ring]
+        top = radius if top_radius is None else top_radius
+        bottom_ring = [part.verts.new((radius * math.cos(2 * math.pi * i / sides), radius * math.sin(2 * math.pi * i / sides), 0.0)) for i in range(sides)]
+        top_ring = [part.verts.new((top * math.cos(2 * math.pi * i / sides), top * math.sin(2 * math.pi * i / sides), height)) for i in range(sides)]
         for i in range(sides):
             j = (i + 1) % sides
-            part.faces.new((bottom[i], bottom[j], top[j], top[i]))
-        part.faces.new(list(reversed(bottom)))
-        part.faces.new(top)
+            part.faces.new((bottom_ring[i], bottom_ring[j], top_ring[j], top_ring[i]))
+        part.faces.new(list(reversed(bottom_ring)))
+        part.faces.new(top_ring)
         self._append(part, color, placement, bone)
+
+    def add_ico(self, radius: float, color: str, placement: Placement = Placement(), scale: Vec3 = (1.0, 1.0, 1.0)) -> None:
+        """A once-subdivided icosphere centred on the placement's location,
+        scaled along x, y and z: foliage, a lamp bulb, a cushion's puff."""
+        part = bmesh.new()
+        bmesh.ops.create_icosphere(part, subdivisions=1, radius=radius)
+        bmesh.ops.scale(part, vec=Vector(scale), verts=part.verts)
+        self._append(part, color, placement, None)
 
     def add_pyramid(self, base: float, height: float, color: str, placement: Placement = Placement(), bone: str | None = None) -> None:
         """A square pyramid, its base centred on the placement's location."""
@@ -96,6 +114,17 @@ class MeshBuilder:
             for u in range(steps):
                 part.faces.new((grid[v][u], grid[v][u + 1], grid[v + 1][u + 1], grid[v + 1][u]))
         self._append(part, color, Placement(), None)
+
+    def add_uv_quad(self, corners: Sequence[Vec3], uvs: Sequence[tuple[float, float]], color: str) -> None:
+        """A flat quad (corners counter-clockwise seen from its front) with a UV
+        per corner, for a lightmap."""
+        uv_layer = self._bm.loops.layers.uv.verify()
+        verts = [self._bm.verts.new(co) for co in corners]
+        face = self._bm.faces.new(verts)
+        face.material_index = self._slot(self._colors, color)
+        face.smooth = False
+        for loop, uv in zip(face.loops, uvs, strict=True):
+            loop[uv_layer].uv = uv
 
     @property
     def is_empty(self) -> bool:

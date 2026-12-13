@@ -1,46 +1,46 @@
 """The office's shell, generated from the office manifest and a layout as the
-current client draws it: the floor slab's open edges, one flat-coloured
-floor per floor tile, a solid wall on every wall tile open behind it (at
--row or -col) and a glass partition on every other wall tile. Carpets and
-furniture are not part of the shell.
+current client draws it, framed as a diorama.
 
-Two empties tell the Godot scene where things go: `DeskSpot` at the centre
-of the first desk's footprint, turned to its orientation, and `WalkArea` at
-the centre of the WALK_AREA_TILES square of free floor nearest that desk.
+- **Floor.** One quad per tile, lightmapped: its texture holds every tile's
+  colour (its floor texture colourised as the current client colourises it,
+  carpets painted on with their accent border) times the light the bake
+  leaves it, so furniture keeps its contact shadow on a carpet too. A glass
+  partition's tile takes the colours of the floor on either side of it.
+- **Edge.** The slab's faces below every open +row and +col floor edge and a
+  low trim along those edges, so the floor ends in a finished edge.
+- **Walls** and **glass partitions**, from their own modules.
 """
 
-import math
 from dataclasses import dataclass
+from pathlib import Path
 
 import bpy
+import numpy as np
 
 from .colorize import colorized_mean, flat_color
-from .layout import NEUTRAL_COLOR, OfficeLayout, PlacedFurniture
-from .manifest import FurnitureItem, OfficeManifest
-from .materials import Palette
-from .meshes import MeshBuilder, Placement
-from .units import grid_to_world, height_units
+from .glass import build_glass
+from .grid_parts import grid_box
+from .layout import NEUTRAL_COLOR, OfficeLayout
+from .lighting import LightBake, bake_light_factor, image_from_pixels
+from .manifest import OfficeManifest
+from .materials import Palette, lightmapped_material, linear_rgba
+from .meshes import MeshBuilder
+from .units import grid_to_world
+from .walls import SKIRTING_DEPTH, LightmappedWalls, bake_walls, build_skirting, build_walls
 
-DESK_ITEM = "DESK"
-DEFAULT_WALL_COLOR = "#d9c4a0"
+LIGHTMAP_SLOT_COLOR = "#808080"
+"""The colour the floor's quads are built with, its slot then given the lightmapped material."""
 SLAB_COLOR = "#4a3f5c"
-FLOOR_SLAB_PX = 5
-GLASS_FRAME_COLOR = "#1a1426"
-GLASS_PANE_COLOR = "#bfe3f04d"
-TILE_WORLD_PX = 16
-PANE_HALF_WORLD_PX = 1
-MULLION_WORLD_PX = 1
-FRAME_BASE_PX = 3
-FRAME_TOP_PX = 2
-FLOOR_CUTS = 3
-WALL_CUTS = (1, 1, 3)
-WALK_AREA_TILES = 7
-DESK_SPOT_MARKER = "DeskSpot"
-WALK_AREA_MARKER = "WalkArea"
+EDGE_TRIM_COLOR = "#34373e"
+FLOOR_TEXELS_PER_TILE = 32
+SLAB_DEPTH = 0.3
+EDGE_TRIM_WIDTH = 0.05
+EDGE_TRIM_HEIGHT = 0.04
+RUG_INSET = 0.06
+RUG_BORDER = 0.12
 
-ORIENTATION_YAW_DEG = {"front": 0.0, "right": 90.0, "back": 180.0, "left": -90.0}
-"""Turn about the up axis that faces a model's front (-Y, the office's +row)
-the way an orientation names: right faces +col, back -row."""
+SIDES = {"west": (-1, 0), "east": (1, 0), "north": (0, -1), "south": (0, 1)}
+"""Grid neighbours by direction: west is -col, north -row."""
 
 
 class RoomError(ValueError):
@@ -48,186 +48,162 @@ class RoomError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class DeskPlacement:
-    item: FurnitureItem
-    uid: str
-    col: int
-    row: int
-    orientation: str
-
-    @property
-    def footprint(self) -> tuple[int, int]:
-        cols, rows = self.item.footprint_cols, self.item.footprint_rows
-        return (rows, cols) if self.orientation in ("right", "left") else (cols, rows)
-
-    @property
-    def tiles(self) -> set[tuple[int, int]]:
-        cols, rows = self.footprint
-        return {(self.col + dc, self.row + dr) for dc in range(cols) for dr in range(rows)}
-
-    @property
-    def centre(self) -> tuple[float, float]:
-        cols, rows = self.footprint
-        return self.col + cols / 2, self.row + rows / 2
-
-
-@dataclass(frozen=True, slots=True)
 class Room:
     floor: bpy.types.Object
-    walls: bpy.types.Object
-    glass: bpy.types.Object
-    desk: DeskPlacement
+    floor_colors: np.ndarray
+    """The floor's texture before light: height x width x 3, linear, rows bottom up."""
+    edge: bpy.types.Object
+    walls: LightmappedWalls
+    skirting: bpy.types.Object
+    glass_frames: bpy.types.Object
+    glass_panes: bpy.types.Object
 
+    @property
+    def parts(self) -> list[bpy.types.Object]:
+        return [self.floor, self.edge, self.walls.walls, self.skirting, self.glass_frames, self.glass_panes]
 
-def find_first_desk(manifest: OfficeManifest, layout: OfficeLayout) -> DeskPlacement:
-    for placed in layout.furniture:
-        found = manifest.item_of_type(placed.type)
-        if found is not None and found[0].id == DESK_ITEM:
-            return _desk_placement(found[0], placed, found[1])
-    raise RoomError(f"the layout places no {DESK_ITEM}")
+    @property
+    def baked_by_vertex(self) -> list[bpy.types.Object]:
+        """The parts the bake writes into vertex colours, those the layout gives any faces."""
+        return [obj for obj in (self.edge, self.skirting, self.glass_frames) if obj.data.polygons]
 
 
 def build_room(manifest: OfficeManifest, layout: OfficeLayout, palette: Palette) -> Room:
-    desk = find_first_desk(manifest, layout)
-    room = Room(
-        floor=_build_floor(manifest, layout, palette),
-        walls=_build_solid_walls(manifest, layout, palette),
-        glass=_build_glass(manifest, layout, palette),
-        desk=desk,
+    return Room(
+        floor=_build_floor(layout, palette),
+        floor_colors=_floor_colors(manifest, layout),
+        edge=_build_edge(layout, palette),
+        walls=build_walls(manifest, layout, palette),
+        skirting=build_skirting(layout, palette),
+        glass_frames=build_glass(manifest, layout, palette, frames=True),
+        glass_panes=build_glass(manifest, layout, palette, frames=False),
     )
-    _add_marker(DESK_SPOT_MARKER, desk.centre, ORIENTATION_YAW_DEG[desk.orientation])
-    _add_marker(WALK_AREA_MARKER, _walk_area_centre(layout, desk), 0.0)
-    return room
 
 
-def _desk_placement(item: FurnitureItem, placed: PlacedFurniture, orientation: str) -> DeskPlacement:
-    return DeskPlacement(item=item, uid=placed.uid, col=placed.col, row=placed.row, orientation=orientation)
+def bake_lightmaps(room: Room, layout: OfficeLayout, bake: LightBake) -> float:
+    """Bakes the floor's and the walls' light into their lightmaps and returns the seconds the bakes took."""
+    size = (layout.cols * FLOOR_TEXELS_PER_TILE, layout.rows * FLOOR_TEXELS_PER_TILE)
+    factor, seconds = bake_light_factor(room.floor, size, bake)
+    pixels = np.ones((size[1], size[0], 4), dtype=np.float32)
+    pixels[:, :, :3] = room.floor_colors * factor[:, :, None]
+    room.floor.active_material.node_tree.nodes.active.image = image_from_pixels("floor_lightmap", pixels)
+    return seconds + bake_walls(room.walls, bake)
 
 
-def _build_floor(manifest: OfficeManifest, layout: OfficeLayout, palette: Palette) -> bpy.types.Object:
+def _build_floor(layout: OfficeLayout, palette: Palette) -> bpy.types.Object:
     builder = MeshBuilder()
-    texture_pixels = {tile: _load_rgba8(path) for tile, path in manifest.floor_files.items()}
-    slab_depth = height_units(FLOOR_SLAB_PX)
     for row in range(layout.rows):
         for col in range(layout.cols):
-            if layout.is_open(col, row):
+            if layout.is_open(col, row) or layout.is_solid_wall(col, row):
                 continue
-            if not (layout.is_wall(col, row) and layout.is_back_wall(col, row)):
-                builder.add_quad_grid(_tile_corners(col, row), _floor_color(layout, texture_pixels, col, row), FLOOR_CUTS)
-            if layout.is_open(col, row + 1):
-                builder.add_quad_grid(_edge_face((col, row + 1), (col + 1, row + 1), slab_depth), SLAB_COLOR, 0)
-            if layout.is_open(col + 1, row):
-                builder.add_quad_grid(_edge_face((col + 1, row + 1), (col + 1, row), slab_depth), SLAB_COLOR, 0)
-    return builder.to_object("floor", palette)
+            corners = ((col, row + 1), (col + 1, row + 1), (col + 1, row), (col, row))
+            builder.add_uv_quad([tuple(grid_to_world(c, r)) for c, r in corners], [(c / layout.cols, 1 - r / layout.rows) for c, r in corners], LIGHTMAP_SLOT_COLOR)
+    floor = builder.to_object("floor", palette)
+    floor.data.materials[0] = lightmapped_material("floor", bpy.data.images.new("floor_bake_target", 1, 1), blended=False)
+    return floor
+
+
+def _floor_colors(manifest: OfficeManifest, layout: OfficeLayout) -> np.ndarray:
+    """Every floor texel's colour, linear RGB, rows bottom up."""
+    texels = FLOOR_TEXELS_PER_TILE
+    colors = np.zeros((layout.rows * texels, layout.cols * texels, 3), dtype=np.float32)
+    texture_pixels = {tile: _load_rgba8(path) for tile, path in manifest.floor_files.items()}
+    tile_colors = {}
+    for row in range(layout.rows):
+        for col in range(layout.cols):
+            if layout.is_floor(col, row):
+                tile_colors[(col, row)] = _linear(_floor_color(layout, texture_pixels, col, row))
+    local = (np.arange(texels) + 0.5) / texels
+    across, up = np.meshgrid(local, local)
+    down = up[::-1]
+    for row in range(layout.rows):
+        for col in range(layout.cols):
+            block = colors[(layout.rows - 1 - row) * texels : (layout.rows - row) * texels, col * texels : (col + 1) * texels]
+            if (col, row) in tile_colors:
+                block[:] = tile_colors[(col, row)]
+                _paint_carpet(block, layout, col, row, across, down)
+            elif layout.is_glass(col, row):
+                block[:] = _partition_floor(layout, tile_colors, col, row, across, down)
+    return colors
 
 
 def _floor_color(layout: OfficeLayout, texture_pixels: dict[int, list[tuple[int, int, int, int]]], col: int, row: int) -> str:
-    """A floor tile's colourised texture. A glass partition has no floor texture
-    and stands on the slab's colour, the dark band the 2D office shows there."""
-    if layout.is_wall(col, row):
-        return SLAB_COLOR
     tile = layout.at(col, row)
     if tile not in texture_pixels:
         raise RoomError(f"tile ({col}, {row}) has value {tile}, which the office manifest gives no floor texture")
     return colorized_mean(texture_pixels[tile], layout.tile_color(col, row) or NEUTRAL_COLOR)
 
 
-def _build_solid_walls(manifest: OfficeManifest, layout: OfficeLayout, palette: Palette) -> bpy.types.Object:
+def _paint_carpet(block: np.ndarray, layout: OfficeLayout, col: int, row: int, across: np.ndarray, down: np.ndarray) -> None:
+    """A carpet's field, inset from every edge it does not share with more
+    carpet and bordered there in its accent colour."""
+    carpet = layout.carpet(col, row)
+    if carpet is None:
+        return
+    open_sides = {name for name, (dc, dr) in SIDES.items() if layout.carpet(col + dc, row + dr) is None}
+    distances = {"west": across, "east": 1 - across, "north": down, "south": 1 - down}
+    inside = np.ones(across.shape, dtype=bool)
+    border = np.zeros(across.shape, dtype=bool)
+    for side in open_sides:
+        inside &= distances[side] >= RUG_INSET
+        border |= distances[side] < RUG_INSET + RUG_BORDER
+    block[inside] = _linear(flat_color(carpet.color))
+    block[inside & border] = _linear(flat_color(carpet.accent_color))
+
+
+def _partition_floor(layout: OfficeLayout, tile_colors: dict[tuple[int, int], np.ndarray], col: int, row: int, across: np.ndarray, down: np.ndarray) -> np.ndarray:
+    """A glass partition's tile: each texel the colour of the floor on its
+    side of the partition, then of any floor beside it, the slab's when no
+    floor touches it."""
+    neighbours = {name: tile_colors.get((col + dc, row + dr)) for name, (dc, dr) in SIDES.items()}
+    found = [color for color in neighbours.values() if color is not None]
+    block = np.empty((*across.shape, 3), dtype=np.float32)
+    block[:] = found[0] if found else _linear(SLAB_COLOR)
+    by_side = {"west": across < 0.5, "east": across >= 0.5, "north": down < 0.5, "south": down >= 0.5}
+    walls = {name for name, (dc, dr) in SIDES.items() if layout.is_wall(col + dc, row + dr)}
+    separates_west_from_east = bool(walls & {"north", "south"}) and not walls & {"west", "east"}
+    order = ("north", "south", "west", "east") if separates_west_from_east else ("west", "east", "north", "south")
+    for name in order:
+        if neighbours[name] is not None:
+            block[by_side[name]] = neighbours[name]
+    return block
+
+
+def _build_edge(layout: OfficeLayout, palette: Palette) -> bpy.types.Object:
     builder = MeshBuilder()
-    height = height_units(manifest.wall_solid_height_px)
     for row in range(layout.rows):
         for col in range(layout.cols):
-            if not layout.is_wall(col, row) or not layout.is_back_wall(col, row):
+            if layout.is_open(col, row):
                 continue
-            color = layout.tile_color(col, row)
-            builder.add_box(
-                (1.0, 1.0, height),
-                flat_color(color) if color is not None else DEFAULT_WALL_COLOR,
-                Placement(tuple(grid_to_world(col + 0.5, row + 0.5, height / 2))),
-                cuts=WALL_CUTS,
-            )
-    return builder.to_object("walls", palette)
-
-
-def _build_glass(manifest: OfficeManifest, layout: OfficeLayout, palette: Palette) -> bpy.types.Object:
-    """Thin panes along the partition's run: along cols when a wall neighbours
-    it left or right, along rows when one neighbours it above or below, both
-    at a junction, and along cols when it stands alone."""
-    builder = MeshBuilder()
-    height = height_units(manifest.wall_glass_height_px)
-    for row in range(layout.rows):
-        for col in range(layout.cols):
-            if not layout.is_wall(col, row) or layout.is_back_wall(col, row):
+            south_open, east_open = layout.is_open(col, row + 1), layout.is_open(col + 1, row)
+            if south_open:
+                builder.add_quad_grid(_slab_face((col, row + 1), (col + 1, row + 1)), SLAB_COLOR, 0)
+            if east_open:
+                builder.add_quad_grid(_slab_face((col + 1, row + 1), (col + 1, row)), SLAB_COLOR, 0)
+            if not layout.is_floor(col, row):
                 continue
-            along_cols = layout.is_wall(col - 1, row) or layout.is_wall(col + 1, row)
-            along_rows = layout.is_wall(col, row - 1) or layout.is_wall(col, row + 1)
-            if along_cols or not along_rows:
-                _add_glass_run(builder, col, row, height, along_cols=True)
-            if along_rows:
-                _add_glass_run(builder, col, row, height, along_cols=False)
-    return builder.to_object("glass", palette)
+            if south_open:
+                start = col + SKIRTING_DEPTH if layout.is_solid_wall(col - 1, row) else col
+                grid_box(builder, (start, row + 1 - EDGE_TRIM_WIDTH, 0), (col + 1, row + 1, EDGE_TRIM_HEIGHT), EDGE_TRIM_COLOR)
+            if east_open:
+                start = row + SKIRTING_DEPTH if layout.is_solid_wall(col, row - 1) else row
+                end = row + 1 - EDGE_TRIM_WIDTH if south_open else row + 1
+                grid_box(builder, (col + 1 - EDGE_TRIM_WIDTH, start, 0), (col + 1, end, EDGE_TRIM_HEIGHT), EDGE_TRIM_COLOR)
+    return builder.to_object("edge", palette)
 
 
-def _add_glass_run(builder: MeshBuilder, col: int, row: int, height: float, along_cols: bool) -> None:
-    thickness = 2 * PANE_HALF_WORLD_PX / TILE_WORLD_PX
-    mullion = MULLION_WORLD_PX / TILE_WORLD_PX
-    base = height_units(FRAME_BASE_PX)
-    top = height_units(FRAME_TOP_PX)
-    yaw = 0.0 if along_cols else math.pi / 2
-    centre = grid_to_world(col + 0.5, row + 0.5)
-
-    def add(size: tuple[float, float, float], color: str, along: float, z: float) -> None:
-        offset = (along, 0.0) if along_cols else (0.0, -along)
-        builder.add_box(size, color, Placement((centre.x + offset[0], centre.y + offset[1], z), (0, 0, yaw)))
-
-    add((1.0, thickness, base), GLASS_FRAME_COLOR, 0.0, base / 2)
-    add((1.0, thickness, top), GLASS_FRAME_COLOR, 0.0, height - top / 2)
-    for end in (-0.5 + mullion / 2, 0.5 - mullion / 2):
-        add((mullion, thickness, height - base - top), GLASS_FRAME_COLOR, end, base + (height - base - top) / 2)
-    add((1.0 - 2 * mullion, thickness * 0.5, height - base - top), GLASS_PANE_COLOR, 0.0, base + (height - base - top) / 2)
-
-
-def _walk_area_centre(layout: OfficeLayout, desk: DeskPlacement) -> tuple[float, float]:
-    """Centre of the free square nearest the desk: floor on every tile, none
-    under the desk."""
-    blocked = desk.tiles
-    desk_col, desk_row = desk.centre
-    best: tuple[float, tuple[float, float]] | None = None
-    for row in range(layout.rows - WALK_AREA_TILES + 1):
-        for col in range(layout.cols - WALK_AREA_TILES + 1):
-            square = [(c, r) for c in range(col, col + WALK_AREA_TILES) for r in range(row, row + WALK_AREA_TILES)]
-            if any(not layout.is_floor(c, r) or (c, r) in blocked for c, r in square):
-                continue
-            centre = (col + WALK_AREA_TILES / 2, row + WALK_AREA_TILES / 2)
-            distance = math.dist(centre, (desk_col, desk_row))
-            if best is None or distance < best[0]:
-                best = (distance, centre)
-    if best is None:
-        raise RoomError(f"the layout has no {WALK_AREA_TILES} x {WALK_AREA_TILES} square of free floor")
-    return best[1]
-
-
-def _add_marker(name: str, grid_point: tuple[float, float], yaw_deg: float) -> bpy.types.Object:
-    marker = bpy.data.objects.new(name, None)
-    marker.location = grid_to_world(*grid_point)
-    marker.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
-    bpy.context.scene.collection.objects.link(marker)
-    return marker
-
-
-def _tile_corners(col: int, row: int) -> list[tuple[float, float, float]]:
-    """Counter-clockwise seen from above, so the floor faces up."""
-    return [tuple(grid_to_world(c, r)) for c, r in ((col, row + 1), (col + 1, row + 1), (col + 1, row), (col, row))]
-
-
-def _edge_face(start: tuple[int, int], end: tuple[int, int], depth: float) -> list[tuple[float, float, float]]:
+def _slab_face(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[float, float, float]]:
     """A vertical face below the floor from `start` to `end`, facing right of
     that direction seen from above."""
     a, b = grid_to_world(*start), grid_to_world(*end)
-    return [(a.x, a.y, -depth), (b.x, b.y, -depth), (b.x, b.y, 0.0), (a.x, a.y, 0.0)]
+    return [(a.x, a.y, -SLAB_DEPTH), (b.x, b.y, -SLAB_DEPTH), (b.x, b.y, 0.0), (a.x, a.y, 0.0)]
 
 
-def _load_rgba8(path) -> list[tuple[int, int, int, int]]:
+def _linear(color: str) -> np.ndarray:
+    return np.array(linear_rgba(color)[:3], dtype=np.float32)
+
+
+def _load_rgba8(path: Path) -> list[tuple[int, int, int, int]]:
     image = bpy.data.images.load(str(path), check_existing=False)
     try:
         values = list(image.pixels)

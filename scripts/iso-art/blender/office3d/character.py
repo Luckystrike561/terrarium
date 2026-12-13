@@ -29,6 +29,7 @@ HIP_HEIGHT = 0.84
 HIP_SPREAD = 0.075
 KNEE_HEIGHT = 0.45
 SHOE_HEIGHT = 0.07
+THIGH_DEPTH = 0.14
 SHOULDER_HEIGHT = 1.36
 SHOULDER_SPREAD = 0.235
 ELBOW_HEIGHT = 1.07
@@ -111,7 +112,7 @@ def _add_legs(builder: MeshBuilder) -> None:
         x = side * HIP_SPREAD
         thigh_top = HIP_HEIGHT + 0.02
         builder.add_box(
-            (0.13, 0.14, thigh_top - KNEE_HEIGHT),
+            (0.13, THIGH_DEPTH, thigh_top - KNEE_HEIGHT),
             TROUSERS,
             Placement((x, 0, (thigh_top + KNEE_HEIGHT) / 2)),
             SOFT_EDGE,

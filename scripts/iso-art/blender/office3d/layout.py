@@ -1,6 +1,6 @@
-"""A saved office layout: its tile grid, tile colours and furniture, read as
-the current client reads `layout.json`. Only the current revision is read:
-the client's migrations of older layouts are not ported."""
+"""A saved office layout: its tile grid, tile colours, carpets and furniture,
+read as the current client reads `layout.json`. Only the current revision is
+read: the client's migrations of older layouts are not ported."""
 
 import json
 from dataclasses import dataclass
@@ -26,6 +26,13 @@ NEUTRAL_COLOR = TileColor(0, 0, 0, 0)
 
 
 @dataclass(frozen=True, slots=True)
+class CarpetTile:
+    variant: int
+    color: TileColor
+    accent_color: TileColor
+
+
+@dataclass(frozen=True, slots=True)
 class PlacedFurniture:
     uid: str
     type: str
@@ -39,6 +46,7 @@ class OfficeLayout:
     rows: int
     tiles: list[int]
     tile_colors: list[TileColor | None]
+    carpets: list[CarpetTile | None]
     furniture: list[PlacedFurniture]
     void_tile: int
     wall_tile: int
@@ -59,13 +67,19 @@ class OfficeLayout:
         """Void or off the grid: where the office floor ends."""
         return not self.contains(col, row) or self.at(col, row) == self.void_tile
 
-    def is_back_wall(self, col: int, row: int) -> bool:
-        """A solid wall: open behind it, at -row or -col. Any other wall tile is
-        a glass partition."""
-        return self.is_open(col, row - 1) or self.is_open(col - 1, row)
+    def is_solid_wall(self, col: int, row: int) -> bool:
+        """A wall tile open behind it, at -row or -col: a solid wall."""
+        return self.is_wall(col, row) and (self.is_open(col, row - 1) or self.is_open(col - 1, row))
+
+    def is_glass(self, col: int, row: int) -> bool:
+        """Any other wall tile: a glass partition."""
+        return self.is_wall(col, row) and not self.is_solid_wall(col, row)
 
     def tile_color(self, col: int, row: int) -> TileColor | None:
         return self.tile_colors[row * self.cols + col]
+
+    def carpet(self, col: int, row: int) -> CarpetTile | None:
+        return self.carpets[row * self.cols + col] if self.contains(col, row) else None
 
 
 def load_layout(path: Path, void_tile: int, wall_tile: int) -> OfficeLayout:
@@ -81,11 +95,13 @@ def load_layout(path: Path, void_tile: int, wall_tile: int) -> OfficeLayout:
     if len(tiles) != cols * rows:
         raise LayoutError(f"{path}: {len(tiles)} tiles for a {cols} x {rows} grid")
     colors = document.get("tileColors") or [None] * len(tiles)
+    carpets = document.get("carpetTiles") or [None] * len(tiles)
     return OfficeLayout(
         cols=cols,
         rows=rows,
         tiles=tiles,
         tile_colors=[_tile_color(color) for color in colors],
+        carpets=[_carpet(carpet) for carpet in carpets],
         furniture=[PlacedFurniture(item["uid"], item["type"], item["col"], item["row"]) for item in document["furniture"]],
         void_tile=void_tile,
         wall_tile=wall_tile,
@@ -96,3 +112,10 @@ def _tile_color(color: dict | None) -> TileColor | None:
     if color is None:
         return None
     return TileColor(color["h"], color["s"], color["b"], color["c"])
+
+
+def _carpet(carpet: dict | None) -> CarpetTile | None:
+    """A carpet as the current client colours it: an uncoloured one takes the neutral colour."""
+    if carpet is None:
+        return None
+    return CarpetTile(carpet["variant"], _tile_color(carpet.get("color")) or NEUTRAL_COLOR, _tile_color(carpet.get("accentColor")) or NEUTRAL_COLOR)

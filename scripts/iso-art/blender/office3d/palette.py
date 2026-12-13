@@ -1,0 +1,36 @@
+"""The 3D office's colours, after its reference: warm wood, off-white
+surfaces, charcoal hardware, teal and coral accents and green plants. Every
+model takes its colours from here, so the office reads as one set."""
+
+WOOD = "#c98b52"
+WOOD_LIGHT = "#ddb07c"
+WOOD_DARK = "#8a5a36"
+OFF_WHITE = "#efe9df"
+OFF_WHITE_SHADE = "#d9d1c4"
+PAPER = "#f6f1e2"
+CHARCOAL = "#34373e"
+CHARCOAL_DARK = "#24262b"
+STEEL = "#a3a9b3"
+TEAL = "#2a9d8f"
+TEAL_LIGHT = "#62c2b5"
+TEAL_DARK = "#1d6b62"
+CORAL = "#e9765b"
+CORAL_LIGHT = "#f3a68f"
+MUSTARD = "#e2b04a"
+SKY = "#5aa6e8"
+LEAF = "#5fae4e"
+LEAF_LIGHT = "#8fd36a"
+LEAF_DARK = "#3e7d3a"
+TERRACOTTA = "#c8714e"
+SOIL = "#5a3d2b"
+WATER = "#9fd3ea"
+SCREEN_OFF = "#1d2026"
+SCREEN_ON = "#7fe0c8"
+LED_ON = "#4fe08a"
+LAMP_GLOW = "#ffe2a8"
+STEAM = "#eef1f4"
+"""Opaque, like everything but glass: a translucent material costs the web
+renderer one more shader to compile before its first frame."""
+
+ACCENTS = (TEAL, CORAL, MUSTARD, SKY, TEAL_LIGHT, CORAL_LIGHT)
+"""Book spines, sticky notes and painted canvases draw from these in turn."""

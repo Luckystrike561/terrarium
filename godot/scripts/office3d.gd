@@ -1,108 +1,117 @@
 extends Node3D
 
-## The 3D office's foundation: the room shell Blender generated from the
-## office manifest and the default layout, the first desk where that layout
-## puts it, and one worker walking an octagon on the free floor nearest the
-## desk, a leg in each of the eight directions with a pause at every corner.
-## Lit for the WebGL2 renderer: flat Lambert materials, one soft sun, a flat
-## ambient colour and the occlusion baked into the models, no post-process.
-## Not the office the server reports yet: no live layout, no agents.
+## The 3D office: the room Blender generated from the office manifest and
+## the default layout, every furniture item that layout places at its cell,
+## in its orientation and state, a worker seated on every seat, and one more
+## walking an octagon on the free floor nearest the first desk, a step in
+## each of the eight directions with a pause at every corner. Lit by
+## OfficeLight3D. Not the office the server reports yet: no live layout, no
+## agents.
 
-# Measured by the 3D scene's screenshot script: the first frame with the office on screen.
+# Measured by the 3D scene's check: the first frame with the office on screen.
 const READY_MARK := "terrarium:office3d-ready"
-# Read by the 3D scene's screenshot script: the zoom, the origin's pixel, the worker's and the desk's,
-# how long each model took to load, the facings the worker walked and idled in, and its fastest turn.
+# Read by the 3D scene's check every frame: the zoom, the origin's pixel, the
+# walker's pixel, the facings it walked and idled in and its fastest turn.
 const VIEW_HOOK := "__terrariumOffice3d"
+# Read by the 3D scene's check once: what the office holds and where it sits on screen.
+const SCENE_HOOK := "__terrariumOffice3dScene"
 
 const ROOM_MODEL := "res://models/room.glb"
-const DESK_MODEL := "res://models/desk.glb"
+const FURNITURE_MODEL := "res://models/furniture.glb"
 const CHARACTER_MODEL := "res://models/character.glb"
-const DESK_SPOT := "DeskSpot"
-const WALK_AREA := "WalkArea"
 
-## The octagon: two tiles in each grid direction, turning an eighth each leg,
-## from the start tile, CORNER_OFFSET from the walk area's centre tile.
-const LEG_TILES := 2
 const LEG_DIRECTIONS: Array[Vector2i] = [
 	Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(-1, 1),
 	Vector2i(-1, 0), Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1),
 ]
-const CORNER_OFFSET := Vector2i(-1, -3)
 const PAUSE_SEC := 1.0
+## Shirts the sitters wear in turn, so a full office is not one worker cloned:
+## the worker's own teal, then the office's accents.
+const SHIRTS: Array[Color] = [
+	Color("#49b3a6"), Color("#e9765b"), Color("#e2b04a"), Color("#5aa6e8"), Color("#a8b89a"), Color("#9a6fb0"),
+]
 
-## The sun comes from the viewer's front left, high, so tops are brightest,
-## faces turned to +row mid and faces turned to +col darkest, as in the 2D art.
-## It casts no shadow: the occlusion baked into the models and the worker's
-## contact shadow do that work. In Godot 4.7.2's Compatibility renderer a
-## shadowed directional light is added twice once the ambient light is not
-## black, which doubled the office's brightness in the web export.
-const SUN_ELEVATION_DEG := 64.0
-const SUN_FROM := Vector2(0.5, 0.87)
-const SUN_ENERGY := 0.6
-const AMBIENT_COLOR := Color("#e8eef8")
-const AMBIENT_ENERGY := 0.5
-const CLEAR_COLOR := Color(0.0784314, 0.0862745, 0.109804)
-
-var _character: Character3D
-var _desk: Node3D
+var _room: OfficeRoom3D
+var _sitters: Array[Character3D] = []
+var _walker: Character3D
+var _leg_tiles := 1
 var _leg := 0
 ## Milliseconds each model took to read and build, by file.
 var _model_load_ms := {}
 var _facings_walked := {}
 var _facings_idled := {}
 var _last_yaw := 0.0
-## The fastest the worker's facing turned between two frames, in degrees a second.
+## The fastest the walker's facing turned between two frames, in degrees a second.
 var _max_turn_deg_per_sec := 0.0
 
 @onready var _camera: OfficeCamera3D = $Camera
 
 
 func _init() -> void:
-	# After the worker's own step in each frame, so the turn measured is that frame's.
+	# After the walker's own step in each frame, so the turn measured is that frame's.
 	process_priority = 1
 
 
 func _ready() -> void:
-	_add_lighting()
-	var room := _load_model(ROOM_MODEL)
-	_desk = _load_model(DESK_MODEL)
-	var worker := _load_model(CHARACTER_MODEL)
-	if room == null or _desk == null or worker == null:
+	OfficeLight3D.add_to(self)
+	var started := Time.get_ticks_usec()
+	var library := FurnitureLibrary3D.open(FURNITURE_MODEL)
+	_note_load(FURNITURE_MODEL, started)
+	if library == null:
 		return
-	add_child(room)
-	_desk.transform = _marker(room, DESK_SPOT).global_transform
-	add_child(_desk)
-	var centre := _marker(room, WALK_AREA).global_position
-	_character = Character3D.new(worker, Vector2i(floori(centre.x), floori(centre.z)) + CORNER_OFFSET)
-	add_child(_character)
-	_character.arrived.connect(_on_corner)
-	_camera.fit(_corners(room))
+	started = Time.get_ticks_usec()
+	_room = OfficeRoom3D.open(ROOM_MODEL, library)
+	_note_load(ROOM_MODEL, started)
+	if _room == null:
+		return
+	add_child(_room)
+	started = Time.get_ticks_usec()
+	var worker := GltfModel.instantiate(CHARACTER_MODEL)
+	_note_load(CHARACTER_MODEL, started)
+	if worker == null:
+		return
+	if _room.walk_start.is_empty():
+		push_error("[Godot] %s has no WalkStart marker" % ROOM_MODEL)
+		worker.free()
+		return
+	var shirts: Array[StandardMaterial3D] = []
+	for color in SHIRTS:
+		shirts.append(Character3D.shirt_in(color, worker))
+	for index in _room.seats.size():
+		var seat := _room.seats[index]
+		var sitter := Character3D.new(worker.duplicate() as Node3D, seat.tile)
+		add_child(sitter)
+		sitter.dress(shirts[index % shirts.size()])
+		sitter.sit(seat.transform)
+		_sitters.append(sitter)
+	_leg_tiles = int(_room.walk_start.leg_tiles)
+	_walker = Character3D.new(worker, Vector2i(int(_room.walk_start.col), int(_room.walk_start.row)))
+	add_child(_walker)
+	_walker.arrived.connect(_on_corner)
+	_camera.fit(SceneStats3D.corners(_room))
 	_walk_leg()
 	await RenderingServer.frame_post_draw
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("performance.mark('%s')" % READY_MARK)
+		_publish_scene(library)
 
 
 func _process(delta: float) -> void:
-	if _character == null:
+	if _walker == null:
 		return
-	var yaw := _character.rotation.y
+	var yaw := _walker.facing_yaw()
 	if delta > 0.0:
 		_max_turn_deg_per_sec = maxf(_max_turn_deg_per_sec, rad_to_deg(absf(angle_difference(_last_yaw, yaw))) / delta)
 	_last_yaw = yaw
 	if not OS.has_feature("web"):
 		return
-	var worker := _camera.frame_point(_character.position)
-	var desk := _camera.frame_point(_desk.position)
+	var walker := _camera.frame_point(_walker.position)
 	var view := {
 		"zoom": _camera.zoom,
 		"originX": _camera.origin_px.x,
 		"originY": _camera.origin_px.y,
-		"workerX": worker.x,
-		"workerY": worker.y,
-		"deskX": desk.x,
-		"deskY": desk.y,
-		"modelLoadMs": _model_load_ms,
+		"walkerX": walker.x,
+		"walkerY": walker.y,
 		"facingsWalked": _facings_walked.size(),
 		"facingsIdled": _facings_idled.size(),
 		"maxTurnDegPerSec": _max_turn_deg_per_sec,
@@ -110,38 +119,40 @@ func _process(delta: float) -> void:
 	JavaScriptBridge.eval("window.%s = %s" % [VIEW_HOOK, JSON.stringify(view)])
 
 
-func _load_model(path: String) -> Node3D:
-	var started := Time.get_ticks_usec()
-	var model := GltfModel.instantiate(path)
-	_model_load_ms[path.get_file()] = (Time.get_ticks_usec() - started) / 1000.0
-	return model
+func _publish_scene(library: FurnitureLibrary3D) -> void:
+	var seats := []
+	for index in _room.seats.size():
+		var seat := _room.seats[index]
+		seats.append({
+			"id": seat.id,
+			"col": seat.tile.x,
+			"row": seat.tile.y,
+			"facing": seat.facing,
+			"height": seat.transform.origin.y,
+			"seated": _sitters[index].position.is_equal_approx(seat.transform.origin),
+		})
+	var scene := {
+		"placements": _room.placements,
+		"seats": seats,
+		"sitters": _sitters.size(),
+		"libraryItems": library.item_ids(),
+		"modelLoadMs": _model_load_ms,
+		"triangles": SceneStats3D.triangles(self),
+		"frameBounds": SceneStats3D.frame_bounds(_camera, SceneStats3D.corners(_room)),
+	}
+	JavaScriptBridge.eval("window.%s = %s" % [SCENE_HOOK, JSON.stringify(scene)])
 
 
-func _add_lighting() -> void:
-	var sun := DirectionalLight3D.new()
-	var elevation := deg_to_rad(SUN_ELEVATION_DEG)
-	var toward_sun := Vector3(SUN_FROM.x, 0.0, SUN_FROM.y).normalized() * cos(elevation) + Vector3.UP * sin(elevation)
-	sun.basis = Basis.looking_at(-toward_sun)
-	sun.light_energy = SUN_ENERGY
-	add_child(sun)
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = CLEAR_COLOR
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = AMBIENT_COLOR
-	environment.ambient_light_energy = AMBIENT_ENERGY
-	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	var world := WorldEnvironment.new()
-	world.environment = environment
-	add_child(world)
+func _note_load(path: String, started_usec: int) -> void:
+	_model_load_ms[path.get_file()] = (Time.get_ticks_usec() - started_usec) / 1000.0
 
 
 func _walk_leg() -> void:
 	var direction := LEG_DIRECTIONS[_leg]
 	var route: Array[Vector2i] = []
-	for step in range(1, LEG_TILES + 1):
-		route.append(_character.tile + direction * step)
-	_character.walk(route)
+	for step in range(1, _leg_tiles + 1):
+		route.append(_walker.tile + direction * step)
+	_walker.walk(route)
 	_facings_walked[direction] = true
 
 
@@ -150,17 +161,3 @@ func _on_corner() -> void:
 	_leg = (_leg + 1) % LEG_DIRECTIONS.size()
 	await get_tree().create_timer(PAUSE_SEC).timeout
 	_walk_leg()
-
-
-static func _marker(room: Node3D, marker_name: String) -> Node3D:
-	return room.find_child(marker_name, true, false) as Node3D
-
-
-## Every corner of every mesh's bounds, so the camera fits the whole room.
-static func _corners(room: Node3D) -> PackedVector3Array:
-	var corners := PackedVector3Array()
-	for mesh: MeshInstance3D in room.find_children("*", "MeshInstance3D", true, false):
-		var box := mesh.global_transform * mesh.get_aabb()
-		for index in 8:
-			corners.append(box.get_endpoint(index))
-	return corners

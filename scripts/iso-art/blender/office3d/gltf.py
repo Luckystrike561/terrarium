@@ -1,6 +1,7 @@
 """The one set of glTF export settings every model goes out with: binary
-.glb, +Y up, the baked occlusion as COLOR_0, skins and every action as its
-own animation, no cameras or lights, and nothing Godot would have to
+.glb, +Y up, the baked occlusion as COLOR_0, lightmap UVs and their PNG
+where a mesh has them, custom properties as extras, skins and every action
+as its own animation, no cameras or lights, and nothing Godot would have to
 convert at load."""
 
 from pathlib import Path
@@ -15,14 +16,15 @@ def export_glb(path: Path) -> None:
         export_format="GLB",
         export_yup=True,
         export_apply=True,
-        export_texcoords=False,
+        export_texcoords=True,
         export_normals=True,
         export_vertex_color="ACTIVE",
         export_all_vertex_colors=False,
         export_materials="EXPORT",
         export_cameras=False,
         export_lights=False,
-        export_extras=False,
+        export_extras=True,
+        export_image_format="AUTO",
         export_skins=True,
         export_animations=True,
         export_animation_mode="ACTIONS",

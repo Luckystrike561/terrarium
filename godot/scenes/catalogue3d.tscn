@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" uid="uid://b784j221wnava" path="res://scripts/catalogue3d.gd" id="1_catalogue"]
+[ext_resource type="Script" uid="uid://krtrpccbw4dl" path="res://scripts/office_camera_3d.gd" id="2_camera"]
+
+[node name="Catalogue3D" type="Node3D"]
+script = ExtResource("1_catalogue")
+
+[node name="Camera" type="Camera3D" parent="."]
+script = ExtResource("2_camera")

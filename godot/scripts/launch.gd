@@ -12,6 +12,8 @@ const SCENES := {
 	"office": "res://scenes/office.tscn",
 	"office3d": "res://scenes/office3d.tscn",
 	"grid_proof3d": "res://scenes/grid_proof3d.tscn",
+	"scale_check3d": "res://scenes/scale_check3d.tscn",
+	"catalogue3d": "res://scenes/catalogue3d.tscn",
 }
 
 
