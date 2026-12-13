@@ -3,10 +3,12 @@ extends RefCounted
 
 ## A model of the 3D office, read at run time from the .glb Blender exports
 ## and given flat Lambert materials: its glTF base colour, the occlusion baked
-## into its vertex colours multiplied in, no specular highlight. The .glb
+## into its vertex colours multiplied in, no specular highlight. A baked
+## lightmap (the floor's, a character's contact shadow) is filtered
+## linearly, without the mipmaps the embedded image does not carry. The .glb
 ## files ship as they are (their importer is "keep"): Godot's scene import
-## gives the imported nodes random ids, so importing them would make every web
-## export differ from the last.
+## gives the imported nodes random ids, so importing them would make every
+## web export differ from the last.
 
 
 static func instantiate(path: String) -> Node3D:
@@ -32,3 +34,5 @@ static func _flatten(mesh: Mesh) -> void:
 		material.metallic = 0.0
 		material.roughness = 1.0
 		material.vertex_color_use_as_albedo = mesh.surface_get_format(surface) & Mesh.ARRAY_FORMAT_COLOR != 0
+		if material.albedo_texture != null:
+			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR

@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://cmj4u2ov1icgk"]
+
+[ext_resource type="Script" uid="uid://bcj50wcdpmqda" path="res://scripts/scale_check3d.gd" id="1_scale"]
+[ext_resource type="Script" uid="uid://krtrpccbw4dl" path="res://scripts/office_camera_3d.gd" id="2_camera"]
+
+[node name="ScaleCheck3D" type="Node3D" unique_id=415389894]
+script = ExtResource("1_scale")
+
+[node name="Camera" type="Camera3D" parent="." unique_id=158229172]
+script = ExtResource("2_camera")
