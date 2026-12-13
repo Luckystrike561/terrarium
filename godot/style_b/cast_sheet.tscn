@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://style_b/cast_sheet.gd" id="1_sheet"]
+
+[node name="StyleBCastSheet" type="Node"]
+script = ExtResource("1_sheet")
