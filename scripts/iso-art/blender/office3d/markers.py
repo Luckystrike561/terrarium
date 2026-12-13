@@ -7,7 +7,8 @@ node's `extras` metadata:
 - `Seat-<id>`: a seat, at the seat point and turned to the sitter's facing
   (seat, col, row, facing),
 - `WalkStart`: the centre of the tile a worker's octagon walk starts from
-  (col, row, leg_tiles).
+  (col, row, leg_tiles, legs: the grid step of each leg in turn, the route
+  the free floor was checked along).
 """
 
 import math
@@ -15,7 +16,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 
-from .placements import OfficePlan, PlacedItem
+from .placements import WALK_DIRECTIONS, OfficePlan, PlacedItem
 from .units import grid_to_world
 
 PLACE_PREFIX = "Place-"
@@ -40,7 +41,8 @@ def add_plan_markers(plan: OfficePlan) -> list[bpy.types.Object]:
         markers.append(_marker(SEAT_PREFIX + seat.id, seat.location, seat.yaw_deg, {"seat": seat.id, "col": seat.col, "row": seat.row, "facing": seat.facing}))
     if plan.walk_start is not None:
         start = plan.walk_start
-        markers.append(_marker(WALK_START, grid_to_world(start.col + 0.5, start.row + 0.5), 0.0, {"col": start.col, "row": start.row, "leg_tiles": start.leg_tiles}))
+        extras = {"col": start.col, "row": start.row, "leg_tiles": start.leg_tiles, "legs": [list(step) for step in WALK_DIRECTIONS]}
+        markers.append(_marker(WALK_START, grid_to_world(start.col + 0.5, start.row + 0.5), 0.0, extras))
     return markers
 
 

@@ -131,7 +131,6 @@ def build_upholstered_bench(spec: ItemSpec, parts: ItemParts) -> None:
             box(body, (x, y, 0), (x + BENCH_LEG, y + BENCH_LEG, seat - BENCH_TOP_THICKNESS), CHARCOAL)
 
 
-
 def build_wooden_bench(spec: ItemSpec, parts: ItemParts) -> None:
     """Wooden slats on two trestles."""
     seat, _ = _seat_heights(spec)

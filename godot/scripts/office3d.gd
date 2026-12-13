@@ -3,8 +3,8 @@ extends Node3D
 ## The 3D office: the room Blender generated from the office manifest and
 ## the default layout, every furniture item that layout places at its cell,
 ## in its orientation and state, a worker seated on every seat, and one more
-## walking an octagon on the free floor nearest the first desk, a step in
-## each of the eight directions with a pause at every corner. Lit by
+## walking the octagon of free floor the room's WalkStart marker gives, a leg
+## in each of the eight directions with a pause at every corner. Lit by
 ## OfficeLight3D. Not the office the server reports yet: no live layout, no
 ## agents.
 
@@ -20,10 +20,6 @@ const ROOM_MODEL := "res://models/room.glb"
 const FURNITURE_MODEL := "res://models/furniture.glb"
 const CHARACTER_MODEL := "res://models/character.glb"
 
-const LEG_DIRECTIONS: Array[Vector2i] = [
-	Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(-1, 1),
-	Vector2i(-1, 0), Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1),
-]
 const PAUSE_SEC := 1.0
 ## Shirts the sitters wear in turn, so a full office is not one worker cloned:
 ## the worker's own teal, then the office's accents.
@@ -35,6 +31,8 @@ var _room: OfficeRoom3D
 var _sitters: Array[Character3D] = []
 var _walker: Character3D
 var _leg_tiles := 1
+## The grid step of each leg in turn, as Blender checked the floor along them.
+var _legs: Array[Vector2i] = []
 var _leg := 0
 ## Milliseconds each model took to read and build, by file.
 var _model_load_ms := {}
@@ -85,6 +83,8 @@ func _ready() -> void:
 		sitter.sit(seat.transform)
 		_sitters.append(sitter)
 	_leg_tiles = int(_room.walk_start.leg_tiles)
+	for leg: Array in _room.walk_start.legs:
+		_legs.append(Vector2i(int(leg[0]), int(leg[1])))
 	_walker = Character3D.new(worker, Vector2i(int(_room.walk_start.col), int(_room.walk_start.row)))
 	add_child(_walker)
 	_walker.arrived.connect(_on_corner)
@@ -148,7 +148,7 @@ func _note_load(path: String, started_usec: int) -> void:
 
 
 func _walk_leg() -> void:
-	var direction := LEG_DIRECTIONS[_leg]
+	var direction := _legs[_leg]
 	var route: Array[Vector2i] = []
 	for step in range(1, _leg_tiles + 1):
 		route.append(_walker.tile + direction * step)
@@ -157,7 +157,7 @@ func _walk_leg() -> void:
 
 
 func _on_corner() -> void:
-	_facings_idled[LEG_DIRECTIONS[_leg]] = true
-	_leg = (_leg + 1) % LEG_DIRECTIONS.size()
+	_facings_idled[_legs[_leg]] = true
+	_leg = (_leg + 1) % _legs.size()
 	await get_tree().create_timer(PAUSE_SEC).timeout
 	_walk_leg()

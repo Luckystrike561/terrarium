@@ -7,7 +7,7 @@ extends Node3D
 ## what goes where: `uid` marks a placed item (uid, frame, item, orientation,
 ## state, col, row), `seat` a seat (seat, col, row, facing), and the
 ## WalkStart marker the tile a walking worker starts its octagon from (col,
-## row, leg_tiles).
+## row, leg_tiles, legs).
 
 const PLACEMENT_KEY := "uid"
 const SEAT_KEY := "seat"
