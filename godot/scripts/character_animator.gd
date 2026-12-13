@@ -36,6 +36,11 @@ func step() -> int:
 	return floori(_elapsed_sec / _animation.frame_duration_sec) % _animation.columns.size()
 
 
+## Seconds into the current loop of the animation.
+func loop_time() -> float:
+	return fmod(_elapsed_sec, _animation.frame_duration_sec * _animation.columns.size())
+
+
 ## The sheet column showing.
 func column() -> int:
 	return _animation.columns[step()]

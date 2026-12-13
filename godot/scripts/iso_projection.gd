@@ -5,6 +5,18 @@ extends RefCounted
 ## grid, and only drawing goes through iso pixels: isoX = x - y,
 ## isoY = (x + y) / 2 - z, with x and y in world px along +col and +row and
 ## z in px above the floor.
+##
+## The 3D office lays the same grid out in world units, one tile per unit:
+## x along +col, z along +row, y up. Its orthographic camera looks down 30°
+## from the +col +row corner, where a vertical unit spans cos(30°) of the
+## 16 √2 iso px a unit spans across the screen. So a height of z iso px is
+## z / ISO_PX_PER_UNIT_UP units, and every 3D point lands on the iso pixel
+## the 2D office draws it on.
+
+## Iso px a world unit (a tile) spans across the screen, along any horizontal direction.
+const ISO_PX_PER_UNIT_ACROSS := 16.0 * sqrt(2.0)
+## Iso px a vertical world unit spans on screen.
+const ISO_PX_PER_UNIT_UP := 8.0 * sqrt(6.0)
 
 var tile_size: int
 var iso_tile_size: Vector2i
@@ -33,6 +45,26 @@ func tile_sprite_origin(col: float, row: float, height := 0.0) -> Vector2:
 ## Top-left of a carpet piece: a tile diamond centred on the junction (tile corner) col, row.
 func carpet_piece_origin(col: float, row: float) -> Vector2:
 	return tile_corner(col, row) - Vector2(iso_tile_size) / 2.0
+
+
+## Screen box of a tile rectangle: its diamond, raised by `raise_px`.
+func bounds_rect(tiles: Rect2i, raise_px: int) -> Rect2:
+	var top := tile_corner(tiles.position.x, tiles.position.y)
+	var right := tile_corner(tiles.end.x, tiles.position.y)
+	var bottom := tile_corner(tiles.end.x, tiles.end.y)
+	var left := tile_corner(tiles.position.x, tiles.end.y)
+	var start := Vector2(left.x, top.y - raise_px)
+	return Rect2(start, Vector2(right.x, bottom.y) - start)
+
+
+## The 3D office's position of the world point (x, y) px at height z iso px.
+func to_3d(point: Vector3) -> Vector3:
+	return Vector3(point.x / tile_size, point.z / ISO_PX_PER_UNIT_UP, point.y / tile_size)
+
+
+## World units of a height of `iso_px`.
+static func units_up(iso_px: float) -> float:
+	return iso_px / ISO_PX_PER_UNIT_UP
 
 
 ## Square top-down texture → the iso diamond of a tile, nearest sampled,

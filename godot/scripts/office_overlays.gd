@@ -11,7 +11,7 @@ extends CanvasLayer
 ## coffee machine, both on paper tags in the current client's pixel font at
 ## one size whatever the zoom.
 
-## After what is hovered, labelled or in a jar changed.
+## After what is hovered, labelled or in a jar changed, or the art they are drawn with arrived.
 signal changed
 
 ## Over the office, which draws in the default layer 0.
@@ -99,9 +99,11 @@ func attach(layout: OfficeLayout, manifest: OfficeManifest, assets: OfficeAssets
 	var images := await assets.fetch_overlay_sprites()
 	for sprite_name in images:
 		_textures[sprite_name] = ImageTexture.create_from_image(images[sprite_name])
+	changed.emit()
 	var font := await assets.fetch_pixel_font()
 	_label.font = font
 	_jars.font = font
+	changed.emit()
 
 
 ## Moves the overlays with the office: `zoom` and the frame pixel its iso origin sits on.

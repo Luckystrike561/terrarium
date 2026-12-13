@@ -25,7 +25,7 @@ var _entities: Node2D
 ## Wall and furniture sprites and the order of their boxes, which never move.
 var _fixed_sprites: Array[Sprite2D] = []
 var _fixed: IsoSort.Relations
-var _characters: Array[OfficeCharacter] = []
+var _characters: Array[SpriteCharacter] = []
 ## The characters' points the entities were last sorted with.
 var _sorted_points := PackedVector3Array()
 var _is_sorted := false
@@ -61,24 +61,14 @@ func build(layout: OfficeLayout, manifest: OfficeManifest, images: Dictionary[St
 	_manifest = manifest
 	_projection = manifest.projection
 	var tiles := TileGrid.new(layout, manifest)
-	grid_rect = _bounds_rect(Rect2i(0, 0, tiles.cols, tiles.rows))
-	view_rect = _bounds_rect(tiles.content_bounds())
+	grid_rect = _projection.bounds_rect(Rect2i(0, 0, tiles.cols, tiles.rows), _manifest.wall_solid_height)
+	view_rect = _projection.bounds_rect(tiles.content_bounds(), _manifest.wall_solid_height)
 	_add_slab(tiles)
 	_add_floor(layout, tiles, images)
 	_add_carpets(layout, images)
 	var entities := _wall_entities(layout, tiles)
 	entities.append_array(_furniture_entities(layout, images))
 	_add_in_draw_order(entities)
-
-
-## Screen box of a tile rectangle: its diamond, raised by a back wall's height.
-func _bounds_rect(tiles: Rect2i) -> Rect2:
-	var top := _projection.tile_corner(tiles.position.x, tiles.position.y)
-	var right := _projection.tile_corner(tiles.end.x, tiles.position.y)
-	var bottom := _projection.tile_corner(tiles.end.x, tiles.end.y)
-	var left := _projection.tile_corner(tiles.position.x, tiles.end.y)
-	var start := Vector2(left.x, top.y - _manifest.wall_solid_height)
-	return Rect2(start, Vector2(right.x, bottom.y) - start)
 
 
 func _add_slab(tiles: TileGrid) -> void:
@@ -239,15 +229,21 @@ func _add_in_draw_order(entities: Array[Entity]) -> void:
 	sort_entities()
 
 
-func add_character(character: OfficeCharacter) -> void:
+## Moves and scales the map to the camera's view: `zoom` and the frame pixel its iso origin sits on.
+func show_view(zoom: int, offset: Vector2i) -> void:
+	position = Vector2(offset)
+	scale = Vector2(zoom, zoom)
+
+
+func add_character(character: SpriteCharacter) -> void:
 	_characters.append(character)
-	_entities.add_child(character)
+	_entities.add_child(character.sprite)
 	_queue_sort()
 
 
-func remove_character(character: OfficeCharacter) -> void:
+func remove_character(character: SpriteCharacter) -> void:
 	_characters.erase(character)
-	_entities.remove_child(character)
+	_entities.remove_child(character.sprite)
 	_queue_sort()
 
 
@@ -283,7 +279,7 @@ func sort_entities() -> void:
 	var order := IsoSort.draw_order(_fixed, boxes)
 	for place in order.size():
 		var index := order[place]
-		var node: Node2D = _fixed_sprites[index] if index < _fixed_sprites.size() else _characters[index - _fixed_sprites.size()]
+		var node: Node2D = _fixed_sprites[index] if index < _fixed_sprites.size() else _characters[index - _fixed_sprites.size()].sprite
 		_entities.move_child(node, place)
 
 

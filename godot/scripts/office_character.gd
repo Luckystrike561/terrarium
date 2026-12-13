@@ -1,16 +1,14 @@
 class_name OfficeCharacter
-extends Sprite2D
+extends RefCounted
 
-## A character in the office, drawn from its sheet as the office manifest
-## cuts, faces and plays it. It stands with the manifest's anchor on the
-## floor point under its feet, sits with the seated anchor on a seat point,
-## or walks a route of adjacent tiles, tile centre to tile centre, facing
-## the way each step goes.
+## A character in the office, as the office manifest animates it: standing
+## on the floor point under its feet, sitting on a seat point, or walking a
+## route of neighbouring tiles, tile centre to tile centre, facing the way
+## each step goes. How it is drawn is up to the office it is in: each kind
+## shows it in _show() and names the steps it can face.
 
 ## The current client's walking speed.
 const WALK_SPEED_PX_PER_SEC := 48.0
-## Half the side of the current client's sort box around a character's point, in tiles.
-const ACTOR_SORT_HALF := 0.01
 const WALK_ANIMATION := "walk"
 ## What a character does where a walk ends.
 const ARRIVAL_ANIMATION := "idle"
@@ -29,16 +27,13 @@ var _characters: OfficeManifest.Characters
 var _tile_size: int
 ## Tiles still to walk to, in order.
 var _route: Array[Vector2i] = []
-## How far the step to _route[0] has got, in tiles.
-var _step_progress := 0.0
+## How far the step to _route[0] has got, in world px.
+var _step_travelled_px := 0.0
 
 
-func _init(characters: OfficeManifest.Characters, tile_size: int, sheet: Texture2D) -> void:
+func _init(characters: OfficeManifest.Characters, tile_size: int) -> void:
 	_characters = characters
 	_tile_size = tile_size
-	texture = sheet
-	centered = false
-	region_enabled = true
 
 
 ## Stands on the centre of `at`, facing `toward`, playing a standing
@@ -86,7 +81,7 @@ func walk(route: Array[Vector2i]) -> void:
 	for next in route:
 		var toward := _facing_toward(next - previous)
 		if toward.is_empty():
-			push_error("[Godot] route %s steps from %s to %s, not to an adjacent tile" % [route, previous, next])
+			push_error("[Godot] route %s steps from %s to %s, not to a neighbouring tile" % [route, previous, next])
 			return
 		if not _can_face(toward):
 			return
@@ -96,7 +91,7 @@ func walk(route: Array[Vector2i]) -> void:
 	seat = null
 	point = _floor_point(tile)
 	_route = route.duplicate()
-	_step_progress = 0.0
+	_step_travelled_px = 0.0
 	facing = _facing_toward(_route[0] - tile)
 	_play(WALK_ANIMATION)
 
@@ -105,38 +100,56 @@ func is_walking() -> bool:
 	return not _route.is_empty()
 
 
+## The tile the walk ends on, or the tile it is on when not walking.
+func destination() -> Vector2i:
+	return _route.back() if is_walking() else tile
+
+
 func advance(seconds: float) -> void:
 	animator.advance(seconds)
 	if is_walking():
 		_walk_on(seconds)
-	_draw_frame()
+	_show()
 
 
-## The current client's sort box for a character: a tiny square around its point.
-func sort_box() -> IsoSort.SortBox:
-	var col := point.x / _tile_size
-	var row := point.y / _tile_size
-	return IsoSort.SortBox.new(
-		col - ACTOR_SORT_HALF, row - ACTOR_SORT_HALF, col + ACTOR_SORT_HALF, row + ACTOR_SORT_HALF, IsoSort.Layer.ACTOR)
+## What the web export check reads about how the character is drawn now.
+func drawn_state() -> Dictionary:
+	return {}
+
+
+## Draws the character as it now is.
+func _show() -> void:
+	pass
+
+
+## Facing name → the grid step a character with that facing looks along,
+## for every facing this kind of character can show.
+func _facing_steps() -> Dictionary[String, Vector2i]:
+	return {}
 
 
 ## Moves on at walking speed, carrying what is left of a step past a tile
 ## into the next one, so tiles are crossed at the same cadence at any frame rate.
 func _walk_on(seconds: float) -> void:
-	_step_progress += WALK_SPEED_PX_PER_SEC / _tile_size * seconds
-	while _step_progress >= 1.0 and is_walking():
-		_step_progress -= 1.0
+	_step_travelled_px += WALK_SPEED_PX_PER_SEC * seconds
+	while is_walking() and _step_travelled_px >= _step_length_px():
+		_step_travelled_px -= _step_length_px()
 		tile = _route.pop_front()
 		if is_walking():
 			facing = _facing_toward(_route[0] - tile)
 	if not is_walking():
-		_step_progress = 0.0
+		_step_travelled_px = 0.0
 		point = _floor_point(tile)
 		_play(ARRIVAL_ANIMATION)
 		return
 	var from := _floor_point(tile)
 	var to := _floor_point(_route[0])
-	point = from + (to - from) * _step_progress
+	point = from + (to - from) * (_step_travelled_px / _step_length_px())
+
+
+## The length of the step to _route[0], longer for a diagonal one.
+func _step_length_px() -> float:
+	return Vector2(_route[0] - tile).length() * _tile_size
 
 
 ## Whether a character standing or seated, and not walking, may play `animation_name`.
@@ -156,29 +169,15 @@ func _can_play(animation_name: String, seated: bool) -> bool:
 
 
 func _can_face(toward: String) -> bool:
-	if _characters.facings.has(toward):
+	if _facing_steps().has(toward):
 		return true
-	push_error("[Godot] the office manifest has no character facing %s" % toward)
+	push_error("[Godot] a character cannot face %s" % toward)
 	return false
 
 
 func _play(animation_name: String) -> void:
 	animator.play(animation_name, _characters.animations[animation_name])
-	_draw_frame()
-
-
-## The current frame with its anchor on the iso point of `point`, on whole
-## pixels rounded as the current client rounds them.
-func _draw_frame() -> void:
-	var frames := _characters.facings[facing]
-	var size := _characters.frame_size
-	region_rect = Rect2(animator.column() * size.x, frames.row * size.y, size.x, size.y)
-	flip_h = frames.mirrored
-	var anchor := _characters.seated_anchor if animator.is_seated() else _characters.anchor
-	if frames.mirrored:
-		anchor.x = size.x - anchor.x
-	var top_left := IsoProjection.iso_of(point.x, point.y, point.z) - Vector2(anchor)
-	position = Vector2(floorf(top_left.x + 0.5), floorf(top_left.y + 0.5))
+	_show()
 
 
 func _floor_point(at: Vector2i) -> Vector3:
@@ -186,8 +185,8 @@ func _floor_point(at: Vector2i) -> Vector3:
 
 
 ## The facing whose grid step is `step`, or "" when none is.
-static func _facing_toward(step: Vector2i) -> String:
-	var found: Variant = OfficeManifest.FACING_STEPS.find_key(step)
+func _facing_toward(step: Vector2i) -> String:
+	var found: Variant = _facing_steps().find_key(step)
 	return found if found != null else ""
 
 

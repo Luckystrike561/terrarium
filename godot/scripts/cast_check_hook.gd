@@ -105,18 +105,16 @@ func _characters_state() -> Array:
 	var state := []
 	for id in _cast.characters:
 		var character := _cast.characters[id]
-		var region := character.region_rect
-		state.append({
+		var entry := {
 			"id": id,
 			"tile": [character.tile.x, character.tile.y],
 			"point": [character.point.x, character.point.y, character.point.z],
 			"facing": character.facing,
 			"animation": character.animator.animation_name,
 			"step": character.animator.step(),
-			"region": [region.position.x, region.position.y, region.size.x, region.size.y],
-			"flipped": character.flip_h,
-			"position": [character.position.x, character.position.y],
-		})
+		}
+		entry.merge(character.drawn_state())
+		state.append(entry)
 	return state
 
 

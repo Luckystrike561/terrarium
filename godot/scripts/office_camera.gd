@@ -1,12 +1,14 @@
 class_name OfficeCamera
 extends Node
 
-## Places the office map in the viewport the way the current client places
-## its world layer: the grid centred, then panned, both in whole pixels, at a
+## Places the office in the viewport the way the current client places its
+## world layer: the grid centred, then panned, both in whole pixels, at a
 ## whole-number zoom. Fits the office on load, zooms one step per wheel notch
 ## or trackpad swipe around the cursor, pans by dragging, and never pans past
-## the office edge.
+## the office edge. It only works the view out: whatever draws the office
+## follows view_changed.
 
+## The office's iso origin (the top vertex of tile (0, 0)) sits on frame pixel `offset`, at `zoom`.
 signal view_changed(zoom: int, offset: Vector2i)
 
 const ZOOM_MIN := 1
@@ -19,29 +21,35 @@ const PAN_BUTTONS := MOUSE_BUTTON_MASK_MIDDLE
 const WHEEL_GESTURE_GAP_MS := 150
 
 var zoom := ZOOM_MIN
-var _map: OfficeMap
-## Viewport px the map is moved off its centred position, kept clamped.
+var _is_attached := false
+## The rectangle fitted and kept in view: the non-void tiles, raised by a back wall's height, in iso px.
+var _view_rect: Rect2
+## The whole grid, raised the same way, in iso px. It is centred at zero pan.
+var _grid_rect: Rect2
+## Viewport px the office is moved off its centred position, kept clamped.
 var _pan := Vector2.ZERO
 var _last_wheel_ms := -WHEEL_GESTURE_GAP_MS
 
 
-func attach(map: OfficeMap) -> void:
-	_map = map
+func attach(view_rect: Rect2, grid_rect: Rect2) -> void:
+	_view_rect = view_rect
+	_grid_rect = grid_rect
+	_is_attached = true
 	fit()
 
 
 ## The largest whole zoom at which the whole office shows, centred.
 func fit() -> void:
 	var canvas := _canvas_size()
-	var size := _map.view_rect.size
+	var size := _view_rect.size
 	zoom = clampi(floori(minf(canvas.x / size.x, canvas.y / size.y)), ZOOM_MIN, ZOOM_MAX)
-	var center := _map.view_rect.get_center()
+	var center := _view_rect.get_center()
 	_pan = _clamped(canvas / 2 - center * zoom - _base(zoom))
 	_apply()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _map == null:
+	if not _is_attached:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -74,20 +82,17 @@ func _zoom_at(next_zoom: int, anchor: Vector2) -> void:
 
 
 func _apply() -> void:
-	var offset := _offset()
-	_map.position = Vector2(offset)
-	_map.scale = Vector2(zoom, zoom)
-	view_changed.emit(zoom, offset)
+	view_changed.emit(zoom, _offset())
 
 
 func _canvas_size() -> Vector2:
 	return get_viewport().get_visible_rect().size
 
 
-## Where the map's origin lands at this zoom with the grid centred.
+## Where the office's iso origin lands at this zoom with the grid centred.
 func _base(at_zoom: int) -> Vector2:
 	var canvas := _canvas_size()
-	var center := _map.grid_rect.get_center()
+	var center := _grid_rect.get_center()
 	return Vector2(floorf(canvas.x / 2 - center.x * at_zoom), floorf(canvas.y / 2 - center.y * at_zoom))
 
 
@@ -102,10 +107,9 @@ func _offset() -> Vector2i:
 func _clamped(pan: Vector2) -> Vector2:
 	var canvas := _canvas_size()
 	var base := _base(zoom)
-	var view := _map.view_rect
 	return Vector2(
-		_clamp_axis(pan.x, canvas.x, base.x, view.position.x, view.end.x),
-		_clamp_axis(pan.y, canvas.y, base.y, view.position.y, view.end.y))
+		_clamp_axis(pan.x, canvas.x, base.x, _view_rect.position.x, _view_rect.end.x),
+		_clamp_axis(pan.y, canvas.y, base.y, _view_rect.position.y, _view_rect.end.y))
 
 
 func _clamp_axis(pan: float, canvas: float, base: float, view_start: float, view_end: float) -> float:

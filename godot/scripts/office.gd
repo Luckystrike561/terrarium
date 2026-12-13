@@ -40,13 +40,14 @@ func _ready() -> void:
 	var images := await _assets.fetch_images(OfficeMap.required_files(layout, manifest))
 	_map.build(layout, manifest, images)
 	var seats := OfficeSeats.new(layout, manifest)
-	_cast = OfficeCast.new(_map, manifest, seats, _assets)
+	_cast = SpriteCast.new(_map, manifest, seats, _assets)
 	add_child(_cast)
 	_live.attach(_cast, AgentSeating.new(layout, manifest, seats), manifest.characters.agent_sheet_ids)
 	_cast.advanced.connect(_overlays.advance)
+	_camera.view_changed.connect(_map.show_view)
 	_camera.view_changed.connect(_publish_view)
 	_camera.view_changed.connect(_overlays.set_view)
-	_camera.attach(_map)
+	_camera.attach(_map.view_rect, _map.grid_rect)
 	await RenderingServer.frame_post_draw
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("performance.mark('%s')" % FIRST_FRAME_MARK)
