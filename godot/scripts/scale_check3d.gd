@@ -34,6 +34,8 @@ var _labels := CanvasLayer.new()
 func _ready() -> void:
 	OfficeLight3D.add_to(self)
 	add_child(_labels)
+	if not await GltfModel.fetch(self, [FURNITURE_MODEL, SCALE_MODEL, CHARACTER_MODEL]):
+		return
 	var library := FurnitureLibrary3D.open(FURNITURE_MODEL)
 	if library == null:
 		return

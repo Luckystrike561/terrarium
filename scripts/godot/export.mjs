@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
  * `npm run godot:export`: builds the Godot client's single-threaded web export
- * into dist/godot/ with the pinned Godot release, then writes .br and .gz
- * siblings for the server to serve and records the SHA-256 of every file
- * Godot wrote in godot/web-export.sha256, so a diff there means this run did
- * not reproduce the committed artifact.
+ * into dist/godot/ with the pinned Godot release, copies the 3D scenes'
+ * models beside it (dist/godot/models/: the export's preset keeps them out of
+ * index.pck, which the 2D office downloads whole before its first frame, and
+ * a 3D scene fetches them itself), then writes .br and .gz siblings for the
+ * server to serve and records the SHA-256 of every file it wrote in
+ * godot/web-export.sha256, so a diff there means this run did not reproduce
+ * the committed artifact.
  */
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -20,6 +23,9 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 const PROJECT_DIR = path.join(REPO_ROOT, 'godot');
 const EXPORT_DIR = path.join(REPO_ROOT, 'dist', 'godot');
 const CHECKSUM_FILE = path.join(PROJECT_DIR, 'web-export.sha256');
+const MODELS_DIR = path.join(PROJECT_DIR, 'models');
+const EXPORT_MODELS_DIR = path.join(EXPORT_DIR, 'models');
+const MODEL_EXTENSION = '.glb';
 const CACHE_DIR = path.join(REPO_ROOT, '.cache', 'godot', GODOT.version);
 const EDITOR_PATH = path.join(CACHE_DIR, 'godot');
 /** A `_sc_` file beside the editor binary makes Godot self-contained: it keeps
@@ -32,7 +38,7 @@ const TEMPLATES_DIR = path.join(
   GODOT.templatesDirName,
 );
 const EXPORT_PRESET = 'Web';
-const PRECOMPRESSED_EXTENSIONS = new Set(['.html', '.js', '.wasm', '.pck']);
+const PRECOMPRESSED_EXTENSIONS = new Set(['.html', '.js', '.wasm', '.pck', MODEL_EXTENSION]);
 /** Their bytes depend on the zlib and Brotli Node was built with, which the checksums must not pin. */
 const COMPRESSED_SIBLING_EXTENSIONS = new Set(['.br', '.gz']);
 
@@ -123,8 +129,28 @@ function exportProject() {
   }
 }
 
+function copyModels() {
+  fs.mkdirSync(EXPORT_MODELS_DIR, { recursive: true });
+  for (const file of fs
+    .readdirSync(MODELS_DIR)
+    .filter((name) => path.extname(name) === MODEL_EXTENSION)) {
+    fs.copyFileSync(path.join(MODELS_DIR, file), path.join(EXPORT_MODELS_DIR, file));
+  }
+}
+
+/** Every file under the export, as a path relative to it, sorted. */
+function exportedFiles() {
+  return fs
+    .readdirSync(EXPORT_DIR, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path.relative(EXPORT_DIR, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'),
+    )
+    .sort();
+}
+
 function precompress() {
-  for (const file of fs.readdirSync(EXPORT_DIR)) {
+  for (const file of exportedFiles()) {
     if (!PRECOMPRESSED_EXTENSIONS.has(path.extname(file))) continue;
     const filePath = path.join(EXPORT_DIR, file);
     const content = fs.readFileSync(filePath);
@@ -145,13 +171,12 @@ function precompress() {
 }
 
 function writeChecksums() {
-  const lines = fs
-    .readdirSync(EXPORT_DIR)
+  const files = exportedFiles();
+  const lines = files
     .filter((file) => !COMPRESSED_SIBLING_EXTENSIONS.has(path.extname(file)))
-    .sort()
     .map((file) => `${hash('sha256', fs.readFileSync(path.join(EXPORT_DIR, file)))}  ${file}`);
   fs.writeFileSync(CHECKSUM_FILE, `${lines.join('\n')}\n`);
-  for (const file of fs.readdirSync(EXPORT_DIR).sort()) {
+  for (const file of files) {
     log(`${file.padEnd(36)} ${fs.statSync(path.join(EXPORT_DIR, file)).size} bytes`);
   }
 }
@@ -160,6 +185,7 @@ try {
   await ensureEditor();
   await ensureTemplates();
   exportProject();
+  copyModels();
   precompress();
   writeChecksums();
   log(

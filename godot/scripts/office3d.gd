@@ -52,6 +52,10 @@ func _init() -> void:
 
 func _ready() -> void:
 	OfficeLight3D.add_to(self)
+	var fetch_started := Time.get_ticks_usec()
+	if not await GltfModel.fetch(self, [FURNITURE_MODEL, ROOM_MODEL, CHARACTER_MODEL]):
+		return
+	_model_load_ms["fetch"] = (Time.get_ticks_usec() - fetch_started) / 1000.0
 	var started := Time.get_ticks_usec()
 	var library := FurnitureLibrary3D.open(FURNITURE_MODEL)
 	_note_load(FURNITURE_MODEL, started)
