@@ -23,14 +23,18 @@ import {
   setHooksEnabled,
 } from './configPersistence.js';
 import {
+  DEFAULT_GODOT_SCENE,
   DEFAULT_ROOT_CLIENT,
   GODOT_EXPORT_DIR,
+  GODOT_SCENE_ENV,
+  GODOT_SCENES,
   MAX_PORT,
   MIN_PORT,
   OFFICE_CLIENTS,
   ROOT_CLIENT_ENV,
 } from './constants.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
+import type { GodotScene } from './godotLaunchPage.js';
 import type { OfficeClient } from './httpServer.js';
 import type { HookModule } from './providers/index.js';
 import {
@@ -127,7 +131,8 @@ Options:
 
 Environment:
   ${ROOT_CLIENT_ENV}      Client the root route serves: ${OFFICE_CLIENTS.join(' or ')} (default: ${DEFAULT_ROOT_CLIENT}).
-                        Each client stays on its own route: /pixi/, and /godot/ once exported`);
+                        Each client stays on its own route: /pixi/, and /godot/ once exported
+  ${GODOT_SCENE_ENV} Scene the Godot export launches into: ${GODOT_SCENES.join(' or ')} (default: ${DEFAULT_GODOT_SCENE})`);
       process.exit(0);
     }
   }
@@ -144,6 +149,18 @@ export function parseRootClient(raw: string | undefined): OfficeClient {
     );
   }
   return client;
+}
+
+/** The scene the Godot export launches into, read from GODOT_SCENE_ENV. Unset or empty means the default. */
+export function parseGodotScene(raw: string | undefined): GodotScene {
+  if (raw === undefined || raw === '') return DEFAULT_GODOT_SCENE;
+  const scene = GODOT_SCENES.find((id) => id === raw);
+  if (scene === undefined) {
+    throw new CliArgsError(
+      `Invalid ${GODOT_SCENE_ENV} "${raw}": must be one of ${GODOT_SCENES.join(', ')}.`,
+    );
+  }
+  return scene;
 }
 
 /** Run a parser, turning its CliArgsError into the process's exit code. */
@@ -281,6 +298,7 @@ async function main(): Promise<void> {
   }
 
   const rootClient = parseOrExit(() => parseRootClient(process.env[ROOT_CLIENT_ENV]));
+  const godotScene = parseOrExit(() => parseGodotScene(process.env[GODOT_SCENE_ENV]));
 
   // dist/ contains the CLI bundle and the assets/ + webview/ directories, and godot/ once `npm run godot:export` ran
   const distRoot = __dirname;
@@ -362,6 +380,7 @@ async function main(): Promise<void> {
       pixiDir,
       godotDir,
       rootClient,
+      godotScene,
       assetCache,
       onSetHooksEnabled,
     });
@@ -396,6 +415,11 @@ async function main(): Promise<void> {
     console.log(
       `[Terrarium] The root route serves the ${rootClient} client (${ROOT_CLIENT_ENV} selects it)`,
     );
+    if (godotScene !== DEFAULT_GODOT_SCENE) {
+      console.log(
+        `[Terrarium] The Godot export launches the ${godotScene} scene (${GODOT_SCENE_ENV} selects it)`,
+      );
+    }
     console.log(
       `\n  Terrarium server running at http://${displayHost}:${config.port}/?token=${config.token}\n`,
     );

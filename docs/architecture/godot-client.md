@@ -1,6 +1,6 @@
 # Godot client
 
-The Godot client is the office renderer that replaces the Pixi one at cutover. Until then it is a second, independent web build served by the same server: the Godot export lives under `/godot/`, the current client under `/pixi/`, and `TERRARIUM_CLIENT` picks the one `/` serves, the current client unless it says `godot` (see [Cutover](#cutover)). Today it draws the first floor's office (floor, carpets, walls and furniture) with the current client's camera rules, and every agent of that floor as a character faced, animated and seated from the office manifest, live from the server's `/ws`, with the status badges, speech bubbles, labels and quota jars the current client draws over the office.
+The Godot client is the office renderer that replaces the Pixi one at cutover. Until then it is a second, independent web build served by the same server: the Godot export lives under `/godot/`, the current client under `/pixi/`, and `TERRARIUM_CLIENT` picks the one `/` serves, the current client unless it says `godot` (see [Cutover](#cutover)). Today it draws the first floor's office (floor, carpets, walls and furniture) with the current client's camera rules, and every agent of that floor as a character faced, animated and seated from the office manifest, live from the server's `/ws`, with the status badges, speech bubbles, labels and quota jars the current client draws over the office. The export also holds a 3D scene, launched only when asked for, which [godot-3d.md](godot-3d.md) describes. Everything below is the 2D scene, the default.
 
 ## Layout
 
@@ -9,7 +9,8 @@ godot/                       Godot 4 project (open this directory in the editor)
   project.godot              Rendering settings (below)
   export_presets.cfg         The one "Web" preset: single-threaded, no GDExtension, no PWA
   icon.png, icon.png.import  The tab icon (a copy of the repo's icon.png) and its import settings, uid included
-  scenes/office.tscn         Main scene: Office (root) → OfficeMap, Camera, Feed, Assets
+  scenes/launch.tscn         Main scene: runs office.tscn unless the launch arguments name another scene (see godot-3d.md)
+  scenes/office.tscn         The 2D office: Office (root) → OfficeMap, Camera, Feed, Assets
   scripts/office.gd          Loads manifest, layout and sheets, builds the map, starts the cast and the live state, marks the first frame, publishes the view
   scripts/office_feed.gd     The transport to /ws, held open: webviewReady each time it opens, reopened with backoff, the first layout
   scripts/office_assets.gd   The office manifest, sprite sheets and overlay sprites, from /assets/, and the pixel font, from /fonts/
@@ -166,6 +167,8 @@ Whatever the switch says, each client keeps its own route: `/godot/` once export
 Rollback is the same switch: restart the server without it. Nothing is rebuilt or swapped, since both clients are already in `dist/`.
 
 The switch is ready before the client is. A browser on another machine over plain HTTP cannot run the export (see [Budget](#budget)), and the Docker image does not ship it, so `godot` fits a browser on the server's own machine or behind HTTPS until both change.
+
+A second, independent switch, `TERRARIUM_GODOT_SCENE`, picks the scene the export runs wherever it is served, the 2D office unless it says `office3d` (see [godot-3d.md](godot-3d.md#launching-it)).
 
 ## Budget
 

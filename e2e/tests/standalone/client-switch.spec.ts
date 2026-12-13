@@ -176,6 +176,59 @@ test.describe('Client switch', () => {
     }
   });
 
+  test('TERRARIUM_GODOT_SCENE=office3d launches the export into the 3D scene on /godot/ and at /, the Pixi client untouched @area:client-switch', async ({
+    page,
+  }) => {
+    const staged = stageRoot({ withGodotExport: true });
+    const standalone = await launchStandalone(page, {
+      homeDir: staged.homeDir,
+      workspaceDir: staged.workspaceDir,
+      distDir: staged.distDir,
+      rootClient: 'godot',
+      godotScene: 'office3d',
+      openPath: '/pixi/',
+    });
+    try {
+      const launched = GODOT_EXPORT_STAND_IN.replace(
+        '"args":[]',
+        '"args":["--","--scene=office3d"]',
+      );
+      const godot = await page.request.get(`${standalone.hostUrl}/godot/`, {
+        headers: { 'accept-encoding': 'br' },
+      });
+      expect(godot.status()).toBe(200);
+      expect(godot.headers()['content-encoding']).toBe('br');
+      expect(await godot.text()).toBe(launched);
+      expect(await fetchText(page, `${standalone.hostUrl}/`)).toBe(launched);
+
+      await showToolActivity(standalone, 'client-switch-godot-scene', 'godot-scene.ts');
+      await expectOverlayVisible(page, 'Reading godot-scene.ts');
+    } finally {
+      await standalone.cleanup();
+      fs.rmSync(staged.root, { recursive: true, force: true });
+    }
+  });
+
+  test('an unknown TERRARIUM_GODOT_SCENE value stops the CLI before it serves anything @area:client-switch', async () => {
+    const staged = stageRoot({ withGodotExport: true });
+    try {
+      fs.mkdirSync(staged.homeDir, { recursive: true });
+      const exit = await runCliUntilExit({
+        distDir: staged.distDir,
+        homeDir: staged.homeDir,
+        godotScene: 'grid_proof3d',
+      });
+
+      expect(exit.code).toBe(1);
+      expect(exit.output).toContain(
+        '[Terrarium] Invalid TERRARIUM_GODOT_SCENE "grid_proof3d": must be one of office, office3d.',
+      );
+      expect(exit.output).not.toContain('Terrarium server running at');
+    } finally {
+      fs.rmSync(staged.root, { recursive: true, force: true });
+    }
+  });
+
   test.describe('before consent', () => {
     test.use({ seedHooksConsent: false });
 

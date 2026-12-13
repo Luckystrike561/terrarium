@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as zlib from 'zlib';
 
 import { AgentStateStore } from '../src/agentStateStore.js';
+import type { GodotScene } from '../src/godotLaunchPage.js';
 import type { HttpServerHandle, OfficeClient } from '../src/httpServer.js';
 import { createHttpServer } from '../src/httpServer.js';
 
@@ -12,6 +13,10 @@ const PIXI_INDEX = '<!doctype html><title>pixi client</title>';
 const PIXI_BUNDLE = 'console.log("pixi client");';
 const OFFICE_MANIFEST = '{"schemaVersion":1}';
 const GODOT_INDEX = '<!doctype html><title>godot client</title>';
+const GODOT_LAUNCH_INDEX =
+  '<!doctype html><script>const GODOT_CONFIG = {"args":[],"executable":"index"};</script>';
+const GODOT_3D_INDEX =
+  '<!doctype html><script>const GODOT_CONFIG = {"args":["--","--scene=office3d"],"executable":"index"};</script>';
 const WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 
 let tmpDir: string;
@@ -27,7 +32,7 @@ function writeWithCompressed(dir: string, file: string, content: Buffer | string
 }
 
 async function start(
-  options: { exportDir?: string; rootClient?: OfficeClient } = {},
+  options: { exportDir?: string; rootClient?: OfficeClient; godotScene?: GodotScene } = {},
 ): Promise<HttpServerHandle> {
   handle = await createHttpServer({
     token: 'test-token',
@@ -35,6 +40,7 @@ async function start(
     pixiDir,
     godotDir: options.exportDir ?? godotDir,
     rootClient: options.rootClient,
+    godotScene: options.godotScene,
   });
   return handle;
 }
@@ -207,5 +213,81 @@ describe('Root route', () => {
         start({ rootClient: 'godot', exportDir: path.join(tmpDir, 'never-exported') }),
       ).rejects.toThrow(/Godot client.*never-exported/);
     });
+  });
+});
+
+describe('Godot launch scene', () => {
+  beforeEach(() => {
+    writeWithCompressed(godotDir, 'index.html', GODOT_LAUNCH_INDEX);
+  });
+
+  it('serves the page as exported for the default scene', async () => {
+    const { app } = await start({ godotScene: 'office' });
+
+    const page = await app.inject({ url: '/godot/', headers: { 'accept-encoding': 'br' } });
+    expect(page.headers['content-encoding']).toBe('br');
+    expect(zlib.brotliDecompressSync(page.rawPayload).toString()).toBe(GODOT_LAUNCH_INDEX);
+  });
+
+  it('launches the engine into the scene asked for, compressed as the request accepts', async () => {
+    const { app } = await start({ godotScene: 'office3d' });
+
+    const brotli = await app.inject({ url: '/godot/', headers: { 'accept-encoding': 'gzip, br' } });
+    expect(brotli.statusCode).toBe(200);
+    expect(brotli.headers['content-type']).toBe('text/html; charset=utf-8');
+    expect(brotli.headers['content-encoding']).toBe('br');
+    expect(brotli.headers['vary']).toBe('accept-encoding');
+    expect(zlib.brotliDecompressSync(brotli.rawPayload).toString()).toBe(GODOT_3D_INDEX);
+
+    const gzip = await app.inject({
+      url: '/godot/index.html',
+      headers: { 'accept-encoding': 'br;q=0, gzip' },
+    });
+    expect(gzip.headers['content-encoding']).toBe('gzip');
+    expect(zlib.gunzipSync(gzip.rawPayload).toString()).toBe(GODOT_3D_INDEX);
+
+    const plain = await app.inject({ url: '/godot/', headers: { 'accept-encoding': 'identity' } });
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(plain.body).toBe(GODOT_3D_INDEX);
+  });
+
+  it('leaves the rest of the export as built', async () => {
+    const { app } = await start({ godotScene: 'office3d' });
+
+    const wasm = await app.inject({
+      url: '/godot/index.wasm',
+      headers: { 'accept-encoding': 'br' },
+    });
+    expect(wasm.headers['content-type']).toBe('application/wasm');
+    expect(zlib.brotliDecompressSync(wasm.rawPayload)).toEqual(WASM);
+  });
+
+  it('launches the root route into the scene too when the Godot client is the root one', async () => {
+    const { app } = await start({ godotScene: 'office3d', rootClient: 'godot' });
+
+    for (const url of ['/', '/index.html']) {
+      const page = await app.inject({ url, headers: { 'accept-encoding': 'identity' } });
+      expect(page.body).toBe(GODOT_3D_INDEX);
+    }
+    expect((await app.inject({ url: '/pixi/' })).body).toBe(PIXI_INDEX);
+  });
+
+  it('serves a re-exported page without a restart', async () => {
+    const { app } = await start({ godotScene: 'office3d' });
+    fs.writeFileSync(
+      path.join(godotDir, 'index.html'),
+      GODOT_LAUNCH_INDEX.replace('index', 'next'),
+    );
+
+    const page = await app.inject({ url: '/godot/', headers: { 'accept-encoding': 'identity' } });
+    expect(page.body).toBe(GODOT_3D_INDEX.replace('index', 'next'));
+  });
+
+  it('refuses to start when the page sets no launch arguments to fill', async () => {
+    writeWithCompressed(godotDir, 'index.html', GODOT_INDEX);
+
+    await expect(start({ godotScene: 'office3d' })).rejects.toThrow(
+      /index\.html sets no "args":\[\] to launch the office3d scene/,
+    );
   });
 });

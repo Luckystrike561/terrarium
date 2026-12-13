@@ -13,6 +13,7 @@ import {
   SERVER_REGISTRY_PROTOCOL_VERSION,
   SERVERS_DIR,
 } from './constants.js';
+import type { GodotScene } from './godotLaunchPage.js';
 import type { OfficeClient } from './httpServer.js';
 import { createHttpServer } from './httpServer.js';
 import type { ServerConfig } from './serverConfig.js';
@@ -63,6 +64,7 @@ export class TerrariumServer {
     pixiDir?: string;
     godotDir?: string;
     rootClient?: OfficeClient;
+    godotScene?: GodotScene;
     assetCache?: AssetCache;
     onSetHooksEnabled?: SetHooksEnabledSideEffect;
   }): Promise<ServerConfig> {
@@ -94,6 +96,7 @@ export class TerrariumServer {
       pixiDir: options?.pixiDir,
       godotDir: options?.godotDir,
       rootClient: options?.rootClient,
+      godotScene: options?.godotScene,
       assetCache: options?.assetCache,
       onHookEvent: (providerId, event) => this.callback?.(providerId, event),
       onSetHooksEnabled: options?.onSetHooksEnabled,

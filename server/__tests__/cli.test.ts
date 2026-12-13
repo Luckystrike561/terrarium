@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
 
-import { CliArgsError, parseArgs, parseRootClient } from '../src/cli.js';
+import { CliArgsError, parseArgs, parseGodotScene, parseRootClient } from '../src/cli.js';
 import { CLAUDE_HOOK_EVENTS } from '../src/providers/claude/constants.js';
 
 const CLI_BUNDLE = path.join(__dirname, '../../dist/cli.js');
@@ -166,6 +166,23 @@ describe('parseRootClient', () => {
   it('rejects any other value, naming it', () => {
     expect(() => parseRootClient('Godot')).toThrow(CliArgsError);
     expect(() => parseRootClient('classic')).toThrow(/"classic"/);
+  });
+});
+
+describe('parseGodotScene', () => {
+  it('launches the 2D office when the variable is unset or empty', () => {
+    expect(parseGodotScene(undefined)).toBe('office');
+    expect(parseGodotScene('')).toBe('office');
+  });
+
+  it('accepts either scene by name', () => {
+    expect(parseGodotScene('office3d')).toBe('office3d');
+    expect(parseGodotScene('office')).toBe('office');
+  });
+
+  it('rejects any other value, naming it, the proof scene included', () => {
+    expect(() => parseGodotScene('3d')).toThrow(CliArgsError);
+    expect(() => parseGodotScene('grid_proof3d')).toThrow(/"grid_proof3d"/);
   });
 });
 

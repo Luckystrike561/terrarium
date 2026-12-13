@@ -11,9 +11,11 @@ const CLI_EXIT_TIMEOUT_MS = 30_000;
 
 /**
  * Stands in for `dist/godot/index.html`: e2e never builds the real export, so
- * this proves which build a route serves, not that the Godot client draws.
+ * this proves which build a route serves and what it launches the engine
+ * with, not that the Godot client draws.
  */
-export const GODOT_EXPORT_STAND_IN = '<!doctype html><title>Godot export stand-in</title>';
+export const GODOT_EXPORT_STAND_IN =
+  '<!doctype html><title>Godot export stand-in</title><script>const GODOT_CONFIG = {"args":[]};</script>';
 
 /**
  * Copy the repo's build into `<root>/dist`, the layout `dist/cli.js` resolves
@@ -55,14 +57,19 @@ export interface CliExit {
 export function runCliUntilExit(args: {
   distDir: string;
   homeDir: string;
-  rootClient: string;
+  rootClient?: string;
+  godotScene?: string;
 }): Promise<CliExit> {
   const child = spawn(
     process.execPath,
     [path.join(args.distDir, 'cli.js'), '--host', '127.0.0.1'],
     {
       cwd: args.homeDir,
-      env: { ...applyMockHomeEnv(process.env, args.homeDir), TERRARIUM_CLIENT: args.rootClient },
+      env: {
+        ...applyMockHomeEnv(process.env, args.homeDir),
+        TERRARIUM_CLIENT: args.rootClient,
+        TERRARIUM_GODOT_SCENE: args.godotScene,
+      },
       stdio: 'pipe',
     },
   );

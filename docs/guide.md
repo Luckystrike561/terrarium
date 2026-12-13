@@ -123,6 +123,12 @@ TERRARIUM_CLIENT=godot node dist/cli.js --provider herdr,omp
 
 The Godot client runs only in a secure context: open it on `127.0.0.1` or `localhost`, or over HTTPS. A browser on another machine reaching the server over plain HTTP stops at a secure-context error, so use `/pixi/` there. The Docker image does not include the Godot export yet, so it serves the Pixi client only.
 
+The Godot export also holds a 3D office, still a foundation: the room, one desk and one worker walking about, with no live agents yet. `TERRARIUM_GODOT_SCENE=office3d` makes the Godot client open in it, on `/godot/` and on `/` when `TERRARIUM_CLIENT=godot`. Unset or `office`, it opens in the 2D office as before, and any other value is refused at startup. See [the 3D scene](architecture/godot-3d.md).
+
+```bash
+TERRARIUM_GODOT_SCENE=office3d node dist/cli.js --provider herdr,omp
+```
+
 ### The token in the URL
 
 Anyone who can reach the server can watch the office. Changing hook installation and adding, editing or removing connections is allowed only for a browser that opened the URL with its `?token=`. Treat that URL as a secret: it works from anywhere the server is reachable, and it lands in browser history and the server's request log.
