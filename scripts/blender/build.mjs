@@ -25,6 +25,7 @@ const LOOKS_FILE = path.join(MODELS_DIR, 'characters', 'looks.json');
 const MANIFEST = path.join(REPO_ROOT, 'webview-ui', 'public', 'assets', 'office-manifest.json');
 const OFFICE_MODELS = path.join(import.meta.dirname, 'office_models.py');
 const SAVE_SCENES = path.join(import.meta.dirname, 'save_scenes.gd');
+const MODEL_EXTENSION = '.glb';
 const SCENE_EXTENSION = '.scn';
 const BLENDER = process.env.BLENDER || 'blender';
 const BLENDER_SERIES = /^Blender 4\.5\./m;
@@ -77,11 +78,11 @@ function runBlender(modelsDir) {
   );
 }
 
-/** Every scene under `dir`, as paths relative to it. */
-function scenes(dir) {
+/** Every file under `dir` ending in `extension`, as paths relative to it. */
+function filesEndingIn(dir, extension) {
   return fs
     .readdirSync(dir, { recursive: true })
-    .filter((file) => file.endsWith(SCENE_EXTENSION))
+    .filter((file) => file.endsWith(extension))
     .sort();
 }
 
@@ -107,8 +108,12 @@ async function buildModels() {
       ['--headless', '--path', workDir, '--script', `res://${path.basename(SAVE_SCENES)}`],
       { stdio: 'inherit' },
     );
-    const built = scenes(workModels);
-    for (const stale of scenes(MODELS_DIR).filter((file) => !built.includes(file))) {
+    const built = filesEndingIn(workModels, MODEL_EXTENSION).map(
+      (file) => file.slice(0, -MODEL_EXTENSION.length) + SCENE_EXTENSION,
+    );
+    for (const stale of filesEndingIn(MODELS_DIR, SCENE_EXTENSION).filter(
+      (file) => !built.includes(file),
+    )) {
       fs.rmSync(path.join(MODELS_DIR, stale));
       log(`removed ${stale}`);
     }

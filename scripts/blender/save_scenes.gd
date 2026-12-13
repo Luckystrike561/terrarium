@@ -2,9 +2,9 @@ extends SceneTree
 
 ## Run by npm run models:build in an imported copy of the Godot project:
 ## saves every model imported from a .glb under res://models as a scene
-## beside it, keeping the uid of the scene it replaces. Godot names an
-## imported scene's sub-resources at random on every import, so the scenes
-## are saved and committed once and every export packs the same bytes.
+## beside it. Godot names an imported scene's sub-resources at random on
+## every import, so the scenes are saved and committed once and every export
+## packs the same bytes.
 
 const MODELS_DIR := "res://models"
 const MODEL_EXTENSION := "glb"
@@ -34,12 +34,9 @@ static func _save(model: String) -> bool:
 		printerr("[models:build] %s did not import as a scene" % model)
 		return false
 	var path := "%s.%s" % [model.get_basename(), SCENE_EXTENSION]
-	var uid := ResourceLoader.get_resource_uid(path) if FileAccess.file_exists(path) else ResourceUID.INVALID_ID
 	var error := ResourceSaver.save(scene, path, ResourceSaver.FLAG_COMPRESS)
 	if error != OK:
 		printerr("[models:build] saving %s: %s" % [path, error_string(error)])
 		return false
-	if uid != ResourceUID.INVALID_ID:
-		ResourceSaver.set_uid(path, uid)
 	print("[models:build] wrote %s" % path)
 	return true
