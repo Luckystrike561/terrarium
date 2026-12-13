@@ -24,6 +24,13 @@ const RETRY_MAX_SEC := 4.0
 ## After a stall this long the transport is reopened, so the server sends the
 ## whole office again.
 const STALL_RESYNC_MSEC := 10000
+## The sprite messages of the handshake, which neither office reads: it draws
+## from the office manifest's sheets instead. Parsing their MB of hex held the
+## layout back, so a frame starting with one of these types, the key the
+## server writes first, is dropped unparsed.
+const UNREAD_TYPES: Array[String] = [
+	"characterSpritesLoaded", "petSpritesLoaded", "floorTilesLoaded",
+	"wallTilesLoaded", "carpetTilesLoaded", "furnitureAssetsLoaded"]
 
 ## Null while waiting to reopen.
 var _peer: WebSocketPeer
@@ -36,9 +43,13 @@ var _retry_delay_sec := RETRY_MIN_SEC
 var _has_layout := false
 ## When the peer was last polled, or -1 before the first poll since it opened.
 var _last_poll_msec := -1
+## How a frame of each UNREAD_TYPES type starts.
+var _unread_starts: Array[PackedByteArray] = []
 
 
 func _ready() -> void:
+	for type in UNREAD_TYPES:
+		_unread_starts.append(JSON.stringify({"type": type}).trim_suffix("}").to_utf8_buffer())
 	_open()
 
 
@@ -60,7 +71,11 @@ func _process(_delta: float) -> void:
 				_peer.send_text(JSON.stringify({"type": "webviewReady"}))
 			while _peer.get_available_packet_count() > 0:
 				var packet := _peer.get_packet()
-				if _peer.was_string_packet():
+				if not _peer.was_string_packet():
+					continue
+				if _is_unread(packet):
+					_delivered = true
+				else:
 					_receive(packet.get_string_from_utf8())
 		WebSocketPeer.STATE_CLOSED:
 			print("[Godot] /ws closed: %d %s" % [_peer.get_close_code(), _peer.get_close_reason()])
@@ -88,6 +103,13 @@ func _retry() -> void:
 	print("[Godot] reopening /ws in %.2f s" % _retry_delay_sec)
 	get_tree().create_timer(_retry_delay_sec).timeout.connect(_open)
 	_retry_delay_sec = minf(_retry_delay_sec * 2, RETRY_MAX_SEC)
+
+
+func _is_unread(packet: PackedByteArray) -> bool:
+	for start in _unread_starts:
+		if packet.slice(0, start.size()) == start:
+			return true
+	return false
 
 
 func _receive(text: String) -> void:
