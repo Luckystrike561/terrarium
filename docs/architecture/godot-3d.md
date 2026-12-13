@@ -154,9 +154,9 @@ Blender 4.5 LTS (measured with 4.5.17, its bundled Python 3.11) runs headless, f
 
 | Measured                                  | Value                                              |
 | ----------------------------------------- | -------------------------------------------------- |
-| Whole `build.py` run, wall clock          | 2.2 s (desk 0.4 s, character 0.4 s, room 0.8 s)    |
-| Occlusion bakes                           | 0.03 s desk, 0.05 s character, 0.22 s room         |
-| `.glb` sizes                              | 18 936 B desk, 194 484 B character, 540 060 B room |
+| Whole `build.py` run, wall clock          | 2.2 s (desk 0.4 s, character 0.4 s, room 0.6 s)    |
+| Occlusion bakes                           | 0.03 to 0.2 s each                                 |
+| `.glb` sizes                              | 18 968 B desk, 194 484 B character, 540 668 B room |
 | Read and built at run time, in the export | about 2 ms desk, 20 to 25 ms character, 40 ms room |
 | Office on screen, loopback, unthrottled   | 1.9 s                                              |
 | Triangles                                 | 268 desk, 1 128 character, 14 976 room             |
