@@ -126,7 +126,7 @@ Sized from the manifest's `DESK`: its `front` footprint (2 × 1 tiles, inset 0.0
 
 ## The character
 
-A worker about 6.5 heads tall (1.65 units, 32 px at zoom 1, from the soles to the top of the skull), from bevelled boxes, prisms and pyramids, in `char_0.png`'s palette: skin `#f7c79c`, shirt `#49b3a6`, collar `#ffffff`, tie `#2a4b45`, trousers `#4a5a78`, shoes `#55311c`, hair `#8a5532`, eyes `#2a1d17`. 1 128 triangles.
+A worker about 6.5 heads tall (6.2 heads, 1.65 units or 32 px at zoom 1, to the top of the skull, 6.6 to the tips of the hair), from bevelled boxes, prisms and pyramids, in `char_0.png`'s palette: skin `#f7c79c`, shirt `#49b3a6`, collar `#ffffff`, tie `#2a4b45`, trousers `#4a5a78`, shoes `#55311c`, hair `#8a5532`, eyes `#2a1e1a`. 1 128 triangles.
 
 - **Rig.** A 12-bone skeleton (root, hips, spine, head, and each side's upper arm, forearm, thigh and shin) and one skinned mesh. Every part follows exactly one bone with full weight, so nothing stretches.
 - **Clips.** `walk` lasts 0.6 s, the 2D walk's four frames of 0.15 s, and `idle` 2 s, the 2D idle's two frames of 1 s. Both are keyed on every frame at 40 fps from periodic functions of the cycle's phase, so the last frame equals the first and the loop has no seam. The walk swings the legs ±26° with the swinging knee bent up to 38° and the arms ±22°, drops the hips just enough to keep the leading heel on the floor, and twists and leans a little. The idle breathes and nods. Neither moves nor turns the root.

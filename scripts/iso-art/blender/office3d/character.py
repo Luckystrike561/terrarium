@@ -22,7 +22,7 @@ TIE = "#2a4b45"
 TROUSERS = "#4a5a78"
 SHOES = "#55311c"
 HAIR = "#8a5532"
-EYES = "#2a1d17"
+EYES = "#2a1e1a"
 
 BODY_SCALE = 0.95
 HIP_HEIGHT = 0.84
