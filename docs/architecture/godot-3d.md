@@ -1,12 +1,12 @@
 # Godot client: the 3D scene
 
-The Godot export holds a second office scene, in 3D, next to the pixel-art one: low-poly models authored in Blender, flat colours, ambient occlusion and the sun's shadow baked into the models, an orthographic camera on the same 32 × 16 grid. It shows the bundled default layout (22 × 16, revision 3) as a diorama: the floor and its carpets, the two back walls and the glass partitions, every one of its 92 furniture placements generated from the office manifest, a worker seated on each of its 33 seats and one more walking an octagon of free floor. It reads no live state: no layout from `/ws`, no agents.
+The Godot export holds a second office scene, in 3D, next to the pixel-art one, drawn in direction B ([style-b.md](style-b.md)): low-poly hard-surface models generated in Blender from the office manifest, flat matte colours, soft contact occlusion baked into the models, an orthographic camera on the same 32 × 16 grid. It shows the bundled default layout (22 × 16, revision 3) as a diorama: the walnut floor and its rugs, the two back walls cut away and the glass partitions, every one of its 92 furniture placements generated from the office manifest, a worker typing on each of its 33 seats (at a PC, at a laptop on the table or with a laptop on the lap) and one more walking an octagon of free floor. It reads no live state: no layout from `/ws`, no agents.
 
-The 2D scene stays the default. The export starts in it unless told otherwise, and `npm run godot:check` checks it unchanged.
+The 2D scene stays the default. The export starts in it unless told otherwise, `npm run godot:check` checks it unchanged, and it never downloads the 3D models: the export keeps them beside its pack, and only a 3D scene fetches them.
 
-![The 3D office in the web export at its fitted view](img/office3d-m2.png)
+![The 3D office in the web export at its fitted view](img/office3d.png)
 
-The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken by `npm run godot:office3d`: the fitted view, zoom 1, so 1 tile is a 32 × 16 diamond in the 640 × 360 frame, shown at twice its size. The whole diorama is in the frame, 16 px from its left and right edges and 6 and 5 px from its top and bottom.
+The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken by `npm run godot:office3d`: the fitted view, zoom 1, so 1 tile is a 32 × 16 diamond in the 640 × 360 frame, shown at twice its size. The whole diorama is in the frame, 29.6 px from its left and right edges and 12.6 and 13.1 px from its top and bottom. [style-b.md](style-b.md) has the same view drawn at 1920 × 1080 with 4× MSAA.
 
 ## Launching it
 
@@ -29,31 +29,30 @@ godot/
   scenes/scale_check3d.tscn     A desk, a monitor, a chair and a worker, measured
   scenes/catalogue3d.tscn       Every furniture item of the manifest
   scenes/grid_proof3d.tscn      The projection proof's 3 × 3 checker
-  scripts/office3d.gd           Lights the office, places it, seats a worker on every seat, walks the octagon
-  scripts/office_room_3d.gd     A room Blender generated: its shell, and every item its markers place
-  scripts/furniture_library_3d.gd  The 38 furniture models, read once, copied wherever a room places one
-  scripts/character_3d.gd       One worker: walked tile to tile in eight directions, or seated, with its contact shadow
-  scripts/office_light_3d.gd    The sun and ambient light every 3D scene shares
+  scripts/office3d.gd           Lights the office, places it, seats a typing worker on every seat, walks the octagon
+  scripts/office_room_3d.gd     A room Blender generated: its shell, every item and laptop its markers place, its seats
+  scripts/furniture_library_3d.gd  The 38 furniture models and the laptops, read once, copied wherever a room places one
+  scripts/character_3d.gd       One worker: walked tile to tile in eight directions, or seated typing, in one of its outfits
+  scripts/office_light_3d.gd    Direction B's sun, ambient light and backdrop, every 3D scene's
   scripts/office_camera_3d.gd   The orthographic camera: projection, pixel-exact aim, fit, wheel zoom
-  scripts/gltf_model.gd         Reads a .glb at run time and gives it flat Lambert materials
+  scripts/gltf_model.gd         Fetches the models in the web export, reads a .glb at run time, gives it flat Lambert materials
+  scripts/scene_capture_3d.gd   Saves a desktop run's render (`--capture=<png>`)
   scripts/scene_stats_3d.gd     Triangles, mesh bounds and frame bounds, for the check
   scripts/scale_check3d.gd, catalogue3d.gd, grid_proof3d.gd
-  models/furniture.glb, character.glb, room.glb, scale.glb, catalogue.glb   Exported by Blender, shipped as they are (importer "keep")
+  models/furniture.glb, character.glb, room.glb, scale.glb, catalogue.glb   Exported by Blender, outside the pack (importer "keep")
 scripts/iso-art/blender/
-  build.py                      Builds every model, bakes its light, saves the sources and exports the .glb
+  build.py                      Builds every model, bakes its occlusion, proves the sitters' contacts, exports the .glb
   export.py                     Exports an open .blend with the shared glTF settings
   office3d/                     The models in code:
-    units.py                    One tile is one metre, and the line that turns manifest heights into metres
+    units.py, ergonomics.py     One tile is one metre, the height line, and the desk, seat, keyboard and laptop numbers
     manifest.py, layout.py      What the models are built from
-    archetypes/                 The 32 hand-modelled families the 38 furniture items are built by
-    furniture.py                Every manifest item built by its archetype, its occlusion baked
-    placements.py, markers.py   Where a layout puts items, seats and the walker, as glTF empties
-    room.py, walls.py, glass.py The shell: lightmapped floor and walls, slab and trim, skirting, partitions
-    lighting.py, occlusion.py   The sun, lightmap and vertex-colour bakes
-    contact_shadow.py           A standing worker's baked contact shadow
-    showcase.py                 The scale check's and the catalogue's layouts
-    overlaps.py                 Refuses a shell whose parts overlap
-    character.py, character_motion.py, meshes.py, materials.py, palette.py, colorize.py, gltf.py, grid_parts.py
+    archetypes/, props.py       The 34 hand-modelled families the 38 furniture items are built by, the laptops
+    furniture.py                Every manifest item built by its archetype, and the laptops, their occlusion baked
+    placements.py, sitters.py, markers.py   Where a layout puts items, seats, sitters and laptops and the walker, as glTF empties
+    shell.py, overlaps.py       The cutaway shell, and the check that no two of its parts overlap
+    contact_proof.py            Every sitter's hands on its keys and soles on its floor, on every frame
+    figure.py, figure_motion.py, rig.py, seated_pose.py   The 6.5-head figure, its clips and its solved seated poses
+    occlusion.py, meshes.py, materials.py, palette.py, gltf.py
   sources/character.blend, furniture.blend
 scripts/godot/
   office3d.ts                   npm run godot:office3d: the proof, the checks, the screenshots and the budget
@@ -82,7 +81,7 @@ server/src/godotLaunchPage.ts   The page with its launch arguments filled in, an
 
 A unit square seen from elevation _e_ is sin _e_ times as tall as it is wide on screen, so a 2:1 diamond needs sin _e_ = ½: 30°. 26.565° (atan ½) is the slope of the diamond's edges on screen, not the elevation, and draws a tile 32 × 14.3.
 
-On load the camera takes the largest whole zoom at which every corner of every mesh's bounds fits the frame, centred, as the 2D camera fits the office. The default layout is 608 × 349 px at zoom 1 (its 22 + 16 tiles across, its 1.99 m walls and 0.3 m slab up and down), so it fits only at zoom 1. A wheel gesture zooms one step around the cursor, gestures being wheel events less than 150 ms apart as in the 2D scene. There is no pan yet.
+On load the camera takes the largest whole zoom at which every corner of every mesh's bounds fits the frame, centred, as the 2D camera fits the office. The default layout is 581 × 334 px at zoom 1 (its 22 + 16 tiles across less the walls' backs, its 1.99 m walls and 0.25 m slab up and down), so it fits only at zoom 1. A wheel gesture zooms one step around the cursor, gestures being wheel events less than 150 ms apart as in the 2D scene. There is no pan yet.
 
 ## Projection proof
 
@@ -118,25 +117,25 @@ The manifest's heights are the 2D art's, in screen px, and the art is a cartoon:
 | Large plant                                  |  42 |  2.078 |
 | Tall bookcase                                |  45 |  2.213 |
 
-A surface item's `heightZ` includes the desk top the 2D art draws it on (the `DESK`'s 12 px), so its own height is the line's slope times the difference: a monitor 0.673 m from the foot of its stand to its top, standing on whatever is under it (0.732 m on a desk, 0.956 m on the kitchen counter). The worker is not in the manifest: it stands 1.74 m to the tips of its hair, 1.65 m to its crown.
+A surface item's `heightZ` includes the desk top the 2D art draws it on (the `DESK`'s 12 px), so its own height is the line's slope times the difference: a monitor 0.673 m from the foot of its stand to its top, standing on whatever is under it (0.732 m on a desk, 0.956 m on the kitchen counter). The worker is not in the manifest: it stands 1.74 m to the top of its hair, the 6.5-head figure of [style-b.md](style-b.md#cast). The partitions stand the full wall height, not `glassHeight` (style-b.md).
 
 ![A worker beside a desk with its monitor and a task chair, every height measured from the meshes and labelled, a measuring rod banded every 10 cm beside them](img/office3d-scale.png)
 
-The scale check scene (`scale_check3d`) stands a worker beside the scale layout Blender builds from the manifest (a `DESK` with a `PC` on it, on and lit, and a `CUSHIONED_CHAIR`, on a patch of office floor) and measures the meshes as the export draws them: the top of the worker's bounds, the desk's bounds, the top of the monitor's bounds, and the chair's seat where a plumb line dropped through the chair's centre first meets one of its triangles. The labels in the screenshot are those measurements, drawn by the scene, and `npm run godot:office3d` fails if one falls outside its range:
+The scale check scene (`scale_check3d`) stands a worker beside the scale layout Blender builds from the manifest (a `DESK` with a `PC` on it, on and lit, and a `CUSHIONED_CHAIR`, on a patch of office floor) and measures the meshes as the export draws them: the top of the worker's bounds, the desk's bounds, the top of the monitor's bounds, and the chair's seat where a plumb line dropped through its seat point (the chair's centre drawn `seat_pull_m` toward its desk, as its extras say) first meets one of its triangles. The labels in the screenshot are those measurements, drawn by the scene, and `npm run godot:office3d` fails if one falls outside its range:
 
-| Measured in the export    | Target       | Measured   |
-| ------------------------- | ------------ | ---------- |
-| Worker                    | about 1.7 m  | **1.74 m** |
-| Desk width                | 1.2 to 1.6 m | **1.60 m** |
-| Desk height               | about 0.75 m | **0.73 m** |
-| Chair seat                | 0.45 m       | **0.46 m** |
-| Monitor top off the floor | about 1.4 m  | **1.41 m** |
+| Measured in the export    | Target                         | Measured   |
+| ------------------------- | ------------------------------ | ---------- |
+| Worker                    | about 1.7 m                    | **1.74 m** |
+| Desk width                | its two tiles less 2 cm an end | **1.96 m** |
+| Desk height               | about 0.75 m                   | **0.73 m** |
+| Chair seat                | 0.45 m                         | **0.46 m** |
+| Monitor top off the floor | about 1.4 m                    | **1.41 m** |
 
-The check's ranges are 1.6 to 1.8 m, 1.2 to 1.6 m, 0.70 to 0.80 m, 0.42 to 0.48 m and 1.3 to 1.5 m. The desk is the two-seat `DESK` of two tiles: a desk leaves 0.2 m of its footprint clear at each end, so it is 1.6 m long, centred on its footprint.
+The check's ranges are 1.6 to 1.8 m, 1.9 to 2.0 m, 0.70 to 0.80 m, 0.42 to 0.48 m and 1.3 to 1.5 m. The desk is the two-seat `DESK` of two tiles: direction B's desks fill their footprints but 2 cm at each end, so desks placed end to end read as one run.
 
 ## Furniture from the manifest
 
-`build.py`'s `furniture` stage builds every item of `assets/office-manifest.json` from the manifest alone. An archetype is a family modelled by hand in code (a desk, a swivel chair, a potted bush), and the item it builds is sized and set up by the item's manifest entry:
+`build.py`'s `furniture` stage builds every item of `assets/office-manifest.json` from the manifest alone. An archetype is a family modelled by hand in code (a desk, a swivel chair, a potted snake plant), in direction B's grammar ([style-b.md](style-b.md)), and the item it builds is sized and set up by the item's manifest entry:
 
 | Manifest field    | What it sets                                                                                                                                                                           |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -167,81 +166,75 @@ Every model faces -Y in Blender (the office's +row), the way its `front` variant
 | upholstered bench                          | `CUSHIONED_BENCH`                                                     |
 | wooden bench                               | `WOODEN_BENCH`                                                        |
 | stool                                      | `STOOL`                                                               |
-| bush, snake plant, tree, cactus, vase      | `PLANT`, `PLANT_2`, `LARGE_PLANT`, `CACTUS`, `POT`                    |
+| grass, snake plant, tree, cactus, vase     | `PLANT`, `PLANT_2`, `LARGE_PLANT`, `CACTUS`, `POT`                    |
 | planter                                    | `RUG_PLANT`                                                           |
 | hanging plant                              | `HANGING_PLANT`                                                       |
 | bin, mug, fridge, water cooler, floor lamp | `BIN`, `COFFEE`, `FRIDGE`, `WATER_COOLER`, `FLOOR_LAMP`               |
 | bookshelf                                  | `BOOKSHELF`, `DOUBLE_BOOKSHELF` (as many shelves as the height holds) |
 | clock                                      | `CLOCK`                                                               |
 | painting                                   | `SMALL_PAINTING`, `SMALL_PAINTING_2`, `LARGE_PAINTING`                |
-| pinboard                                   | `WHITEBOARD`, `KANBAN_BOARD` (a column of notes per tile)             |
+| whiteboard                                 | `WHITEBOARD`                                                          |
+| kanban board                               | `KANBAN_BOARD` (a column of notes per tile)                           |
 | sign                                       | `CTO_SIGN`                                                            |
 | wall shelf                                 | `WALL_SHELF`                                                          |
 
-`ARCHETYPES` maps every item id to its archetype, and the build stops when a manifest item has none or an entry names an item the manifest lacks: a missing item is no office at all. Items sharing an archetype differ by their manifest entries (the bookshelf's shelves follow its height, the pinboard's columns its footprint), and colours that differ from one painting or bookshelf to the next are picked from the accent palette by a hash of the item's id, the same on every build.
+`ARCHETYPES` maps every item id to its archetype, and the build stops when a manifest item has none or an entry names an item the manifest lacks: a missing item is no office at all. Items sharing an archetype differ by their manifest entries (the bookshelf's shelves follow its height, the kanban board's columns its footprint), and colours that differ from one painting or bookshelf to the next are picked from the accent palette by a hash of the item's id, the same on every build.
 
-The library is exported as **one `furniture.glb`**, a root per item, rather than a file per archetype. Godot reads it with one `GLTFDocument` parse (about 100 ms) and copies a root wherever a room places the item, the copies sharing their meshes, and the items share the palette's materials across the whole library. Each root carries glTF extras (item, category, placement, footprint, height in metres, seat height, states, orientations), which Godot reads as node metadata, and each state part says its state.
+The library is exported as **one `furniture.glb`**, a root per item, rather than a file per archetype. Godot reads it with one `GLTFDocument` parse (about 100 ms) and copies a root wherever a room places the item, the copies sharing their meshes, and the items share the palette's materials across the whole library. Each root carries glTF extras (item, category, placement, footprint, height in metres, seat height, how far a chair's seat stands drawn up toward what it faces, states, orientations), which Godot reads as node metadata, and each state part says its state. Two roots are props, not manifest items: the laptop a sitter types on at a table and the one on a lap (`props.py`), each modelled round the keyboard numbers of its pose.
 
 ![Every item of the manifest once, in the catalogue scene](img/office3d-catalogue.png)
 
-The catalogue scene (`catalogue3d`) shows all 38 items: Blender builds its layout from the manifest (wall items on the two back walls, floor items a tile apart in manifest order, each surface item on the next free tile of a desk), bakes it like the office, and the check requires every item of the manifest to be placed once, draw triangles and land inside the frame.
+The catalogue scene (`catalogue3d`) shows all 38 items: Blender builds its layout from the manifest (wall items on the two back walls, floor items a tile apart in manifest order, each surface item on the next free tile of a desk), and the check requires every item of the manifest to be placed once, draw triangles and land inside the frame.
 
 ## The office from the layout
 
 `build.py`'s `room` stage reads the layout the server would serve (the highest `default-layout-<N>.json`, or `--layout <path>`), the same file the 2D client draws, and exports the shell with an empty for everything the layout puts somewhere, its glTF extras saying what:
 
-- **`Place-<uid>`**, one per furniture placement (92 in the default layout), at the point the item's model goes and turned to its variant's orientation, carrying uid, frame, item, orientation, state, col and row. `OfficeRoom3D` copies the item's model from the library there, showing the placement's state.
-- **`Seat-<id>`**, one per seat (33), at the seat point and turned to the sitter's facing. The seats follow the current client's rule: one on every footprint tile of every item the manifest gives a seat height, named after the item's uid (uid, then uid:1, uid:2…), facing the item's orientation, else the first neighbouring desk tile (up, down, left, right), else down. `office3d.gd` seats a worker on each, playing `sit`, each in one of six shirts in turn so a full office is not one worker cloned.
+- **`Place-<uid>`**, one per furniture placement (92 in the default layout), at the point the item's model goes and turned to its variant's orientation, carrying uid, frame, item, orientation, state, col and row. `OfficeRoom3D` copies the item's model from the library there, showing the placement's state, except that a PC a sitter types at is shown `on`, as the current client turns on what an agent at work faces. An item whose whole footprint is carpet stands on the rug's top, 14 mm up.
+- **`Seat-<id>`**, one per seat (33), at the sitter's root and turned to its facing, carrying the pose (`desk` or `lap`), the clip that pose types with and the keyboard's centre. The seats follow the current client's rule: one on every footprint tile of every item the manifest gives a seat height, named after the item's uid (uid, then uid:1, uid:2…), facing the item's orientation, else the first neighbouring desk tile (up, down, left, right), else down. The root is on the floor (or the rug) under the seat cushion: a drawn-up chair's tile centre moved `seat_pull_m` toward what it faces, any other seat's tile centre. `sitters.py` picks the pose ([style-b.md](style-b.md#seated-on-every-seat)), and `office3d.gd` seats a worker on each playing its clip, its phase offset by the golden ratio from the last so the room does not type in step, each worker in one of eight outfits in turn so a full office is not one worker cloned.
+- **`Prop-<id>`**, one per laptop (20), where its sitter types, carrying which laptop.
 - **`WalkStart`**, the tile a worker starts its octagon from, the octagon's leg length (`leg_tiles`) and the grid step of each leg in turn (`legs`), so the scene walks the very route the floor was checked along: the octagon of free floor (no wall, no item standing on it, no seat) nearest the first desk, its legs along each grid direction in turn, two tiles long where such an octagon fits and one tile otherwise. Its two-tile legs span 7 × 7 tiles, and no such octagon fits the free floor of the furnished default layout, so its walker's legs are one tile long.
 
-Only layout version 1, revision 3 is read: the 2D client's migrations of older layouts are not ported. The layout is read when the models are built, not at run time: a different `layout.json` needs `build.py -- --stages room --layout <path>` and a new export.
+Before it exports, the stage proves every sitter's contacts on the placed meshes (`contact_proof.py`) and stops the build if one hand misses its keys or one sole its floor by more than 0.02 mm on any frame of its clip. Only layout version 1, revision 3 is read: the 2D client's migrations of older layouts are not ported. The layout is read when the models are built, not at run time: a different `layout.json` needs `build.py -- --stages room --layout <path>` and a new export.
 
 ## Room shell
 
-- **Floor.** One quad per floor and glass tile, lightmapped at 32 texels a tile. The texture holds every tile's colour times the light the bake leaves it: the tile's floor texture colourised as the 2D client colourises it (`colorize.py` ports `colorizeSprite`, rounding included) and reduced to its mean, and the layout's carpets painted over it, their field in the carpet colour, inset 6 cm from every edge they do not share with more carpet and bordered there for 12 cm in the accent colour. Carpets are painted rather than modelled so furniture standing on one keeps the contact shadow the floor bakes. A glass partition's tile takes the colour of the floor on each side of it. The floor zones are the layout's own: the open-plan office's planks, the kitchen and lounge's tile, the meeting room's pale tile and the CTO office's dark wood are its floor textures and tile colours, the lounge's teal and the CTO's blue carpet its carpets.
-- **Edge.** The slab's faces, 0.3 m deep, under every open +row and +col floor edge, and a 5 × 4 cm charcoal trim along those edges, so the floor ends in a finished edge.
-- **Walls.** A solid wall on every wall tile open behind it (at -row or -col), the full tile and 1.99 m tall, in the layout's wall colour. Only the faces the camera can see are built (the top, every face toward +row or +col no other wall covers, a face toward -row or -col only where floor or glass is in front of it), each with its own cell of the walls' lightmap and a gutter around it. A skirting board 8 cm high, the wall's colour at 60%, runs along every face that meets floor, each stopping short of the board it meets in an inside corner.
-- **Glass partitions.** Every other wall tile, 1.54 m tall: a pane between an 8 cm base rail and a 5 cm top rail, a post at every end of a run on a tile edge. A partition runs along cols when a wall neighbours it left or right, along rows when one does above or below, and at a junction of both each run goes from one 8 cm post at the tile's centre to the neighbour it reaches, so the partitions of a T or an L meet without crossing or overlapping.
+`shell.py` builds the cutaway shell of any rectangular layout, the walls and partitions derived from the layout's wall tiles, as [style-b.md](style-b.md#geometry) draws them:
 
-`overlaps.py` checks the shell before it is baked: every part (a box or a quad, its own island of vertices) against every other, and the build stops when two share any volume. The default layout, the scale layout and the catalogue all measure **0 overlapping parts** among their edge trims, skirting, glass frames and panes.
+- **Floor and slab.** Walnut planks a tile wide and 8 mm apart, the slab's top showing through the seams, cut every 30 cm only within 35 cm of whatever stands on the floor, a wall or a partition. The slab is 25 cm deep and shows its brown edge under the open +row and +col sides.
+- **Walls.** A 15 cm mint wall on the room side of every wall tile the floor ends against at -row or -col, 1.99 m tall, cut on its room face every 25 cm in 9 bands for the occlusion, and a 10 cm lavender baseboard along it, broken where a partition meets it.
+- **Glass partitions.** Every other wall tile, full wall height: 5 cm posts on every tile edge, an 8 cm base rail, a 5 cm top rail, 12 mm panes with two white streaks each. A partition runs along cols when a wall neighbours it left or right, along rows when one does above or below, a post standing at each junction, and every floor gap in a partition's line is an open doorway.
+- **Rugs.** Each group of the layout's carpet tiles, inset 8 cm, 14 mm thick: a teal base under a cream plate 14 cm in from its edge.
+
+`overlaps.py` checks the shell before it is baked: every part (a box or a quad, its own island of vertices) against every other, and the build stops when two share any volume. The default layout, the scale layout and the catalogue all measure **0 overlapping parts** among their walls, baseboards, partition frames, panes and rugs.
 
 ## Materials and light
 
 The project renders with GL Compatibility, the only renderer the web export runs, so there is no SSAO, no Forward+ lighting and no post-process. The recipe keeps to what WebGL2 draws the same everywhere:
 
-- **Materials.** Blender writes one Principled material per colour (roughness 1, metallic 0, specular 0), which the glTF carries as a base colour. `GltfModel` turns each into a `StandardMaterial3D` with Lambert diffuse, specular disabled, roughness 1, metallic 0, and the vertex colours (the baked light) multiplied into the albedo. A glowing part (a lit screen, an LED, a lamp's bulb) emits its colour over a black base, so light never brightens it past itself. The floor's and the walls' lightmaps are their materials' textures, filtered linearly. The glass pane is the one translucent material of the room, `#bfe3f0` at 30% alpha, and a worker's contact shadow the other.
-- **Palette** (`palette.py`), after the reference: warm wood `#c98b52` (desk tops, chairs, planters, frames), off-white `#efe9df` (counters, fridge, café tables, pots), charcoal `#34373e` (desk panels, chair bases, monitors, frames), teal `#2a9d8f` and coral `#e9765b` accents (upholstery, the vase, the stools, the bench, books, notes and canvases, with mustard and sky), and greens `#5fae4e`, `#8fd36a`, `#3e7d3a` for the plants. Walls, floors and carpets take the layout's colours.
-- **Sun.** `OfficeLight3D`: one `DirectionalLight3D` from the viewer's front left (horizontal (0.5, 0.87) toward +col +row), 64° high, energy 0.6, so tops are brightest, faces turned to +row mid and faces turned to +col darkest, as in the 2D art. It casts no shadow: in Godot 4.7.2's Compatibility renderer a shadowed directional light is added twice once the ambient light is not black, which doubled the office's brightness in the web export (measured on a floor pixel: albedo `#9f6a44` came out `#986643` without shadows and `#dc925d` with them). The shadow it would cast is baked instead.
-- **Ambient.** A flat `#e8eef8` at energy 0.5, no sky, linear tone mapping, the 2D scene's clear colour behind.
+- **Materials.** Blender writes one Principled material per colour (roughness 1, metallic 0, specular 0), which the glTF carries as a base colour. `GltfModel` turns each into a `StandardMaterial3D` with Lambert diffuse, specular disabled, roughness 1, metallic 0, and the vertex colours (the baked occlusion) multiplied into the albedo. A glowing part (a lit screen, an LED, a lamp's bulb) emits its colour over a black base, so light never brightens it past itself. The glass panes and their streaks are the room's only translucent materials. No model has a texture.
+- **Palette** (`palette.py`), direction B's, every role named once ([style-b.md](style-b.md#palette)).
+- **Light.** `OfficeLight3D`: one `DirectionalLight3D` from the viewer's front left (horizontal (0.5, 0.87) toward +col +row), 45° high, energy 0.35, and a white ambient at 0.75, linear tone mapping, the reference's pale backdrop behind the cutaway. Tops and faces turned to +row come out near their palette colour, faces turned to +col at about 0.87 of it. It casts no shadow: in Godot 4.7.2's Compatibility renderer a shadowed directional light is added twice once the ambient light is not black, which doubled the office's brightness in the web export. B bakes no sun's shadow either.
 
-### Ambient occlusion and the sun's shadow, baked
+### Ambient occlusion, baked
 
-Every model's light is baked in Blender by Cycles on the CPU, seed 0, 256 samples, so a bake repeats bit for bit on one machine:
+Every model's occlusion is baked in Blender by Cycles on the CPU, seed 0, 256 samples, into a byte colour attribute the glTF carries as `COLOR_0`, so a bake repeats bit for bit on one machine:
 
-| What                                   | Into                         | AO distance | AO strength | Sun's shadow | Occluders while baking                                                        |
-| -------------------------------------- | ---------------------------- | ----------: | ----------: | -----------: | ----------------------------------------------------------------------------- |
-| Floor and walls                        | their lightmaps, 32 texels/m |       0.6 m |        0.85 |         0.45 | every item of the layout in its placed state, the walls, the partition frames |
-| Slab, trim, skirting, partition frames | vertex colours               |       0.6 m |        0.85 |         0.45 | the same                                                                      |
-| A standing worker's contact shadow     | a 64 × 64 lightmap           |       0.6 m |        0.85 |         0.45 | the worker in its standing pose                                               |
-| Each furniture item                    | vertex colours               |      0.35 m |        0.85 |         none | itself, a floor under it, a wall behind a wall item                           |
-| The worker                             | vertex colours               |      0.25 m |         0.7 |         none | itself, a floor under it                                                      |
+| What                | AO distance | AO strength | Occluders while baking                                  |
+| ------------------- | ----------: | ----------: | ------------------------------------------------------- |
+| The room shell      |      0.35 m |        0.65 | every item and laptop of the layout in its placed state |
+| Each furniture item |      0.35 m |        0.65 | itself, a floor under it, a wall behind a wall item     |
+| The worker          |      0.15 m |        0.40 | itself in its rest pose, a floor under it               |
 
-1. Build the model and whatever should occlude it. For the room, a copy of every placed item's meshes stands where the layout puts it, in its placed state. For the furniture, every item stands 6 m from the next over one floor, so each sees only its own.
-2. For vertex colours, add a `BYTE_COLOR` attribute on the face corners of each mesh to bake and make it active. For a lightmap, give the material an image node and unlink it from the shader while baking: Blender 4.5's Cycles bakes no shadow at all onto a surface whose colour comes from the image being baked.
-3. Bake `AO` with the world's AO distance set, then, where the table gives the sun's shadow a strength, `SHADOW` from a sun lamp turned as `OfficeLight3D`'s sun is, 6° wide so its edges are soft.
-4. Combine: light = (1 - AO strength · (1 - occlusion)) · (1 - shadow strength · (1 - lit)). A lightmap texel is its colour times that light, stored as sRGB. The contact shadow is black whose alpha is 1 minus that light, so it darkens any floor as the floor's own lightmap would.
-5. Remove the occluders and export with `export_vertex_color="ACTIVE"`, the lightmaps embedded as PNG.
-
-The furniture's own bakes hold no sun's shadow because the scene turns furniture to four orientations and the sun does not turn with it. The floor beneath an item does hold the item's shadow, since the room is baked with every item where it stands. The glass panes stay out of every bake (`hide_render`), so they neither occlude nor shadow. `Character3D` keeps the contact shadow under a standing worker, unturned with the body because the sun it was baked from is fixed to the office, and hides it on a seated one, whose chair's shadow is already in the floor.
+light = 1 - strength × (1 - occlusion). Each item is baked alone, 6 m from the next, because the scene turns it to four orientations and its occlusion must turn with it. The floor under an item holds the item's contact shadow, since the room is baked with every item where it stands. The glass panes stay out of every bake (`hide_render`), so they neither occlude nor shadow.
 
 ## The character
 
-A worker about 6.5 heads tall (6.2 heads, 1.65 m to the crown, 1.74 m to the tips of the hair), from bevelled boxes, prisms and pyramids, in `char_0.png`'s palette: skin `#f7c79c`, shirt `#49b3a6`, collar `#ffffff`, tie `#2a4b45`, trousers `#4a5a78`, shoes `#55311c`, hair `#8a5532`, eyes `#2a1e1a`. 1 128 triangles, and 2 more for the contact shadow.
+Direction B's figure at 6.5 heads, 1.74 m to the top of its hair, bevelled boxes in the palette ([style-b.md](style-b.md#cast)): 1 896 triangles on a 16-bone skeleton (root, hips, spine, head, each side's upper arm, forearm, hand, thigh, shin and foot) and one skinned mesh, every part following exactly one bone with full weight, so nothing stretches.
 
-- **Rig.** A 12-bone skeleton (root, hips, spine, head, and each side's upper arm, forearm, thigh and shin) and one skinned mesh. Every part follows exactly one bone with full weight, so nothing stretches.
-- **Clips.** `walk` lasts 0.6 s, the 2D walk's four frames of 0.15 s, `idle` 2 s, the 2D idle's two frames of 1 s, and `sit` 0.6 s, the 2D typing's two frames of 0.3 s. All are keyed on every frame at 40 fps from periodic functions of the cycle's phase, so the last frame equals the first and the loop has no seam. The walk swings the legs ±26° with the swinging knee bent up to 38° and the arms ±22°, drops the hips just enough to keep the leading heel on the floor, and twists and leans a little. The idle breathes and nods. `sit` drops the hips until the thighs' undersides rest on the root (so the scene puts the root on the seat surface), raises the thighs 80° and hangs the shins back down, leans 5° toward the desk and taps the hands in turn. No clip moves or turns the root.
-- **Eight directions.** `Character3D` walks a route of tiles, each step to one of the eight neighbours, at 1.283 m per 0.6 s cycle, the ground the walk covers per cycle, so the feet do not slide. It faces each step (yaw `atan2(dcol, drow)`, +row being the model's front), turning its body at 540° a second rather than snapping, and cross-fades `walk` and `idle` over 0.2 s, the clip under way left where it is. A new facing never restarts or pops the clip.
-- **Shirts.** `Character3D.dress` swaps the material Blender named after the shirt colour on one character only.
+- **Clips.** `walk` 0.8 s and `idle` 2 s, keyed on every frame at 40 fps from periodic functions of the cycle's phase, so the last frame equals the first and the loop has no seam, the soles on the floor on every frame. `type` and `type_lap`, 1.2 s each, are the two seated typing loops `seated_pose.py` solves, the root on the floor under the seat cushion. No clip moves or turns the root: the scene does.
+- **Eight directions.** `Character3D` walks a route of tiles, each step to one of the eight neighbours, at the ground one `walk` cycle covers (the root's extras say how far), so the feet do not slide. It faces each step (yaw `atan2(dcol, drow)`, +row being the model's front), turning its body at 540° a second rather than snapping, and cross-fades `walk` and `idle` over 0.2 s, the clip under way left where it is. A new facing never restarts or pops the clip.
+- **Outfits.** `Character3D.dress` recolours the shirt, hair and skin materials of one character only, from eight outfits the root's extras list.
 
 The office walks one worker around the octagon from `WalkStart`, along its `legs` from +col clockwise, with a one-second idle at every corner, so it walks and idles facing all eight directions. `npm run godot:office3d` holds it to that: after the screenshot it waits for the walker to walk and idle in all eight facings, and fails if its facing ever turned faster than 540° a second between two frames, which a facing that snapped would.
 
@@ -251,23 +244,25 @@ The office walks one worker around the octagon from `WalkStart`, along its `legs
 blender -b --factory-startup -P scripts/iso-art/blender/build.py                     # every model
 blender -b --factory-startup -P scripts/iso-art/blender/build.py -- --stages room --layout ~/.terrarium/layout.json
 blender -b scripts/iso-art/blender/sources/furniture.blend -P scripts/iso-art/blender/export.py -- godot/models/furniture.glb
-npm run godot:export                                                                 # the export, with the models in it
+npm run godot:export                                                                 # the export, the models beside it
 npm run godot:office3d                                                               # the proof, the checks, the screenshots, the budget
 ```
 
 Blender 4.5 LTS (measured with 4.5.17, its bundled Python 3.11) runs headless, from `--factory-startup` so no user preference changes a model. It is not in `devbox.json` or CI. The scripts run inside Blender's Python, so they have no uv project and no ruff or mypy configuration of their own.
 
 1. **Blender.** `build.py` runs five stages: `furniture` and `character` are built in code, baked, saved as `sources/<name>.blend` and exported from that state through `office3d/gltf.py`, the same function `export.py` calls. `room`, `scale` and `catalogue` are generated from the manifest and a layout and exported the same way, with no `.blend`: the manifest and the layout are their sources. The models are regenerated by script, never edited by hand. Parts are copied in a canonical order (bmesh orders what a bevel creates by memory address), so two builds write byte-identical `.glb` files. A `.blend` differs on every save (Blender writes save metadata into it), so commit one only when the code that builds it changed.
-2. **glTF.** Binary `.glb`, +Y up (Blender `(col, -row, height)` becomes Godot `(col, height, row)`), normals, `COLOR_0`, lightmap UVs and their PNG, custom properties as extras, the skin with its inverse bind matrices, each action an animation sampled on every frame, no cameras or lights.
-3. **Godot.** The `.glb` files are not imported into scenes: their importer is `keep`, so the export ships them as they are and `GltfModel` reads them at run time with `GLTFDocument` and `GLTFState`. Godot's scene import gives imported nodes random ids, so imported scenes would make every export differ from the last, which `godot/web-export.sha256` forbids.
+2. **glTF.** Binary `.glb`, +Y up (Blender `(col, -row, height)` becomes Godot `(col, height, row)`), normals, `COLOR_0`, custom properties as extras, the skin with its inverse bind matrices, each action an animation sampled on every frame, no cameras or lights.
+3. **Godot.** The `.glb` files are not imported into scenes: their importer is `keep`, and `GltfModel` reads them at run time with `GLTFDocument` and `GLTFState`. Godot's scene import gives imported nodes random ids, so imported scenes would make every export differ from the last, which `godot/web-export.sha256` forbids. For the same reason every node of an exported `.tscn` carries a fixed `unique_id`: one without is given a random id each export.
+4. **Web export.** `export_presets.cfg` excludes `models/*` from `index.pck`, and `npm run godot:export` copies the models beside it (`dist/godot/models/`), precompressed and checksummed like the rest. `GltfModel.fetch` downloads the ones a 3D scene reads from `models/` beside the page, in parallel, before the scene builds, and a desktop run reads them from `res://` as before. So the 2D scene, the default, never downloads them.
 
-| Measured                                  | Value                                                                                                                                         |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Whole `build.py` run, wall clock          | about 55 s on a loaded machine: furniture 2.1 s, character 0.9 s, room 30 s, scale 1.6 s, catalogue 20 s, nearly all of it the lightmap bakes |
-| `.glb` sizes                              | 736 176 B furniture, 212 836 B character, 698 168 B room, 26 976 B scale, 352 008 B catalogue: 2 026 164 B in all                             |
-| In the export's `index.pck`               | 2 188 584 B, 833 274 B Brotli (899 068 B and 185 840 B before the furniture, the lightmaps and the scale and catalogue rooms)                 |
-| Read and built at run time, in the export | about 100 ms furniture, 90 ms room, 20 ms character                                                                                           |
-| Triangles                                 | 9 256 for the 38 furniture models, 4 420 room shell, 1 130 worker. The office draws **61 514**: shell, 92 placed items and 34 workers         |
+| Measured                            | Value                                                                                                                                                                |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Whole `build.py` run, wall clock    | about 9 s on this machine, most of it the occlusion bakes and the contact proof                                                                                      |
+| `.glb` sizes                        | 976 376 B furniture, 360 156 B character, 1 185 688 B room, 39 912 B scale, 547 436 B catalogue: 3 109 568 B in all                                                  |
+| Beside the export, Brotli           | 87 899 B furniture, 37 729 B character, 112 379 B room: 238 007 B the office fetches                                                                                 |
+| The export's `index.pck`            | 167 188 B, 145 129 B Brotli (2 188 920 B and 833 616 B with M2's models packed in it)                                                                                |
+| Fetched, read and built at run time | 420 to 460 ms fetching the three, then about 70 ms furniture, 57 ms room, 15 ms character                                                                            |
+| Triangles                           | 13 180 for the 38 furniture models and two laptops, 22 290 room shell, 1 896 worker. The office draws **119 858**: shell, 92 placed items, 20 laptops and 34 workers |
 
 Run times are from one machine (Blender's CPU bake on the build machine, the export in headless Chromium on SwiftShader) and vary between runs.
 
@@ -275,10 +270,10 @@ Run times are from one machine (Blender's CPU bake on the build machine, the exp
 
 `npm run godot:office3d` loads the 3D office the way `npm run godot:check` loads the 2D one: the real server, Chromium throttled to a 100 Mbit/s LAN with a 2 ms round trip, every byte fetched counted, the first frame being the `terrarium:office3d-ready` mark `office3d.gd` sets after the first frame with the office in it is drawn. It fails past godot:check's own limits, and reports the payload against the pixel client's.
 
-|                                                | Budget      | Pixel client (godot-client.md) | 3D office        |
-| ---------------------------------------------- | ----------- | ------------------------------ | ---------------- |
-| Compressed payload                             | under 25 MB | 7.35 MB                        | **8.01 MB**      |
-| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s   | 2.3 s                          | **3.0 to 3.6 s** |
-| Console errors and warnings                    | none        | none                           | none             |
+|                                                | Budget      | Pixel client (godot-client.md) | 3D office                 |
+| ---------------------------------------------- | ----------- | ------------------------------ | ------------------------- |
+| Compressed payload                             | under 25 MB | 7.35 MB                        | **7.56 MB**               |
+| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s   | 2.3 s                          | **3.42, 3.16 and 3.17 s** |
+| Console errors and warnings                    | none        | none                           | none                      |
 
-The 3D office fetches no sprites, but its models are in the export's one `index.pck`, which the 2D scene downloads too: the 2D client's own payload grows by the same 0.65 MB of Brotli. On the LAN that is 50 ms of the 3D office's first frame. Of the rest, about 1 s is the engine starting, as for the 2D scene, about 0.25 s reading and building the models and about 0.8 s the first draw, which compiles the materials' shaders and draws 61 514 triangles. The first frame measured 3.01 s with the machine's load average at 10 and 3.62 s with it at 17: Chromium's SwiftShader renders on the CPU, so the first frame grows with whatever else the machine runs.
+The payload is the engine and pack both clients download (7.32 MB) and the three models only the 3D scene fetches (238 KB of Brotli): [style-b.md](style-b.md#triangles-payload-and-first-frame) has the reduction that took it from 7.62 MB, the LOD rules, and the 2D client's numbers before and after the models left the pack. The three first frames were measured on a quiet machine (load average under 2). Chromium's SwiftShader renders on the CPU, so the first frame grows with whatever else the machine runs: 2D exports of 8.5 to 8.8 MB measured anywhere from 3.0 to 9.5 s on shared CI runners.

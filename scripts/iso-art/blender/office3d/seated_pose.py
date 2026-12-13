@@ -136,6 +136,27 @@ class VertexGroups:
             found.append(local @ matrix[:3, :3].T + matrix[:3, 3])
         return np.concatenate(found)
 
+    def triangles(self, bones: tuple[str, ...]) -> np.ndarray:
+        """The deformed triangles every vertex of which the bones move most, n x 3 x 3 in world space."""
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        found = []
+        for mesh, by_bone in zip(self._meshes, self._by_bone, strict=True):
+            indices = [by_bone[bone] for bone in bones if bone in by_bone]
+            if not indices:
+                continue
+            members = set(np.concatenate(indices).tolist())
+            evaluated = mesh.evaluated_get(depsgraph)
+            data = evaluated.to_mesh()
+            data.calc_loop_triangles()
+            coordinates = np.empty(len(data.vertices) * 3)
+            data.vertices.foreach_get("co", coordinates)
+            corners = [triangle.vertices[:] for triangle in data.loop_triangles if all(index in members for index in triangle.vertices)]
+            evaluated.to_mesh_clear()
+            matrix = np.array(mesh.matrix_world)
+            world = coordinates.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+            found.append(world[np.array(corners)])
+        return np.concatenate(found)
+
 
 def solve_seated_pose(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap, target: KeyboardTarget) -> SeatedPose:
     reset_pose(armature)
@@ -303,6 +324,40 @@ def sole_gap(groups: VertexGroups, rig: RigMap, side: str) -> float:
     return float(groups.positions(rig.sole_bones[side])[:, 2].min())
 
 
+def standing_sole_gap_mm(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap) -> dict[str, object]:
+    """The lowest point of either shoe above the floor in the rest pose and on every frame of `idle`."""
+    reset_pose(armature)
+    rest = min(sole_gap(groups, rig, side) for side in rig.sole_bones)
+    idle = bpy.data.actions["idle"]
+    armature.animation_data.action = idle
+    first, last = (round(frame) for frame in idle.frame_range)
+    frames = []
+    for frame in range(first, last + 1):
+        bpy.context.scene.frame_set(frame)
+        frames.append(min(sole_gap(groups, rig, side) for side in rig.sole_bones))
+    armature.animation_data.action = None
+    reset_pose(armature)
+    return {"rest": millimetres(rest), "idle": [millimetres(min(frames)), millimetres(max(frames))]}
+
+
+def surface_top(triangles: np.ndarray, x_range: tuple[float, float], y_range: tuple[float, float], step: float) -> float:
+    """The highest point of the triangles (n x 3 x 3) over a grid of points
+    `step` apart across the rectangle, where a plumb line through each first meets them."""
+    top = -math.inf
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    denominator = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
+    usable = np.abs(denominator) > 1e-12
+    for x in np.arange(x_range[0], x_range[1] + step / 2, step):
+        for y in np.arange(y_range[0], y_range[1] + step / 2, step):
+            u = ((b[:, 1] - c[:, 1]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (y - c[:, 1])) / np.where(usable, denominator, 1.0)
+            v = ((c[:, 1] - a[:, 1]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (y - c[:, 1])) / np.where(usable, denominator, 1.0)
+            inside = usable & (u >= 0) & (v >= 0) & (u + v <= 1)
+            if inside.any():
+                heights = u * a[:, 2] + v * b[:, 2] + (1 - u - v) * c[:, 2]
+                top = max(top, float(heights[inside].max()))
+    return top
+
+
 def measure_contact(groups: VertexGroups, rig: RigMap, side: str, target: KeyboardTarget) -> HandContact:
     points = groups.positions(rig.hand_bones[side])
     lowest = points[:, 2].min()
@@ -321,15 +376,15 @@ class TypingLoop:
     always_on_keyboard: bool
 
 
-def bake_typing_loop(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap, pose: SeatedPose, target: KeyboardTarget) -> TypingLoop:
-    """The `type` action: the solved pose, each hand in turn pressing, its
-    wrist rising as its fingertips pitch down onto the keys, both drifting
-    along the row, a small nod. Every frame the wrists are settled so the
-    hands' lowest points are on the key tops. Keyed on every frame, the
-    last equal to the first."""
+def bake_typing_loop(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap, pose: SeatedPose, target: KeyboardTarget, name: str) -> TypingLoop:
+    """The typing action named `name`: the solved pose, each hand in turn
+    pressing, its wrist rising as its fingertips pitch down onto the keys,
+    both drifting along the row, a small nod. Every frame the wrists are
+    settled so the hands' lowest points are on the key tops. Keyed on every
+    frame, the last equal to the first."""
     bpy.context.scene.render.fps = FRAMES_PER_SECOND
     armature.animation_data_create()
-    action = bpy.data.actions.new("type")
+    action = bpy.data.actions.new(name)
     action.use_fake_user = True
     armature.animation_data.action = action
     frames = round(TYPE_CYCLE_SECONDS * FRAMES_PER_SECOND)

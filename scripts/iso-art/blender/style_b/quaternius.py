@@ -19,9 +19,9 @@ import bpy
 
 from office3d.materials import Palette
 
-from . import palette
-from .figure import FIGURE_HEIGHT_M
-from .rig import SIDES, ArmChain, LegChain, RigMap
+from office3d import palette
+from office3d.figure import FIGURE_HEIGHT_M
+from office3d.rig import SIDES, ArmChain, LegChain, RigMap
 
 FETCH_USER_AGENT = "terrarium-model-build"
 """poly.pizza's CDN answers Python's default user agent with 403."""

@@ -1,11 +1,19 @@
 """Parts placed by their extent rather than their centre, which is how
-furniture is measured: a top from here to there, a leg from the floor up."""
+furniture is measured: a top from here to there, a leg from the floor up.
+
+Direction B chamfers only the edges that catch the key light: CHAMFER on
+tops, cushions and pots, SMALL_CHAMFER on parts too thin to carry it
+(drawer fronts, panel ends, a monitor's bezel), FINE_CHAMFER on the
+thinnest (keyboards, posts, a mouse). Everything smaller stays square."""
 
 import zlib
 from collections.abc import Sequence
 
 from ..meshes import NO_BEVEL, Bevel, MeshBuilder, Placement, Vec3
 
+CHAMFER = Bevel(0.025)
+SMALL_CHAMFER = Bevel(0.012)
+FINE_CHAMFER = Bevel(0.006)
 ROUND_SIDES = 12
 THIN_SIDES = 6
 

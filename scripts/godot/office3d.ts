@@ -15,10 +15,12 @@
  * for. Its first frame and every byte it fetched are measured against the
  * pixel client's numbers, it must place every item of the bundled default
  * layout at its cell, orientation and state, seat a worker on every one of
- * the current client's seats, hold one model per manifest item and frame the
- * whole room with a margin, and its walker must walk and idle in all eight
- * facings without its facing ever turning faster than it turns. The fitted
- * view is saved as docs/architecture/img/office3d-m2.png.
+ * the current client's seats typing in the clip of its pose (at a PC or a
+ * laptop on the table, or a laptop on the lap) with its root on the floor,
+ * hold one model per manifest item and frame the whole room with a margin,
+ * and its walker must walk and idle in all eight facings without its facing
+ * ever turning faster than it turns. The fitted view is saved as
+ * docs/architecture/img/office3d.png.
  *
  * Scale check and catalogue: the scale check's measured heights must fall in
  * the office's ergonomic ranges, and the catalogue must draw every item of
@@ -54,9 +56,11 @@ import {
   libraryFailures,
   type OfficeScene3D,
   placementFailures,
+  POSE_CLIPS,
   type ScaleCheck3D,
   scaleFailures,
   seatFailures,
+  sitterFailures,
 } from './office3dExpectations.js';
 import { loadReferenceOffice } from './officeReference.js';
 
@@ -66,7 +70,7 @@ const CLI = path.join(DIST_ROOT, 'cli.js');
 const MANIFEST = path.join(DIST_ROOT, 'assets', 'office-manifest.json');
 const IMAGE_DIR = path.join(REPO_ROOT, 'docs', 'architecture', 'img');
 const PROOF_IMAGE = path.join(IMAGE_DIR, 'office3d-grid-proof.png');
-const OFFICE_IMAGE = path.join(IMAGE_DIR, 'office3d-m2.png');
+const OFFICE_IMAGE = path.join(IMAGE_DIR, 'office3d.png');
 const SCALE_IMAGE = path.join(IMAGE_DIR, 'office3d-scale.png');
 const CATALOGUE_IMAGE = path.join(IMAGE_DIR, 'office3d-catalogue.png');
 const ROUTE = '/godot/';
@@ -377,6 +381,7 @@ async function runOffice(
     ...frameFailures('office3d', frame, blurredPixels),
     ...placementFailures(scene.placements, layout, manifest).map((f) => `office3d: ${f}`),
     ...seatFailures(scene, layout).map((f) => `office3d: ${f}`),
+    ...sitterFailures(scene).map((f) => `office3d: ${f}`),
     ...libraryFailures(scene.libraryItems, manifest).map((f) => `office3d: ${f}`),
     ...framingFailures('office3d', scene.frameBounds, GODOT_FRAME, FRAME_MARGIN_PX),
   ];
@@ -404,7 +409,15 @@ async function runOffice(
       distinctItems: new Set(scene.placements.map((placement) => placement.item)).size,
       seats: scene.seats.length,
       seated: scene.seats.filter((seat) => seat.seated).length,
+      poses: Object.fromEntries(
+        Object.keys(POSE_CLIPS).map((pose) => [
+          pose,
+          scene.seats.filter((seat) => seat.pose === pose).length,
+        ]),
+      ),
+      laptops: scene.seats.filter((seat) => seat.laptop).length,
       triangles: scene.triangles,
+      characterTriangles: scene.characterTriangles,
       modelLoadMs: scene.modelLoadMs,
       facingsWalked: octagon.facingsWalked,
       facingsIdled: octagon.facingsIdled,

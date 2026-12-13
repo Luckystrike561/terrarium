@@ -54,7 +54,7 @@ func _ready() -> void:
 	var desk_box := _global_box(desk)
 	var monitor_box := _global_box(_model_of(room, "PC"))
 	var chair := _model_of(room, "CUSHIONED_CHAIR")
-	var seat_height := _seat_height(chair)
+	var seat_height := _seat_height(chair, float(library.info("CUSHIONED_CHAIR").get("seat_pull_m", 0.0)))
 	var worker_height := _global_box(worker).end.y
 	var measured := {
 		"characterM": worker_height,
@@ -82,12 +82,12 @@ static func _model_of(room: OfficeRoom3D, item_id: String) -> Node3D:
 	return null
 
 
-## The bounds of every visible mesh under `root` but a contact shadow, in the world.
+## The bounds of every visible mesh under `root`, in the world.
 static func _global_box(root: Node3D) -> AABB:
 	var box := AABB()
 	var first := true
 	for mesh: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
-		if not mesh.is_visible_in_tree() or mesh.name == Character3D.CONTACT_SHADOW:
+		if not mesh.is_visible_in_tree():
 			continue
 		var mesh_box := mesh.global_transform * mesh.get_aabb()
 		box = mesh_box if first else box.merge(mesh_box)
@@ -95,10 +95,12 @@ static func _global_box(root: Node3D) -> AABB:
 	return box
 
 
-## The top of the chair's seat: where a plumb line dropped through the
-## chair's centre first meets one of its triangles.
-static func _seat_height(chair: Node3D) -> float:
-	var probe := Vector2(chair.position.x, chair.position.z)
+## The top of the chair's seat: where a plumb line dropped through the seat
+## point (the chair's centre drawn `pull` toward the way it faces) first
+## meets one of its triangles.
+static func _seat_height(chair: Node3D, pull: float) -> float:
+	var point := chair.global_transform * Vector3(0.0, 0.0, pull)
+	var probe := Vector2(point.x, point.z)
 	var top := 0.0
 	for mesh: MeshInstance3D in chair.find_children("*", "MeshInstance3D", true, false):
 		for surface in mesh.mesh.get_surface_count():

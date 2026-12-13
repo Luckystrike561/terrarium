@@ -27,8 +27,15 @@ export interface Seat3D {
   col: number;
   row: number;
   facing: string;
-  height: number;
+  /** `desk` or `lap`: where the sitter's keyboard is. */
+  pose: string;
+  /** The clip the sitter plays. */
+  clip: string;
+  /** Height of the sitter's root: the floor under the seat, or a rug's top. */
+  rootHeight: number;
   seated: boolean;
+  /** Whether a laptop was placed for the sitter, which types on a PC otherwise. */
+  laptop: boolean;
 }
 
 export interface FrameBounds {
@@ -46,6 +53,8 @@ export interface OfficeScene3D {
   libraryItems: string[];
   modelLoadMs: Record<string, number>;
   triangles: number;
+  /** Triangles of one character: every worker draws the same mesh. */
+  characterTriangles: number;
   frameBounds: FrameBounds;
 }
 
@@ -65,16 +74,21 @@ export interface Catalogue3D {
 
 export type ScaleMeasure = 'characterM' | 'deskWidthM' | 'deskHeightM' | 'seatM' | 'monitorTopM';
 
-/** The office's ergonomic scale, in metres: a worker about 1.7 m tall, a desk
- * 1.2 to 1.6 m wide and about 0.75 m high, a chair seat at 0.45 m and a
- * monitor's top about 1.4 m off the floor. */
+/** The office's ergonomic scale, in metres: a worker about 1.7 m tall, a
+ * two-seat desk filling its two tiles but 2 cm at each end and about 0.75 m
+ * high, a chair seat at 0.45 m where its sitter sits and a monitor's top
+ * about 1.4 m off the floor. */
 export const SCALE_RANGES: Record<ScaleMeasure, [min: number, max: number]> = {
   characterM: [1.6, 1.8],
-  deskWidthM: [1.2, 1.6],
+  deskWidthM: [1.9, 2.0],
   deskHeightM: [0.7, 0.8],
   seatM: [0.42, 0.48],
   monitorTopM: [1.3, 1.5],
 };
+/** The typing clip of each seated pose, as Blender keyed them. */
+export const POSE_CLIPS: Record<string, string> = { desk: 'type', lap: 'type_lap' };
+/** A sitter's root is on the floor or on a rug at most this high. */
+const MAX_ROOT_HEIGHT_M = 0.02;
 /** Rounding the meshes' float positions carry past their millimetre. */
 const MEASURE_TOLERANCE_M = 0.001;
 
@@ -140,6 +154,23 @@ export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string
   if (empty.length > 0) failures.push(`seats with no sitter on them: ${empty.join(' ')}`);
   if (scene.sitters !== scene.seats.length) {
     failures.push(`${scene.sitters} sitters for ${scene.seats.length} seats`);
+  }
+  return failures;
+}
+
+/** Every sitter typing in the clip of its pose, its root on the floor, a lap sitter on a laptop. */
+export function sitterFailures(scene: OfficeScene3D): string[] {
+  const failures: string[] = [];
+  for (const seat of scene.seats) {
+    const clip = POSE_CLIPS[seat.pose];
+    if (clip === undefined) failures.push(`${seat.id}: no seated pose ${seat.pose}`);
+    else if (seat.clip !== clip)
+      failures.push(`${seat.id}: plays ${seat.clip}, its ${seat.pose} pose types in ${clip}`);
+    if (seat.pose === 'lap' && !seat.laptop)
+      failures.push(`${seat.id}: types on its lap with no laptop`);
+    if (seat.rootHeight < -MEASURE_TOLERANCE_M || seat.rootHeight > MAX_ROOT_HEIGHT_M) {
+      failures.push(`${seat.id}: root ${seat.rootHeight.toFixed(3)} m above the floor`);
+    }
   }
   return failures;
 }
