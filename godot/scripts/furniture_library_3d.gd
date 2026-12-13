@@ -10,6 +10,7 @@ extends RefCounted
 
 const ITEM_KEY := "item"
 const STATE_KEY := "state"
+const SEAT_KEY := "seat_m"
 
 var _scene: Node3D
 ## Item id → its model.
@@ -41,6 +42,16 @@ func item_ids() -> PackedStringArray:
 
 func has_item(item_id: String) -> bool:
 	return _models.has(item_id)
+
+
+## Item id → the height of its seat surface in metres, for every item with a seat.
+func seat_heights() -> Dictionary:
+	var heights := {}
+	for item_id in _models:
+		var seat = info(item_id).get(SEAT_KEY)
+		if seat != null:
+			heights[item_id] = seat
+	return heights
 
 
 ## The item's glTF extras.

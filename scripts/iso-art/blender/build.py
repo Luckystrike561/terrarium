@@ -37,7 +37,7 @@ from office3d.character import build_character  # noqa: E402
 from office3d.character_motion import WALK_CYCLE_SECONDS, WALK_STRIDE_UNITS, build_actions  # noqa: E402
 from office3d.contact_shadow import build_contact_shadow  # noqa: E402
 from office3d.furniture import LibraryItem, bake_library, build_library  # noqa: E402
-from office3d.gltf import export_glb  # noqa: E402
+from office3d.gltf import JPEG_IMAGES, export_glb  # noqa: E402
 from office3d.layout import OfficeLayout, load_layout  # noqa: E402
 from office3d.lighting import LightBake, add_sun, hidden_from_bakes  # noqa: E402
 from office3d.manifest import OfficeManifest, load_manifest  # noqa: E402
@@ -177,7 +177,7 @@ def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str) -
     markers = add_plan_markers(plan)
     started = time.perf_counter()
     path = MODELS_DIR / f"{name}.glb"
-    export_glb(path)
+    export_glb(path, JPEG_IMAGES)
     shell = [part for part in room.parts if part.data.polygons]
     return {
         "placements": len(plan.items),

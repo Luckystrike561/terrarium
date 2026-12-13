@@ -120,6 +120,11 @@ func _process(delta: float) -> void:
 
 
 func _publish_scene(library: FurnitureLibrary3D) -> void:
+	var placements := []
+	for index in _room.placements.size():
+		var placement: Dictionary = _room.placements[index].duplicate()
+		placement["yawDeg"] = rad_to_deg(_room.models[index].basis.get_euler().y)
+		placements.append(placement)
 	var seats := []
 	for index in _room.seats.size():
 		var seat := _room.seats[index]
@@ -129,13 +134,15 @@ func _publish_scene(library: FurnitureLibrary3D) -> void:
 			"row": seat.tile.y,
 			"facing": seat.facing,
 			"height": seat.transform.origin.y,
+			"yawDeg": rad_to_deg(seat.transform.basis.get_euler().y),
 			"seated": _sitters[index].position.is_equal_approx(seat.transform.origin),
 		})
 	var scene := {
-		"placements": _room.placements,
+		"placements": placements,
 		"seats": seats,
 		"sitters": _sitters.size(),
 		"libraryItems": library.item_ids(),
+		"librarySeatHeights": library.seat_heights(),
 		"modelLoadMs": _model_load_ms,
 		"triangles": SceneStats3D.triangles(self),
 		"frameBounds": SceneStats3D.frame_bounds(_camera, SceneStats3D.corners(_room)),
