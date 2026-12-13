@@ -75,9 +75,11 @@ func play(animation_name: String) -> void:
 
 
 ## Walks from the tile it is on along `route`, every tile one step from the
-## one before it, getting up first when seated.
+## one before it, getting up first when seated. A walking character finishes
+## the step it is on, then follows `route` from the tile that step reaches,
+## and stops there when `route` is empty.
 func walk(route: Array[Vector2i]) -> void:
-	var previous := tile
+	var previous := next_tile()
 	for next in route:
 		var toward := _facing_toward(next - previous)
 		if toward.is_empty():
@@ -86,6 +88,11 @@ func walk(route: Array[Vector2i]) -> void:
 		if not _can_face(toward):
 			return
 		previous = next
+	if is_walking():
+		var rest: Array[Vector2i] = [_route[0]]
+		rest.append_array(route)
+		_route = rest
+		return
 	if route.is_empty():
 		return
 	seat = null
@@ -98,6 +105,11 @@ func walk(route: Array[Vector2i]) -> void:
 
 func is_walking() -> bool:
 	return not _route.is_empty()
+
+
+## The tile a walking character is stepping to, or the tile it is on.
+func next_tile() -> Vector2i:
+	return _route[0] if is_walking() else tile
 
 
 ## The tile the walk ends on, or the tile it is on when not walking.

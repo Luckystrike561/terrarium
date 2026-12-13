@@ -97,13 +97,15 @@ func _go_back(placement: OfficeLive.Placement, agent: AgentRoster.Agent) -> void
 	character.sit(placement.seat, _live.animation_of(agent, true))
 
 
-## Starts `character` on the route to `tile`. False when there is none.
+## Starts `character` on the route to `tile`, or turns a walking one there
+## once it ends its step. False when it is not walking and has no route.
 func _walk_to(character: OfficeCharacter, tile: Vector2i) -> bool:
-	var route := _routes.route(character.tile, tile)
-	if route.is_empty():
+	var from := character.next_tile()
+	var route := _routes.route(from, tile)
+	if route.is_empty() and from != tile:
 		return false
 	character.walk(route)
-	return true
+	return character.is_walking()
 
 
 func _new_stroll() -> Stroll:
