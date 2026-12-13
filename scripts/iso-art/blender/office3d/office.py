@@ -15,12 +15,13 @@ from dataclasses import dataclass
 
 import bpy
 
+from .empties import add_empty
 from .furniture import build_item
 from .layout import OfficeLayout
 from .lighting import add_sun_marker
 from .manifest import OfficeManifest
 from .materials import Palette
-from .placement import FACING_YAW_DEG, Seat, base_height, find_walk_start, list_seats, place_furniture
+from .placement import FACING_YAW_DEG, Seat, base_height, find_walk_start, list_seats, mounted_centre, place_furniture
 from .room import Room, build_room
 from .units import grid_to_world
 
@@ -45,7 +46,7 @@ def assemble_office(manifest: OfficeManifest, layout: OfficeLayout, palette: Pal
     furniture = []
     for item in placed:
         obj = build_item(item.item, item.variant, palette, item.uid)
-        obj.location = grid_to_world(*item.centre, base_height(item, placed))
+        obj.location = grid_to_world(*mounted_centre(item, layout), base_height(item, placed))
         obj.rotation_euler = (0.0, 0.0, math.radians(item.yaw_deg))
         obj.parent = group
         furniture.append(obj)
@@ -63,11 +64,3 @@ def assemble_office(manifest: OfficeManifest, layout: OfficeLayout, palette: Pal
 def seat_marker_name(seat_id: str) -> str:
     """Godot refuses `:` in a node name."""
     return SEAT_PREFIX + seat_id.replace(":", "_")
-
-
-def add_empty(name: str, location: tuple[float, float, float] = (0.0, 0.0, 0.0), yaw_deg: float = 0.0) -> bpy.types.Object:
-    empty = bpy.data.objects.new(name, None)
-    empty.location = location
-    empty.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
-    bpy.context.scene.collection.objects.link(empty)
-    return empty

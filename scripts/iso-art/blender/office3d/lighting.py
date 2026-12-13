@@ -12,6 +12,7 @@ import math
 import bpy
 from mathutils import Vector
 
+from .empties import add_empty
 from .units import grid_to_world
 
 SUN_ELEVATION_DEG = 64.0
@@ -30,10 +31,7 @@ def toward_sun() -> Vector:
 
 
 def add_sun_marker() -> bpy.types.Object:
-    marker = bpy.data.objects.new(SUN_MARKER, None)
-    marker.location = toward_sun()
-    bpy.context.scene.collection.objects.link(marker)
-    return marker
+    return add_empty(SUN_MARKER, tuple(toward_sun()))
 
 
 def add_sun_lamp() -> bpy.types.Object:

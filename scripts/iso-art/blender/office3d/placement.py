@@ -5,9 +5,10 @@ out from the same layout and manifest."""
 import math
 from dataclasses import dataclass
 
-from .furniture_shape import DESK_SURFACE_PX, SURFACE_PLACEMENT, item_shape
+from .furniture_shape import DESK_SURFACE_PX, SURFACE_PLACEMENT, WALL_PLACEMENT, item_shape
 from .layout import OfficeLayout
 from .manifest import FurnitureItem, FurnitureVariant, OfficeManifest
+from .room import PANE_HALF_WORLD_PX, TILE_WORLD_PX
 from .units import scaled_height
 
 DEFAULT_ORIENTATION = "front"
@@ -84,6 +85,19 @@ def place_furniture(manifest: OfficeManifest, layout: OfficeLayout) -> list[Plac
         item, variant = manifest.item_of_type(entry.type)
         placed.append(PlacedItem(entry.uid, item, variant, entry.col, entry.row))
     return placed
+
+
+def mounted_centre(placed: PlacedItem, layout: OfficeLayout) -> tuple[float, float]:
+    """Where an item's origin goes: its footprint's centre, except that a wall
+    item on a glass partition moves back to the pane through the tile's middle,
+    since it hangs on the face along its footprint's front edge."""
+    col, row = placed.centre
+    first = (placed.col, placed.row)
+    if placed.item.placement != WALL_PLACEMENT or not layout.is_wall(*first) or layout.is_back_wall(*first):
+        return col, row
+    step = FACING_STEPS[ORIENTATION_FACINGS[placed.orientation]]
+    shift = 0.5 - PANE_HALF_WORLD_PX / TILE_WORLD_PX
+    return col - step[0] * shift, row - step[1] * shift
 
 
 def base_height(placed: PlacedItem, everything: list[PlacedItem]) -> float:

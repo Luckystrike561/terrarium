@@ -13,13 +13,13 @@ from dataclasses import dataclass
 
 import bpy
 
+from .empties import add_empty
 from .furniture import build_item
 from .furniture_shape import DESK_SURFACE_PX, SURFACE_PLACEMENT, WALL_PLACEMENT, item_shape
 from .lighting import add_sun_marker
 from .manifest import FurnitureItem, OfficeManifest
 from .materials import Palette
 from .meshes import MeshBuilder, Placement
-from .office import add_empty
 from .room import DEFAULT_WALL_COLOR, FLOOR_CUTS, SKIRTING_COLOR, SKIRTING_DEPTH, SKIRTING_HEIGHT
 from .units import grid_to_world, scaled_height
 
