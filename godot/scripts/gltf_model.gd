@@ -1,0 +1,34 @@
+class_name GltfModel
+extends RefCounted
+
+## A model of the 3D office, read at run time from the .glb Blender exports
+## and given flat Lambert materials: its glTF base colour, the occlusion baked
+## into its vertex colours multiplied in, no specular highlight. The .glb
+## files ship as they are (their importer is "keep"): Godot's scene import
+## gives the imported nodes random ids, so importing them would make every web
+## export differ from the last.
+
+
+static func instantiate(path: String) -> Node3D:
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	var error := document.append_from_file(path, state)
+	if error != OK:
+		push_error("Cannot read %s: %s" % [path, error_string(error)])
+		return null
+	var scene := document.generate_scene(state) as Node3D
+	for mesh_instance: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		_flatten(mesh_instance.mesh)
+	return scene
+
+
+static func _flatten(mesh: Mesh) -> void:
+	for surface in mesh.get_surface_count():
+		var material := mesh.surface_get_material(surface) as StandardMaterial3D
+		if material == null:
+			continue
+		material.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
+		material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		material.metallic = 0.0
+		material.roughness = 1.0
+		material.vertex_color_use_as_albedo = mesh.surface_get_format(surface) & Mesh.ARRAY_FORMAT_COLOR != 0

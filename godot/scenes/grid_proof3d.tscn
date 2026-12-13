@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://d37fk4msyrei0"]
+
+[ext_resource type="Script" uid="uid://c2xp2m0gqxk5u" path="res://scripts/grid_proof3d.gd" id="1_proof"]
+[ext_resource type="Script" uid="uid://krtrpccbw4dl" path="res://scripts/office_camera_3d.gd" id="2_camera"]
+
+[node name="GridProof3D" type="Node3D" unique_id=2047113876]
+script = ExtResource("1_proof")
+
+[node name="Camera" type="Camera3D" parent="." unique_id=1166429730]
+script = ExtResource("2_camera")

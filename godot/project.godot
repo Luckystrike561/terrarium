@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Terrarium"
-run/main_scene="res://scenes/office.tscn"
+run/main_scene="res://scenes/launch.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.png"
 boot_splash/show_image=false

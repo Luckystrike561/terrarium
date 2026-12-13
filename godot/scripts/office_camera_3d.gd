@@ -1,0 +1,101 @@
+class_name OfficeCamera3D
+extends Camera3D
+
+## The 3D office's orthographic camera, on the office manifest's projection:
+## azimuth 45 degrees and elevation 30, so a floor tile is a 32 x 16 diamond
+## at zoom 1 and a 96 x 48 one at zoom 3, and a unit of height spans
+## cos(30) * 32 / sqrt(2) = 19.6 px at zoom 1. A unit square seen from
+## elevation e is sin(e) times as tall as it is wide, and only sin(30) is
+## 1/2: 26.565 degrees is the slope of the diamond's edges on screen, not the
+## elevation. The world origin always sits on a pixel corner, so every tile
+## corner does too. Zooms one whole step per wheel gesture around the cursor.
+
+signal view_changed(zoom: int, origin_px: Vector2i)
+
+const AZIMUTH_DEG := 45.0
+const ELEVATION_DEG := 30.0
+const TILE_WIDTH_PX := 32
+const ZOOM_MIN := 1
+const ZOOM_MAX := 4
+## Far enough back along the view axis that nothing in the office is behind the camera.
+const DISTANCE_UNITS := 40.0
+## Wheel events closer together than this are one gesture and zoom one step,
+## as the 2D office's camera counts them.
+const WHEEL_GESTURE_GAP_MS := 150
+
+var zoom := ZOOM_MIN
+var elevation_deg := ELEVATION_DEG
+## Frame px, from the frame's top-left corner, the world origin sits on.
+var origin_px := Vector2i.ZERO
+var _last_wheel_ms := -WHEEL_GESTURE_GAP_MS
+
+
+func _init() -> void:
+	projection = PROJECTION_ORTHOGONAL
+	keep_aspect = KEEP_HEIGHT
+	near = 0.1
+	far = 2 * DISTANCE_UNITS
+
+
+## Frame px per world unit on the image plane.
+func px_per_unit() -> float:
+	return TILE_WIDTH_PX * zoom / sqrt(2.0)
+
+
+## Where a world point lands, in frame px from the frame's top-left corner.
+func frame_point(world: Vector3) -> Vector2:
+	var view := view_basis()
+	return Vector2(origin_px) + Vector2(world.dot(view.x), -world.dot(view.y)) * px_per_unit()
+
+
+func view_basis() -> Basis:
+	return Basis.from_euler(Vector3(deg_to_rad(-elevation_deg), deg_to_rad(AZIMUTH_DEG), 0.0))
+
+
+func set_view(next_zoom: int, next_origin_px: Vector2i) -> void:
+	zoom = clampi(next_zoom, ZOOM_MIN, ZOOM_MAX)
+	origin_px = next_origin_px
+	var frame := _frame_size()
+	var px := px_per_unit()
+	var view := view_basis()
+	size = frame.y / px
+	var right := view.x * (frame.x / 2.0 - origin_px.x) / px
+	var up := view.y * (origin_px.y - frame.y / 2.0) / px
+	transform = Transform3D(view, right + up + view.z * DISTANCE_UNITS)
+	view_changed.emit(zoom, origin_px)
+
+
+## The largest whole zoom at which every point shows, centred.
+func fit(points: PackedVector3Array) -> void:
+	zoom = ZOOM_MIN
+	origin_px = Vector2i.ZERO
+	var bounds := Rect2(frame_point(points[0]), Vector2.ZERO)
+	for point in points:
+		bounds = bounds.expand(frame_point(point))
+	var frame := _frame_size()
+	var fitted := clampi(floori(minf(frame.x / bounds.size.x, frame.y / bounds.size.y)), ZOOM_MIN, ZOOM_MAX)
+	set_view(fitted, Vector2i((frame / 2 - bounds.get_center() * fitted).round()))
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton and event.pressed):
+		return
+	if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+		_wheel_at(1, event.position)
+	elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		_wheel_at(-1, event.position)
+
+
+func _wheel_at(step: int, anchor: Vector2) -> void:
+	var now := Time.get_ticks_msec()
+	var starts_gesture := now - _last_wheel_ms >= WHEEL_GESTURE_GAP_MS
+	_last_wheel_ms = now
+	var next_zoom := clampi(zoom + step, ZOOM_MIN, ZOOM_MAX)
+	if not starts_gesture or next_zoom == zoom:
+		return
+	var point := (anchor - Vector2(origin_px)) / zoom
+	set_view(next_zoom, Vector2i((anchor - point * next_zoom).round()))
+
+
+func _frame_size() -> Vector2:
+	return get_viewport().get_visible_rect().size
