@@ -1,6 +1,6 @@
 #!/usr/bin/env -S npx tsx
 /**
- * `npm run godot:office3d`: the 3D scene's projection proof and screenshot,
+ * `npm run godot:office3d`: the 3D scenes' proof, checks and screenshots,
  * from the built web export, in Chromium, as godot:check runs the 2D one.
  *
  * Proof: the export's grid proof scene renders a 3 × 3 checker through the 3D
@@ -9,11 +9,18 @@
  * on screen, and at 30° every pixel's tile must be the one the office's 32 × 16
  * projection puts there. Writes the panels to docs/architecture/img/.
  *
- * Screenshot: the real server launches the export into the 3D office
- * (TERRARIUM_GODOT_SCENE=office3d), zoomed one step between the desk and the
- * walking worker, saved as docs/architecture/img/office3d-m1.png. The worker
- * must then walk and idle in all eight facings without its facing ever
- * turning faster than it turns, and any console error or warning fails the run.
+ * Showroom: every furniture item of the office manifest must be drawn, and
+ * nothing else. Scale: the desk, chair, monitor and worker the scale check
+ * measures must come out at the sizes the office is built to.
+ *
+ * Office: the real server launches the export into the 3D office
+ * (TERRARIUM_GODOT_SCENE=office3d) on the LAN godot:check states its budget
+ * for. Every item of the default layout must be drawn at its cell and
+ * rotation and a worker seated on every seat the current client finds, the
+ * first frame must come within the budget, and the whole office is saved as
+ * docs/architecture/img/office3d-m2.png. The walking worker must then walk and
+ * idle in all eight facings without its facing ever turning faster than it
+ * turns. Any console error or warning fails the run.
  *
  * Needs `npm run build` and `npm run godot:export` first.
  */
@@ -25,7 +32,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { type Browser, chromium, type Page } from '@playwright/test';
+import { type Browser, chromium, type Page, type Response } from '@playwright/test';
 import { PNG } from 'pngjs';
 
 import {
@@ -36,15 +43,29 @@ import {
   proofPanel,
   type ProofView,
 } from './gridProof.js';
+import {
+  loadExpectations,
+  type OfficeExpectations,
+  officeFailures,
+  type OfficeSceneReport,
+  scaleFailures,
+  showroomFailures,
+} from './office3dScene.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const CLI = path.join(REPO_ROOT, 'dist', 'cli.js');
+const DIST_ROOT = path.join(REPO_ROOT, 'dist');
+const CLI = path.join(DIST_ROOT, 'cli.js');
 const IMAGE_DIR = path.join(REPO_ROOT, 'docs', 'architecture', 'img');
 const PROOF_IMAGE = path.join(IMAGE_DIR, 'office3d-grid-proof.png');
-const SCREENSHOT = path.join(IMAGE_DIR, 'office3d-m1.png');
+const OFFICE_IMAGE = path.join(IMAGE_DIR, 'office3d-m2.png');
+const SHOWROOM_IMAGE = path.join(IMAGE_DIR, 'office3d-m2-furniture.png');
+const SCALE_IMAGE = path.join(IMAGE_DIR, 'office3d-m2-scale.png');
 const ROUTE = '/godot/';
 const PROOF_HOOK = '__terrariumGridProof';
 const OFFICE_HOOK = '__terrariumOffice3d';
+const SCENE_HOOK = '__terrariumOffice3dScene';
+const SHOWROOM_HOOK = '__terrariumFurniture3d';
+const SCALE_HOOK = '__terrariumScale3d';
 const READY_MARK = 'terrarium:office3d-ready';
 /** The elevation the camera uses, and the diamond's edge slope it is often mistaken for. */
 const ELEVATIONS_DEG = [30, 26.565];
@@ -67,13 +88,19 @@ const SERVER_START_TIMEOUT_MS = 15_000;
 const HOOK_TIMEOUT_MS = 30_000;
 /** How long the worker walks before the screenshot, so it is mid-route. */
 const SCREENSHOT_DELAY_MS = 2600;
-/** Eight legs of two tiles and eight one-second pauses, with room to spare. */
+/** Eight one-tile legs and eight one-second pauses, with room to spare. */
 const OCTAGON_TIMEOUT_MS = 60_000;
 const FACINGS = 8;
 /** The worker's TURN_DEG_PER_SEC, and rounding on top: a faster turn between two frames is a facing that popped. */
 const MAX_TURN_DEG_PER_SEC = 540 + 1;
 /** The driver warning a canvas capture can trigger: this script's own readback, not the page. */
 const READ_PIXELS_WARNING = 'GPU stall due to ReadPixels';
+/** godot:check's LAN and budget, and what the 2D scene measures against them. */
+const LAN_BYTES_PER_SECOND = (100 * 1000 * 1000) / 8;
+const LAN_LATENCY_MS = 2;
+const MAX_PAYLOAD_BYTES = 25 * 1000 * 1000;
+const MAX_FIRST_FRAME_MS = 4000;
+const PIXEL_SCENE_PAYLOAD_BYTES = 7.35 * 1000 * 1000;
 
 interface ProofResult {
   elevationDeg: number;
@@ -87,6 +114,12 @@ interface ProofResult {
 interface PageGlobals {
   [hook: string]: unknown;
   requestAnimationFrame(callback: (time: number) => void): number;
+}
+
+interface OpenedPage {
+  page: Page;
+  consoleProblems: string[];
+  responses: Response[];
 }
 
 function freePort(): Promise<number> {
@@ -124,12 +157,18 @@ async function startServer(port: number, home: string): Promise<ChildProcess> {
   );
 }
 
-/** Opens the export, its launch arguments replaced by `launchArguments` when given. */
+/**
+ * Opens the export, its launch arguments replaced by `launchArguments` when
+ * given, on godot:check's LAN when `throttled`.
+ */
 async function openExport(
   browser: Browser,
   url: string,
-  launchArguments: string[] | null,
-): Promise<{ page: Page; consoleProblems: string[] }> {
+  {
+    launchArguments = null,
+    throttled = false,
+  }: { launchArguments?: string[] | null; throttled?: boolean },
+): Promise<OpenedPage> {
   const page = await browser.newPage({ viewport: BROWSER_VIEWPORT });
   const consoleProblems: string[] = [];
   page.on('console', (message) => {
@@ -141,6 +180,18 @@ async function openExport(
     }
   });
   page.on('pageerror', (error) => consoleProblems.push(`pageerror: ${error.message}`));
+  const responses: Response[] = [];
+  page.on('response', (response) => responses.push(response));
+  if (throttled) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.enable');
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: LAN_LATENCY_MS,
+      downloadThroughput: LAN_BYTES_PER_SECOND,
+      uploadThroughput: LAN_BYTES_PER_SECOND,
+    });
+  }
   if (launchArguments) {
     await page.route(url, async (route) => {
       const response = await route.fetch();
@@ -152,7 +203,7 @@ async function openExport(
     });
   }
   await page.goto(url);
-  return { page, consoleProblems };
+  return { page, consoleProblems, responses };
 }
 
 function waitForHook<T>(page: Page, hook: string): Promise<T> {
@@ -205,6 +256,14 @@ async function captureFrame(
   return { png, frame, blurredPixels };
 }
 
+/** The console problems and unscaled frame pixels of a page, as failures named after its scene. */
+function pageFailures(scene: string, consoleProblems: string[], blurredPixels: number): string[] {
+  const failures = consoleProblems.map((problem) => `${scene}: console ${problem}`);
+  if (blurredPixels > 0)
+    failures.push(`${scene}: ${blurredPixels} frame pixels not a uniform block`);
+  return failures;
+}
+
 async function runProof(
   browser: Browser,
   url: string,
@@ -215,13 +274,13 @@ async function runProof(
   for (const elevationDeg of ELEVATIONS_DEG) {
     const row: PNG[] = [];
     for (const zoom of ZOOMS) {
-      const launch = [
+      const launchArguments = [
         '--',
         '--scene=grid_proof3d',
         `--zoom=${zoom}`,
         `--elevation=${elevationDeg}`,
       ];
-      const { page, consoleProblems } = await openExport(browser, url, launch);
+      const { page, consoleProblems } = await openExport(browser, url, { launchArguments });
       const view = await waitForHook<ProofView>(page, PROOF_HOOK);
       const { frame, blurredPixels } = await captureFrame(page);
       const mismatched = mismatchedPixels(frame, view, PROOF_COLORS);
@@ -234,12 +293,8 @@ async function runProof(
         blurredPixels,
       });
       failures.push(
-        ...consoleProblems.map((problem) => `proof ${elevationDeg}° ${zoom}×: console ${problem}`),
+        ...pageFailures(`proof ${elevationDeg}° ${zoom}×`, consoleProblems, blurredPixels),
       );
-      if (blurredPixels > 0)
-        failures.push(
-          `proof ${elevationDeg}° ${zoom}×: ${blurredPixels} frame pixels not a uniform block`,
-        );
       if (elevationDeg === ELEVATIONS_DEG[0] && mismatched.size > 0) {
         failures.push(
           `proof ${elevationDeg}° ${zoom}×: ${mismatched.size} pixels off the 32 × 16 grid`,
@@ -254,40 +309,98 @@ async function runProof(
   return { results, failures };
 }
 
+/** Opens a scene the server does not launch, waits for its hook and saves its frame to `image`. */
+async function shootScene<T>(
+  browser: Browser,
+  url: string,
+  scene: string,
+  hook: string,
+  image: string,
+): Promise<{ report: T; failures: string[] }> {
+  const { page, consoleProblems } = await openExport(browser, url, {
+    launchArguments: ['--', `--scene=${scene}`],
+  });
+  const report = await waitForHook<T>(page, hook);
+  const { png, blurredPixels } = await captureFrame(page);
+  fs.writeFileSync(image, png);
+  await page.close();
+  return { report, failures: pageFailures(scene, consoleProblems, blurredPixels) };
+}
+
+async function runShowroom(
+  browser: Browser,
+  url: string,
+  expected: OfficeExpectations,
+): Promise<{ summary: object; failures: string[] }> {
+  const { report, failures } = await shootScene<{ items: string[] }>(
+    browser,
+    url,
+    'furniture3d',
+    SHOWROOM_HOOK,
+    SHOWROOM_IMAGE,
+  );
+  failures.push(...showroomFailures(report.items, expected));
+  return {
+    summary: { items: report.items.length, manifestItems: expected.manifestItems.length },
+    failures,
+  };
+}
+
+async function runScaleCheck(
+  browser: Browser,
+  url: string,
+): Promise<{ summary: object; failures: string[] }> {
+  const { report, failures } = await shootScene<{ sizes: Record<string, number> }>(
+    browser,
+    url,
+    'scale_check3d',
+    SCALE_HOOK,
+    SCALE_IMAGE,
+  );
+  failures.push(...scaleFailures(report.sizes));
+  const sizes = Object.fromEntries(
+    Object.entries(report.sizes).map(([name, size]) => [name, Number(size.toFixed(3))]),
+  );
+  return { summary: sizes, failures };
+}
+
 interface OfficeView {
   zoom: number;
   originX: number;
   originY: number;
   workerX: number;
   workerY: number;
-  deskX: number;
-  deskY: number;
-  modelLoadMs: Record<string, number>;
   facingsWalked: number;
   facingsIdled: number;
   maxTurnDegPerSec: number;
 }
 
-async function takeScreenshot(
+async function payloadBytes(responses: Response[]): Promise<number> {
+  let total = 0;
+  for (const response of responses) total += (await response.request().sizes()).responseBodySize;
+  return total;
+}
+
+async function runOffice(
   browser: Browser,
   url: string,
+  expected: OfficeExpectations,
 ): Promise<{ summary: object; failures: string[] }> {
-  const { page, consoleProblems } = await openExport(browser, url, null);
+  const { page, consoleProblems, responses } = await openExport(browser, url, { throttled: true });
   const readyMs = await page
     .waitForFunction((mark) => performance.getEntriesByName(mark)[0]?.startTime, READY_MARK, {
       timeout: HOOK_TIMEOUT_MS,
     })
     .then((handle) => handle.jsonValue());
+  const scene = await waitForHook<OfficeSceneReport>(page, SCENE_HOOK);
+  const payload = await payloadBytes(responses);
+  await page.waitForTimeout(SCREENSHOT_DELAY_MS);
   const fitted = await waitForHook<OfficeView>(page, OFFICE_HOOK);
-  const anchor = {
-    x: ((fitted.workerX + fitted.deskX) / 2) * STRETCH,
-    y: ((fitted.workerY + fitted.deskY) / 2) * STRETCH,
-  };
-  await page.mouse.move(anchor.x, anchor.y);
+  const { frame, blurredPixels, png } = await captureFrame(page);
+  fs.writeFileSync(OFFICE_IMAGE, png);
+  await page.mouse.move(fitted.workerX * STRETCH, fitted.workerY * STRETCH);
   await page.mouse.wheel(0, -100);
   await page.waitForTimeout(SCREENSHOT_DELAY_MS);
-  const { frame, blurredPixels, png } = await captureFrame(page);
-  fs.writeFileSync(SCREENSHOT, png);
   const zoomed = await waitForHook<OfficeView>(page, OFFICE_HOOK);
   const octagon = await page
     .waitForFunction(
@@ -300,10 +413,9 @@ async function takeScreenshot(
     )
     .then((handle) => handle.jsonValue() as Promise<OfficeView>);
   await page.close();
-  const failures = consoleProblems.map((problem) => `office3d: console ${problem}`);
-  if (blurredPixels > 0)
-    failures.push(`office3d: ${blurredPixels} frame pixels not a uniform block`);
-  if (zoomed.zoom !== fitted.zoom + 1)
+  const failures = pageFailures('office3d', consoleProblems, blurredPixels);
+  failures.push(...officeFailures(scene, expected));
+  if (zoomed.zoom !== Math.floor(fitted.zoom) + 1)
     failures.push(`office3d: the wheel zoomed ${fitted.zoom} to ${zoomed.zoom}`);
   if (frame.data.every((value, i) => i % 4 === 3 || value === frame.data[i % 4])) {
     failures.push('office3d: the frame is one flat colour');
@@ -313,12 +425,30 @@ async function takeScreenshot(
       `office3d: the worker turned at ${Math.round(octagon.maxTurnDegPerSec)}°/s, a pop past the ${MAX_TURN_DEG_PER_SEC}°/s it turns at`,
     );
   }
+  if (readyMs >= MAX_FIRST_FRAME_MS)
+    failures.push(
+      `office3d: first frame at ${Math.round(readyMs)} ms, budget ${MAX_FIRST_FRAME_MS} ms`,
+    );
+  if (payload >= MAX_PAYLOAD_BYTES)
+    failures.push(`office3d: payload ${payload} bytes, budget ${MAX_PAYLOAD_BYTES}`);
   return {
     summary: {
-      readyMs: Math.round(readyMs),
+      firstFrameMs: Math.round(readyMs),
+      firstFrameBudgetMs: MAX_FIRST_FRAME_MS,
+      payloadBytes: payload,
+      pixelScenePayloadBytes: PIXEL_SCENE_PAYLOAD_BYTES,
+      frameTriangles: scene.frameTriangles,
+      frameDrawCalls: scene.frameDrawCalls,
+      frameObjects: scene.frameObjects,
+      furnitureDrawn: Object.keys(scene.furniture).length,
+      furnitureTriangles: Object.values(scene.furniture).reduce(
+        (sum, item) => sum + item.triangles,
+        0,
+      ),
+      sitters: scene.sitters.length,
+      modelLoadMs: scene.modelLoadMs,
       fittedZoom: fitted.zoom,
-      screenshotZoom: zoomed.zoom,
-      modelLoadMs: fitted.modelLoadMs,
+      wheelZoom: zoomed.zoom,
       facingsWalked: octagon.facingsWalked,
       facingsIdled: octagon.facingsIdled,
       maxTurnDegPerSec: Math.round(octagon.maxTurnDegPerSec),
@@ -328,12 +458,13 @@ async function takeScreenshot(
 }
 
 async function main(): Promise<void> {
-  for (const required of [CLI, path.join(REPO_ROOT, 'dist', 'godot', 'index.html')]) {
+  for (const required of [CLI, path.join(DIST_ROOT, 'godot', 'index.html')]) {
     if (!fs.existsSync(required))
       throw new Error(
         `${path.relative(REPO_ROOT, required)} is missing: run npm run build and npm run godot:export`,
       );
   }
+  const expected = await loadExpectations(DIST_ROOT);
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'terrarium-godot-office3d-'));
   let server: ChildProcess | undefined;
   let browser: Browser | undefined;
@@ -343,12 +474,30 @@ async function main(): Promise<void> {
     browser = await chromium.launch({ args: CHROMIUM_ARGS });
     const url = `http://127.0.0.1:${port}${ROUTE}`;
     const proof = await runProof(browser, url);
-    const screenshot = await takeScreenshot(browser, url);
-    console.log(JSON.stringify({ proof: proof.results, office3d: screenshot.summary }, null, 2));
+    const showroom = await runShowroom(browser, url, expected);
+    const scale = await runScaleCheck(browser, url);
+    const office = await runOffice(browser, url, expected);
     console.log(
-      `[godot:office3d] wrote ${path.relative(REPO_ROOT, PROOF_IMAGE)} and ${path.relative(REPO_ROOT, SCREENSHOT)}`,
+      JSON.stringify(
+        {
+          proof: proof.results,
+          furniture3d: showroom.summary,
+          scale_check3d: scale.summary,
+          office3d: office.summary,
+        },
+        null,
+        2,
+      ),
     );
-    const failures = [...proof.failures, ...screenshot.failures];
+    console.log(
+      `[godot:office3d] wrote ${[PROOF_IMAGE, SHOWROOM_IMAGE, SCALE_IMAGE, OFFICE_IMAGE].map((image) => path.relative(REPO_ROOT, image)).join(', ')}`,
+    );
+    const failures = [
+      ...proof.failures,
+      ...showroom.failures,
+      ...scale.failures,
+      ...office.failures,
+    ];
     for (const failure of failures) console.error(`[godot:office3d] FAIL ${failure}`);
     if (failures.length > 0) process.exitCode = 1;
   } finally {
