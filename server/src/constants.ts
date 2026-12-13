@@ -44,6 +44,8 @@ export const MAX_HOOK_BODY_SIZE = 65_536; // 64KB
 export const GODOT_ROUTE_PREFIX = '/godot';
 /** Directory under dist/ that `npm run godot:export` writes the export to. */
 export const GODOT_EXPORT_DIR = 'godot';
+/** The export's page, which starts the engine with the launch arguments it sets. */
+export const GODOT_INDEX_FILE = 'index.html';
 /** Route the Pixi client is served under, whichever client the root route serves. */
 export const PIXI_ROUTE_PREFIX = '/pixi';
 /** Route the office manifest and sprite sheets are served under. The Godot client reads them by absolute path. */
@@ -54,6 +56,12 @@ export const OFFICE_CLIENTS = ['pixi', 'godot'] as const;
 export const DEFAULT_ROOT_CLIENT = 'pixi';
 /** Environment variable naming the client the root route serves, one of OFFICE_CLIENTS. */
 export const ROOT_CLIENT_ENV = 'TERRARIUM_CLIENT';
+/** Scenes the Godot export can be launched into: its 2D office and the 3D one. */
+export const GODOT_SCENES = ['office', 'office3d'] as const;
+/** The scene the Godot export runs when GODOT_SCENE_ENV is unset, as it runs with no launch argument. */
+export const DEFAULT_GODOT_SCENE = 'office';
+/** Environment variable naming the scene the Godot export launches into, one of GODOT_SCENES. */
+export const GODOT_SCENE_ENV = 'TERRARIUM_GODOT_SCENE';
 
 // ── Layout/Config Persistence ──────────────────────────────
 export const LAYOUT_FILE_DIR = '.terrarium';

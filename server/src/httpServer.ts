@@ -13,7 +13,9 @@ import type { AssetCache, SetHooksEnabledSideEffect } from './clientMessageHandl
 import { handleClientMessage } from './clientMessageHandler.js';
 import {
   ASSETS_ROUTE_PREFIX,
+  DEFAULT_GODOT_SCENE,
   DEFAULT_ROOT_CLIENT,
+  GODOT_INDEX_FILE,
   GODOT_ROUTE_PREFIX,
   HOOK_API_PREFIX,
   MAX_HOOK_BODY_SIZE,
@@ -21,6 +23,8 @@ import {
   PIXI_ROUTE_PREFIX,
   WS_CLOSE_FORBIDDEN_ORIGIN,
 } from './constants.js';
+import type { GodotScene } from './godotLaunchPage.js';
+import { encodePage, pickPageEncoding, withLaunchScene } from './godotLaunchPage.js';
 import type { AgentState } from './types.js';
 
 /** An office client the server can serve while the Godot client replaces the Pixi one. */
@@ -44,6 +48,8 @@ export interface HttpServerOptions {
   godotDir?: string;
   /** The client the root route serves. Default: DEFAULT_ROOT_CLIENT */
   rootClient?: OfficeClient;
+  /** The scene the Godot export launches into. Default: DEFAULT_GODOT_SCENE */
+  godotScene?: GodotScene;
   /** Cached assets loaded at startup (standalone only) */
   assetCache?: AssetCache;
   /** Callback when a hook event is received */
@@ -98,7 +104,7 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
  * Serves every built client on its own route, `/pixi/` and `/godot/`, and the
  * root client at `/` as well. Throws when the root client is the Godot client
  * and its export was never built, so a server never starts with a root route
- * that cannot load.
+ * that cannot load, and when the export's page cannot launch the scene asked for.
  */
 async function registerOfficeClientRoutes(
   app: FastifyInstance,
@@ -110,7 +116,8 @@ async function registerOfficeClientRoutes(
       ? options.godotDir
       : undefined;
 
-  if ((options.rootClient ?? DEFAULT_ROOT_CLIENT) === 'godot') {
+  const rootIsGodot = (options.rootClient ?? DEFAULT_ROOT_CLIENT) === 'godot';
+  if (rootIsGodot) {
     if (godotDir === undefined) {
       throw new Error(
         `The root route is set to the Godot client, but its export was not found at ${options.godotDir ?? '(no path)'}. Build it with \`npm run godot:export\`.`,
@@ -126,6 +133,40 @@ async function registerOfficeClientRoutes(
   }
   if (godotDir !== undefined) {
     await registerClientRoute(app, GODOT_ROUTE_PREFIX, { root: godotDir, preCompressed: true });
+    const scene = options.godotScene ?? DEFAULT_GODOT_SCENE;
+    if (scene !== DEFAULT_GODOT_SCENE) {
+      const pages = [`${GODOT_ROUTE_PREFIX}/`, `${GODOT_ROUTE_PREFIX}/${GODOT_INDEX_FILE}`];
+      const rootPages = rootIsGodot ? ['/', `/${GODOT_INDEX_FILE}`] : [];
+      registerGodotLaunchPage(app, godotDir, scene, [...pages, ...rootPages]);
+    }
+  }
+}
+
+/**
+ * The export's page at `urls`, launching its engine into `scene`, in place of
+ * the file as `npm run godot:export` wrote it. Read per request like the
+ * export's other files, so a re-export is served at once, and compressed as
+ * its precompressed siblings would be. Checks the page once up front.
+ */
+function registerGodotLaunchPage(
+  app: FastifyInstance,
+  godotDir: string,
+  scene: GodotScene,
+  urls: readonly string[],
+): void {
+  const indexPath = path.join(godotDir, GODOT_INDEX_FILE);
+  withLaunchScene(fs.readFileSync(indexPath, 'utf8'), scene);
+  for (const url of urls) {
+    app.get(url, async (req, reply) => {
+      const page = withLaunchScene(await fs.promises.readFile(indexPath, 'utf8'), scene);
+      const encoding = pickPageEncoding(req.headers['accept-encoding']);
+      reply
+        .header('content-type', 'text/html; charset=utf-8')
+        .header('cache-control', 'public, max-age=0')
+        .header('vary', 'accept-encoding');
+      if (encoding !== 'identity') reply.header('content-encoding', encoding);
+      return reply.send(encodePage(page, encoding));
+    });
   }
 }
 

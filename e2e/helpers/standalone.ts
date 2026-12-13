@@ -78,6 +78,8 @@ export interface LaunchStandaloneOptions {
   distDir?: string;
   /** `TERRARIUM_CLIENT` for the host. Unset by default, whatever the developer's shell selects. */
   rootClient?: string;
+  /** `TERRARIUM_GODOT_SCENE` for the host. Unset by default, whatever the developer's shell selects. */
+  godotScene?: string;
   /** Path the page opens the printed URL on, its `?token=` kept. Default: the printed path, `/`. */
   openPath?: string;
 }
@@ -139,6 +141,7 @@ function spawnStandaloneHost(args: {
   provider?: string;
   distDir?: string;
   rootClient?: string;
+  godotScene?: string;
 }): ChildProcessWithoutNullStreams {
   const cliPath = args.distDir === undefined ? STANDALONE_CLI : path.join(args.distDir, 'cli.js');
   if (!fs.existsSync(cliPath)) {
@@ -161,6 +164,7 @@ function spawnStandaloneHost(args: {
       TERRARIUM_DEBUG_LOG: path.join(args.homeDir, '.terrarium', 'debug.log'),
       CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
       TERRARIUM_CLIENT: args.rootClient,
+      TERRARIUM_GODOT_SCENE: args.godotScene,
     },
     stdio: 'pipe',
   });
@@ -367,6 +371,7 @@ export async function launchStandalone(
       provider: options.provider,
       distDir: options.distDir,
       rootClient: options.rootClient,
+      godotScene: options.godotScene,
     });
     proc.stdout.on('data', (chunk) => {
       hostStdout += chunk.toString();
