@@ -4,8 +4,6 @@ from modelling.items import ItemSpec
 from modelling.model import Model
 from modelling.palette import SCREEN
 
-INSET = 0.04
-
 
 def pc(model: Model, spec: ItemSpec) -> None:
     top = spec.height

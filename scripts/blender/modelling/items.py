@@ -29,8 +29,6 @@ class ItemSpec:
     # Above the model's own base: a surface item's base is the desk top.
     height: float
     seat_height: float | None
-    orientations: frozenset[str]
-    states: frozenset[str]
 
 
 def read_items(manifest_path: Path) -> list[ItemSpec]:
@@ -57,6 +55,4 @@ def _item(entry: dict) -> ItemSpec:
         depth=front["footprint"]["depth"],
         height=units_from_iso_px(entry["heightZ"] - base_iso_px),
         seat_height=units_from_iso_px(seat_z) if seat_z is not None else None,
-        orientations=frozenset(v["orientation"] for v in entry["variants"] if v["orientation"]),
-        states=frozenset(v["state"] for v in entry["variants"] if v["state"]),
     )

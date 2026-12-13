@@ -5,8 +5,6 @@ import math
 from modelling.items import ItemSpec
 from modelling.model import Model
 
-# Reach of foliage from the footprint centre, leaving a gap to the neighbouring tile.
-FOLIAGE_REACH = 0.45
 SOIL_INSET = 0.035
 POT_LIP = 0.06
 BLADE_HALF_THICKNESS = 0.018

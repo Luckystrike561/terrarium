@@ -16,7 +16,7 @@ import bmesh
 import bpy
 from mathutils import Vector
 
-from modelling.baking import OCCLUSION_ATTRIBUTE, SHADOW_NAME, bake_occlusion, floor_occluder
+from modelling.baking import OCCLUSION_ATTRIBUTE, SHADOW_HEIGHT, SHADOW_NAME, bake_occlusion, floor_occluder
 from modelling.model import Model, material
 from modelling.palette import CONTACT_SHADOW
 
@@ -29,7 +29,6 @@ SEAT_DROP = HIP_HEIGHT - 0.04
 SHADOW_RADIUS = 0.2
 SHADOW_DARKNESS = 0.45
 SHADOW_SIDES = 16
-SHADOW_HEIGHT = 0.004
 
 # Bone → (head, tail, parent). Limbs hang straight down at rest, the feet point to the front (-y).
 BONES: dict[str, tuple[tuple[float, float, float], tuple[float, float, float], str | None]] = {
