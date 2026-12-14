@@ -121,7 +121,7 @@ TERRARIUM_CLIENT=godot node dist/cli.js --provider herdr,omp
 
 **Rolling back** is restarting the server without `TERRARIUM_CLIENT`, or with `TERRARIUM_CLIENT=pixi`. Nothing is rebuilt or copied, because both clients are already in `dist/`. Until the restart, the Pixi client stays at `/pixi/`.
 
-The Godot client runs only in a secure context: open it on `127.0.0.1` or `localhost`, or over HTTPS. A browser on another machine reaching the server over plain HTTP stops at a secure-context error, so use `/pixi/` there. The Docker image does not include the Godot export yet, so it serves the Pixi client only.
+The Godot client runs only in a secure context: open it on `127.0.0.1` or `localhost`, or over HTTPS. A browser on another machine reaching the server over plain HTTP stops at a secure-context error, so use `/pixi/` there. The Docker image ships the Godot export, so `-e TERRARIUM_CLIENT=godot` serves it at `/` there too.
 
 The Godot export also holds a 3D office, with no live agents yet: the default layout's room with every furniture item generated from the office manifest, a worker seated on each seat and one walking about. `TERRARIUM_GODOT_SCENE=office3d` makes the Godot client open in it, on `/godot/` and on `/` when `TERRARIUM_CLIENT=godot`. Unset or `office`, it opens in the 2D office as before, and any other value is refused at startup. See [the 3D scene](architecture/godot-3d.md).
 

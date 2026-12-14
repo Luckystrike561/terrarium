@@ -152,7 +152,7 @@ From a clean checkout this is the only step. It:
 
 The export is deterministic on the pinned Linux x86_64 and arm64 editors: from the same commit, Godot exports byte-identical files. `godot/web-export.sha256` records only those, not the `.br` and `.gz` siblings, because their bytes depend on the zlib and Brotli Node was built with. A Node linked against the system zlib, the devbox one included, writes different `.gz` siblings. The `Godot` workflow runs the same command and fails when `godot/web-export.sha256` changes, so a commit that changes the export must commit the new checksums too. Bumping Godot means changing `VERSION` and every hash in `pin.mjs`.
 
-The export is not part of `npm run build`, the npm package or the Docker image yet.
+The export is not part of `npm run build` or the npm package. The Docker image builds it in a stage of its own with the same command, fails when the export does not reproduce `godot/web-export.sha256`, and copies only `dist/godot/` into the runtime image, so the editor and the template never reach it.
 
 ## Serving
 
@@ -166,7 +166,7 @@ Whatever the switch says, each client keeps its own route: `/godot/` once export
 
 Rollback is the same switch: restart the server without it. Nothing is rebuilt or swapped, since both clients are already in `dist/`.
 
-The switch is ready before the client is. A browser on another machine over plain HTTP cannot run the export (see [Budget](#budget)), and the Docker image does not ship it, so `godot` fits a browser on the server's own machine or behind HTTPS until both change.
+The switch is ready before the client is. A browser on another machine over plain HTTP cannot run the export (see [Budget](#budget)), so `godot` fits a browser on the server's own machine or behind HTTPS until that changes. The Docker image ships the export, so the switch works there too.
 
 A second, independent switch, `TERRARIUM_GODOT_SCENE`, picks the scene the export runs wherever it is served, the 2D office unless it says `office3d` (see [godot-3d.md](godot-3d.md#launching-it)).
 

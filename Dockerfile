@@ -11,6 +11,19 @@ RUN npm ci
 COPY . .
 RUN npm run package
 
+# The Godot web export, like dist/, is the same on every platform. The pinned editor and the web template it reads
+# are hash-checked by the export script and stay in this stage and its cache mount, never in a layer the runtime
+# copies. Comparing the checksums with the committed ones ships only the export the repository vouches for.
+FROM --platform=$BUILDPLATFORM node:22.23.3-trixie-slim AS godot
+WORKDIR /app
+COPY package.json ./
+COPY scripts/godot/export.mjs scripts/godot/pin.mjs scripts/godot/zip.mjs scripts/godot/
+COPY godot/ godot/
+RUN --mount=type=cache,id=terrarium-godot,target=/app/.cache/godot \
+  cp godot/web-export.sha256 /tmp/committed.sha256 \
+  && npm run godot:export \
+  && diff /tmp/committed.sha256 godot/web-export.sha256
+
 FROM node:22.23.3-trixie-slim AS runtime
 # The server resolves the herdr socket and its state directory from $HOME. Pinning it keeps those paths at
 # the documented mount points when `--user` runs the container as a UID that has no passwd entry.
@@ -28,6 +41,7 @@ COPY webview-ui/package.json webview-ui/
 # The root `prepare` script runs husky, a dev dependency this install leaves out.
 RUN npm ci --omit=dev --ignore-scripts --workspace=server --include-workspace-root && npm cache clean --force
 COPY --from=build /app/dist ./dist
+COPY --from=godot /app/dist/godot ./dist/godot
 # A named volume mounted here starts with this ownership, so the server can write to it as `node`. The base
 # image's home is 0700, which would lock a `--user` UID out of the mounts below it.
 RUN chmod 0755 /home/node && install -d -o node -g node /home/node/.terrarium
