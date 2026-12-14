@@ -41,7 +41,7 @@ from office3d.contact_proof import SeatContact, prove_contacts  # noqa: E402
 from office3d.ergonomics import LAP_BASE_BOTTOM, LAPTOP_SIZE, lap_keyboard_target  # noqa: E402
 from office3d.figure import FIGURE_RIG, OFFICE_HEAD_RATIO, OFFICE_OUTFITS, build_figure, proportions  # noqa: E402
 from office3d.figure_motion import WALK_CYCLE_SECONDS, bake_walk_and_idle, walk_stride_m  # noqa: E402
-from office3d.furniture import WALL_PLACEMENT, SURFACE_PLACEMENT, LibraryItem, bake_library, build_library  # noqa: E402
+from office3d.furniture import SURFACE_PLACEMENT, WALL_PLACEMENT, LibraryItem, bake_library, build_library  # noqa: E402
 from office3d.gltf import export_glb  # noqa: E402
 from office3d.layout import OfficeLayout, load_layout  # noqa: E402
 from office3d.manifest import OfficeManifest, load_manifest  # noqa: E402
