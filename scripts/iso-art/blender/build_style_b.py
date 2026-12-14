@@ -32,22 +32,22 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 # Blender runs this file as a script, so the packages are importable only once its directory is on the path.
+from office3d import palette  # noqa: E402
+from office3d.ergonomics import keyboard_target  # noqa: E402
+from office3d.figure import FIGURE_RIG, HEAD_RATIOS, Outfit, build_figure, proportions  # noqa: E402
+from office3d.figure_motion import WALK_CYCLE_SECONDS, bake_walk_and_idle, walk_stride_m  # noqa: E402
 from office3d.gltf import export_glb  # noqa: E402
 from office3d.layout import OfficeLayout, PlacedFurniture  # noqa: E402
 from office3d.manifest import OfficeManifest, load_manifest  # noqa: E402
 from office3d.materials import Palette  # noqa: E402
 from office3d.meshes import MeshBuilder  # noqa: E402
 from office3d.occlusion import OcclusionBake, bake_occlusion  # noqa: E402
-from office3d.placements import plan_office  # noqa: E402
-from style_b import palette  # noqa: E402
-from style_b.ergonomics import keyboard_target  # noqa: E402
-from style_b.figure import FIGURE_RIG, HEAD_RATIOS, Outfit, build_figure, proportions  # noqa: E402
-from style_b.figure_motion import WALK_CYCLE_SECONDS, bake_walk_and_idle, walk_stride_m  # noqa: E402
+from office3d.placements import OfficePlan, plan_office  # noqa: E402
+from office3d.rig import RigMap  # noqa: E402
+from office3d.seated_pose import VertexGroups, bake_typing_loop, millimetres, solve_seated_pose, standing_sole_gap_mm  # noqa: E402
+from office3d.shell import build_shell  # noqa: E402
 from style_b.quaternius import CAST, QUATERNIUS_RIG, fetch, import_character  # noqa: E402
-from style_b.rig import RigMap, reset_pose  # noqa: E402
-from style_b.seated_pose import VertexGroups, bake_typing_loop, millimetres, sole_gap, solve_seated_pose  # noqa: E402
-from style_b.shell import build_shell  # noqa: E402
-from style_b.zone import FLOOR_TILE, GLASS_RUNS, add_markers, build_item, seat_points, zone_layout, zone_plan  # noqa: E402
+from style_b.zone import FLOOR_TILE, add_markers, build_item, seat_points, zone_layout, zone_plan  # noqa: E402
 
 logger = logging.getLogger("terrarium.blender")
 
@@ -89,23 +89,29 @@ def stage_zone(manifest: OfficeManifest) -> dict[str, object]:
     reset_scene()
     colors = Palette()
     plan = zone_plan(manifest)
-    shell = build_shell(zone_layout(manifest), list(GLASS_RUNS), colors)
-    items = [build_item(placed, colors) for placed in plan.items]
-    shell.panes.hide_render = True
+    shell = build_shell(zone_layout(manifest), _occluder_rects(plan), colors, door_leaves=True)
+    items = [obj for placed in plan.items for obj in build_item(placed, manifest, colors)]
+    for glass in shell.glass:
+        glass.hide_render = True
     bake_seconds = bake_occlusion([*shell.baked, *items], ZONE_BAKE)
-    shell.panes.hide_render = False
+    for glass in shell.glass:
+        glass.hide_render = False
     points = seat_points(plan)
     add_markers(points)
     triangles_by_item = {obj.name: triangle_count([obj]) for obj in items}
     path = _export("zone")
     return {
-        "triangles_shell": triangle_count([*shell.baked, shell.panes]),
+        "triangles_shell": triangle_count(shell.parts),
         "triangles_items": triangles_by_item,
-        "triangles": triangle_count([*shell.baked, shell.panes, *items]),
-        "seats": [{"seat": p.seat.id, "col": p.seat.col, "row": p.seat.row, "facing": p.seat.facing, "occupied": p.occupied, "at": [round(v, 3) for v in p.location]} for p in points],
+        "triangles": triangle_count([*shell.parts, *items]),
+        "seats": [{"seat": p.sitter.seat.id, "col": p.sitter.seat.col, "row": p.sitter.seat.row, "facing": p.sitter.seat.facing, "occupied": p.occupied, "at": [round(v, 3) for v in p.location]} for p in points],
         "occlusion_bake_s": round(bake_seconds, 2),
         "bytes": path.stat().st_size,
     }
+
+
+def _occluder_rects(plan: OfficePlan) -> list[tuple[float, float, float, float]]:
+    return [(placed.col, placed.row, placed.col + placed.footprint[0], placed.row + placed.footprint[1]) for placed in plan.items if placed.item.placement == "floor"]
 
 
 def stage_desk_set(manifest: OfficeManifest) -> dict[str, object]:
@@ -115,7 +121,7 @@ def stage_desk_set(manifest: OfficeManifest) -> dict[str, object]:
     cells = DESK_SET_GRID * DESK_SET_GRID
     layout = OfficeLayout(DESK_SET_GRID, DESK_SET_GRID, [FLOOR_TILE] * cells, [None] * cells, [None] * cells, furniture, manifest.void_tile, manifest.wall_tile)
     plan = plan_office(manifest, layout)
-    items = [build_item(placed, colors) for placed in plan.items]
+    items = [obj for placed in plan.items for obj in build_item(placed, manifest, colors)]
     floor = _floor_patch(colors, (2.0, 2.0), (4.0, 4.0))
     bake_seconds = bake_occlusion([*items, floor], ZONE_BAKE)
     add_markers(seat_points(plan))
@@ -181,9 +187,9 @@ def _seat_and_export(
         bake_motion()
     target = keyboard_target()
     groups = VertexGroups(meshes)
-    standing = _standing_sole_gap_mm(armature, groups, rig)
+    standing = standing_sole_gap_mm(armature, groups, rig)
     pose = solve_seated_pose(armature, groups, rig, target)
-    loop = bake_typing_loop(armature, groups, rig, pose, target)
+    loop = bake_typing_loop(armature, groups, rig, pose, target, "type")
     triangles = triangle_count(meshes)
     numbers = {
         "triangles": triangles,
@@ -211,23 +217,6 @@ def _seat_and_export(
     armature["hands_on_keyboard"] = loop.always_on_keyboard
     path = _export(name)
     return {**numbers, "bytes": path.stat().st_size}
-
-
-def _standing_sole_gap_mm(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap) -> dict[str, object]:
-    """The lowest point of either shoe above the floor in the rest pose and
-    on every frame of `idle`."""
-    reset_pose(armature)
-    rest = min(sole_gap(groups, rig, side) for side in rig.sole_bones)
-    idle = bpy.data.actions["idle"]
-    armature.animation_data.action = idle
-    first, last = (round(frame) for frame in idle.frame_range)
-    frames = []
-    for frame in range(first, last + 1):
-        bpy.context.scene.frame_set(frame)
-        frames.append(min(sole_gap(groups, rig, side) for side in rig.sole_bones))
-    armature.animation_data.action = None
-    reset_pose(armature)
-    return {"rest": millimetres(rest), "idle": [millimetres(min(frames)), millimetres(max(frames))]}
 
 
 def _floor_patch(colors: Palette, low: tuple[float, float], high: tuple[float, float]) -> bpy.types.Object:

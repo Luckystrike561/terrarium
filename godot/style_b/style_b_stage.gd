@@ -1,8 +1,8 @@
 extends RefCounted
 
 ## What direction B's scenes share: a 1920 x 1080 render target with 4x
-## MSAA, lit the way B is lit, looked at through the office's own camera
-## projection, and saved as a PNG when the launch arguments name a file.
+## MSAA, lit by the office's own light, looked at through the office's own
+## camera projection, and saved as a PNG when the launch arguments name a file.
 ##
 ## B is drawn at three times the game's 640 x 360 frame, so `game_zoom` is
 ## the zoom the game's camera would use for the same view.
@@ -10,19 +10,8 @@ extends RefCounted
 const FRAME := Vector2i(1920, 1080)
 ## B renders the game's 640 x 360 frame at 1920 x 1080.
 const RENDER_SCALE := 3.0
-const CAPTURE_ARGUMENT := "--capture="
-## Frames rendered before a capture, so every material's shader has compiled.
-const SETTLE_FRAMES := 8
 const CAMERA_DISTANCE := 40.0
-
-## B's light: a broad key from above and the viewer's left, high ambient,
-## no shadow (the contact occlusion is baked), linear tone mapping.
-const SUN_ELEVATION_DEG := 45.0
-const SUN_FROM := Vector2(0.5, 0.87)
-const SUN_ENERGY := 0.35
-const AMBIENT_COLOR := Color.WHITE
-const AMBIENT_ENERGY := 0.75
-const BACKDROP := Color("#eef6c5")
+const BACKDROP := OfficeLight3D.BACKDROP
 
 
 ## A render target of FRAME, with its own world, shown in `parent`.
@@ -41,22 +30,7 @@ static func add_viewport(parent: Node, size: Vector2i = FRAME) -> SubViewport:
 
 
 static func light(scene: Node3D) -> void:
-	var sun := DirectionalLight3D.new()
-	var elevation := deg_to_rad(SUN_ELEVATION_DEG)
-	var toward_sun := Vector3(SUN_FROM.x, 0.0, SUN_FROM.y).normalized() * cos(elevation) + Vector3.UP * sin(elevation)
-	sun.basis = Basis.looking_at(-toward_sun)
-	sun.light_energy = SUN_ENERGY
-	scene.add_child(sun)
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = BACKDROP
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = AMBIENT_COLOR
-	environment.ambient_light_energy = AMBIENT_ENERGY
-	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	var world := WorldEnvironment.new()
-	world.environment = environment
-	scene.add_child(world)
+	OfficeLight3D.add_to(scene)
 
 
 ## Aims the office's camera, which must be in its viewport, at `centre` at
@@ -73,10 +47,7 @@ static func aim(camera: OfficeCamera3D, centre: Vector3, game_zoom: float) -> vo
 
 ## The file the launch arguments ask the render to be saved to, empty for none.
 static func capture_path() -> String:
-	for argument in OS.get_cmdline_user_args():
-		if argument.begins_with(CAPTURE_ARGUMENT):
-			return argument.trim_prefix(CAPTURE_ARGUMENT)
-	return ""
+	return SceneCapture3D.path()
 
 
 static func argument(name: String, fallback: String) -> String:
@@ -89,15 +60,7 @@ static func argument(name: String, fallback: String) -> String:
 
 ## Saves what `viewport` shows to `path` once it has settled, then quits.
 static func capture(viewport: Viewport, path: String) -> void:
-	var tree := viewport.get_tree()
-	for frame in SETTLE_FRAMES:
-		await RenderingServer.frame_post_draw
-	var image := viewport.get_texture().get_image()
-	var error := image.save_png(path)
-	if error != OK:
-		push_error("[Godot] cannot save %s: %s" % [path, error_string(error)])
-	print("[Godot] saved %s (%d x %d)" % [path, image.get_width(), image.get_height()])
-	tree.quit()
+	await SceneCapture3D.save(viewport, path)
 
 
 ## The character model's glTF extras: its armature's custom properties.

@@ -4,8 +4,12 @@ node's `extras` metadata:
 
 - `Place-<uid>`: a furniture item, at the point its model's origin goes and
   turned to its orientation (uid, frame, item, orientation, state, col, row),
-- `Seat-<id>`: a seat, at the seat point and turned to the sitter's facing
-  (seat, col, row, facing),
+- `Seat-<id>`: a seat, at its sitter's root (on the floor under the seat
+  point, pulled toward the desk a drawn-up chair faces) and turned to the
+  sitter's facing (seat, col, row, facing, pose, clip, keyboard: the uid of
+  the PC it types on, empty when it types on a laptop),
+- `Prop-<seat id>`: the laptop a sitter types on when no PC serves it, at
+  the sitter's root and facing (prop, seat),
 - `WalkStart`: the centre of the tile a worker's octagon walk starts from
   (col, row, leg_tiles, legs: the grid step of each leg in turn, the route
   the free floor was checked along).
@@ -17,14 +21,17 @@ import bpy
 from mathutils import Matrix, Vector
 
 from .placements import WALK_DIRECTIONS, OfficePlan, PlacedItem
+from .props import POSE_CLIPS
+from .sitters import Sitter
 from .units import grid_to_world
 
 PLACE_PREFIX = "Place-"
 SEAT_PREFIX = "Seat-"
+PROP_PREFIX = "Prop-"
 WALK_START = "WalkStart"
 
 
-def add_plan_markers(plan: OfficePlan) -> list[bpy.types.Object]:
+def add_plan_markers(plan: OfficePlan, sitters: list[Sitter], with_props: bool) -> list[bpy.types.Object]:
     markers = []
     for placed in plan.items:
         extras = {
@@ -37,8 +44,12 @@ def add_plan_markers(plan: OfficePlan) -> list[bpy.types.Object]:
             "row": placed.row,
         }
         markers.append(_marker(PLACE_PREFIX + placed.uid, placed.location, placed.yaw_deg, extras))
-    for seat in plan.seats:
-        markers.append(_marker(SEAT_PREFIX + seat.id, seat.location, seat.yaw_deg, {"seat": seat.id, "col": seat.col, "row": seat.row, "facing": seat.facing}))
+    for sitter in sitters:
+        seat = sitter.seat
+        extras = {"seat": seat.id, "col": seat.col, "row": seat.row, "facing": seat.facing, "pose": sitter.pose, "clip": POSE_CLIPS[sitter.pose], "keyboard": sitter.keyboard_uid or ""}
+        markers.append(_marker(SEAT_PREFIX + seat.id, sitter.root, seat.yaw_deg, extras))
+        if with_props and sitter.prop is not None:
+            markers.append(_marker(PROP_PREFIX + seat.id, sitter.root, seat.yaw_deg, {"prop": sitter.prop, "seat": seat.id}))
     if plan.walk_start is not None:
         start = plan.walk_start
         extras = {"col": start.col, "row": start.row, "leg_tiles": start.leg_tiles, "legs": [list(step) for step in WALK_DIRECTIONS]}

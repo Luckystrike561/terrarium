@@ -17,8 +17,8 @@ from dataclasses import dataclass
 import bpy
 from mathutils import Vector
 
-from office3d.materials import Palette
-from office3d.meshes import Bevel, MeshBuilder, Placement
+from .materials import Palette
+from .meshes import Bevel, MeshBuilder, Placement
 
 from . import palette
 from .rig import SIDES, ArmChain, LegChain, RigMap
@@ -104,6 +104,23 @@ class Outfit:
     trousers: str
     hair: str
     skin: str
+
+
+OFFICE_HEAD_RATIO = 6.5
+"""The cast the operator validated in the zone."""
+OFFICE_OUTFITS = (
+    Outfit(palette.ACCENT, palette.TROUSERS, palette.HAIR_BROWN, palette.SKIN),
+    Outfit(palette.BINDER_BLUE, palette.TROUSERS, palette.HAIR_DARK, palette.SKIN),
+    Outfit(palette.ACCENT_CHAIR, palette.TROUSERS, palette.HAIR_BROWN, palette.SKIN_DARK),
+    Outfit(palette.UPHOLSTERY, palette.TROUSERS, palette.HAIR_DARK, palette.SKIN_DARK),
+    Outfit(palette.BINDER_VIOLET, palette.TROUSERS, palette.HAIR_BROWN, palette.SKIN),
+    Outfit(palette.LEAF_LIGHT, palette.TROUSERS, palette.HAIR_DARK, palette.SKIN),
+    Outfit(palette.PANEL_LIGHT, palette.TROUSERS, palette.HAIR_BROWN, palette.SKIN_DARK),
+    Outfit(palette.OAK, palette.TROUSERS, palette.HAIR_DARK, palette.SKIN),
+)
+"""The office's one figure wears the first. The scene recolours its shirt,
+hair and skin into the others, so a full office is not one worker cloned
+while every worker draws the same mesh."""
 
 
 def build_figure(body: Proportions, outfit: Outfit, colors: Palette, name: str) -> tuple[bpy.types.Object, bpy.types.Object]:

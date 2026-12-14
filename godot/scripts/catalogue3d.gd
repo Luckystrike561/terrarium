@@ -16,6 +16,8 @@ const FURNITURE_MODEL := "res://models/furniture.glb"
 
 func _ready() -> void:
 	OfficeLight3D.add_to(self)
+	if not await GltfModel.fetch(self, [FURNITURE_MODEL, CATALOGUE_MODEL]):
+		return
 	var library := FurnitureLibrary3D.open(FURNITURE_MODEL)
 	if library == null:
 		return

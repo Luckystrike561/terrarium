@@ -51,6 +51,13 @@ const FIRST_FRAME_MARK = 'terrarium:first-frame';
 const VIEW_HOOK = '__terrariumGodot';
 const MAX_PAYLOAD_BYTES = 25 * 1000 * 1000;
 const MAX_FIRST_FRAME_MS = 4000;
+/**
+ * Cold loads of the office on the budget's LAN, each in a browser of its own.
+ * The first-frame budget holds their median: on a shared CI runner one load
+ * can take twice as long as the next on the same bytes, so a single sample
+ * cannot tell a slow runner from a slow export.
+ */
+const FIRST_FRAME_SAMPLES = 3;
 const LOAD_TIMEOUT_MS = 30_000;
 const VIEW_TIMEOUT_MS = 5000;
 /** How long the page runs after its first frame before its console is judged. */
@@ -230,11 +237,8 @@ async function transfersOf(responses) {
   return transfers;
 }
 
-function budgetFailures({ consoleProblems, firstFrameMs, transfers }) {
+function budgetFailures({ consoleProblems, transfers }) {
   const failures = consoleProblems.map((problem) => `console ${problem}`);
-  if (firstFrameMs >= MAX_FIRST_FRAME_MS) {
-    failures.push(`first frame at ${Math.round(firstFrameMs)} ms, budget ${MAX_FIRST_FRAME_MS} ms`);
-  }
   const payload = transfers.reduce((sum, t) => sum + t.bytes, 0);
   if (payload >= MAX_PAYLOAD_BYTES)
     failures.push(`payload ${payload} bytes, budget ${MAX_PAYLOAD_BYTES}`);
@@ -247,18 +251,34 @@ function budgetFailures({ consoleProblems, firstFrameMs, transfers }) {
   if (!wasm) failures.push('index.wasm was never fetched');
   else if (!wasm.type.startsWith('application/wasm'))
     failures.push(`index.wasm: Content-Type ${wasm.type}`);
+  return failures;
+}
 
+function logTransfers(transfers) {
   for (const t of transfers) {
     console.log(
       `[godot:check] ${t.file.padEnd(42)} ${String(t.bytes).padStart(9)} B  ${t.encoding || '-'}  ${t.type}`,
     );
   }
+  const payload = transfers.reduce((sum, t) => sum + t.bytes, 0);
   console.log(
     `[godot:check] payload ${(payload / 1e6).toFixed(2)} MB of ${MAX_PAYLOAD_BYTES / 1e6} MB`,
   );
+}
+
+function firstFrameFailures(samples) {
+  const median = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)];
+  const each = samples.map((ms) => Math.round(ms)).join(', ');
   console.log(
-    `[godot:check] first frame ${Math.round(firstFrameMs)} ms of ${MAX_FIRST_FRAME_MS} ms`,
+    `[godot:check] first frame ${Math.round(median)} ms of ${MAX_FIRST_FRAME_MS} ms, the median of ${each} ms`,
   );
+  const failures = [];
+  if (samples.some((ms) => !Number.isFinite(ms)))
+    failures.push(`a load drew no first frame within ${LOAD_TIMEOUT_MS} ms`);
+  if (median >= MAX_FIRST_FRAME_MS)
+    failures.push(
+      `first frame median ${Math.round(median)} ms of ${each} ms, budget ${MAX_FIRST_FRAME_MS} ms`,
+    );
   return failures;
 }
 
@@ -579,13 +599,35 @@ async function checkWheelBurst(page, layout, anchor) {
   return [];
 }
 
+/** One cold load on the budget's LAN in a browser of its own: its first frame and its budget failures. */
+async function coldLoad(url) {
+  const browser = await chromium.launch({ args: CHROMIUM_ARGS });
+  try {
+    const load = await openOffice(browser, url, { throttled: true });
+    const transfers = await transfersOf(load.responses);
+    return { firstFrameMs: load.firstFrameMs, failures: budgetFailures({ ...load, transfers }) };
+  } finally {
+    await browser.close();
+  }
+}
+
 async function checkDefaultLayout(browser) {
   return withServer(null, async (url) => {
+    const samples = [];
+    for (let sample = 1; sample < FIRST_FRAME_SAMPLES; sample += 1)
+      samples.push(await coldLoad(url));
     const office = await openOffice(browser, url, { throttled: true });
+    const transfers = await transfersOf(office.responses);
+    samples.push({
+      firstFrameMs: office.firstFrameMs,
+      failures: budgetFailures({ ...office, transfers }),
+    });
+    logTransfers(transfers);
     const reference = await loadReferenceOffice(DIST_ROOT, null);
     const layout = JSON.parse(fs.readFileSync(defaultLayoutFile(), 'utf8'));
     const failures = [
-      ...budgetFailures({ ...office, transfers: await transfersOf(office.responses) }),
+      ...new Set(samples.flatMap((sample) => sample.failures)),
+      ...firstFrameFailures(samples.map((sample) => sample.firstFrameMs)),
       ...(await checkFit(office.page, reference, layout, 'default layout')),
       ...(await checkZoomSteps(office.page, reference, layout)),
       ...lateConsoleFailures(office),

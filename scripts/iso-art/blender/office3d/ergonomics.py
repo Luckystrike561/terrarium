@@ -1,17 +1,21 @@
-"""The numbers that put a seated worker's hands on the keyboard, shared by the
-desk set that is modelled from them and the seated pose that is solved
+"""The numbers that put a seated worker's hands on a keyboard, shared by the
+furniture and laptops modelled from them and the seated poses solved
 against them, so moving one moves the other.
 
 Everything is measured in the seat's frame: the origin is on the floor
 under the seat point (the middle of the seat cushion), heights are above
-the floor, the sitter faces -Y, +X is the sitter's left. The desk, the
-chair and the keyboard are placed in the same frame by the desk set, and
-the zone puts a sitter's root at the origin of its seat's frame.
+the floor, the sitter faces -Y, +X is the sitter's left. A chair at a desk
+stands SEAT_PULL toward it, and the office puts a sitter's root at the
+origin of its seat's frame.
+
+Two keyboards are typed on: the one on a desk, a PC's or a laptop's at the
+same place, and a laptop resting on the sitter's thighs where nothing of
+desk height stands before the seat.
 """
 
 from dataclasses import dataclass
 
-from office3d.units import height_m
+from .units import height_m
 
 DESK_DEPTH = 0.80
 DESK_INSET = (1.0 - DESK_DEPTH) / 2
@@ -43,11 +47,24 @@ the desk's, and a chair at the tile's centre would leave its seat 0.37 m
 short of the desk."""
 
 
+LAPTOP_SIZE = (0.30, 0.22, KEYBOARD_SIZE[2])
+"""A laptop's base: width, depth and height, the height a desk keyboard's so its keys stand where a PC's do."""
+LAPTOP_PALM_REST = 0.08
+"""The base's near edge stands this far in front of its key field."""
+LAPTOP_KEY_FIELD = (0.27, 0.12)
+LAP_KEY_FIELD_FRONT_Y = -0.16
+"""On a lap, the key field's near edge: the base reaches from just before the belly to the knees."""
+LAP_BASE_BOTTOM = 0.6108
+"""A laptop on the lap rests on the thighs' highest point under it, measured
+on the seated figure when the character is built."""
+
+
 @dataclass(frozen=True, slots=True)
 class KeyboardTarget:
     """Where the hands go, in the seat's frame."""
 
-    desk_edge_y: float
+    near_edge_y: float
+    """The front edge of what the keyboard stands on: the desk's, or the laptop's on a lap."""
     keyboard_front_y: float
     home_row_y: float
     key_top_z: float
@@ -55,12 +72,24 @@ class KeyboardTarget:
 
 
 def keyboard_target() -> KeyboardTarget:
+    """A keyboard on a desk, a PC's or a laptop's."""
     desk_edge_y = -(SEAT_GAP + SEAT_DEPTH / 2)
     keyboard_front_y = desk_edge_y - KEYBOARD_INSET
     return KeyboardTarget(
-        desk_edge_y=desk_edge_y,
+        near_edge_y=desk_edge_y,
         keyboard_front_y=keyboard_front_y,
         home_row_y=keyboard_front_y - HOME_ROW_FROM_FRONT,
         key_top_z=DESK_TOP + KEYBOARD_SIZE[2],
+        half_span=HOME_ROW_HALF_SPAN,
+    )
+
+
+def lap_keyboard_target() -> KeyboardTarget:
+    """A laptop resting on the thighs."""
+    return KeyboardTarget(
+        near_edge_y=LAP_KEY_FIELD_FRONT_Y + LAPTOP_PALM_REST,
+        keyboard_front_y=LAP_KEY_FIELD_FRONT_Y,
+        home_row_y=LAP_KEY_FIELD_FRONT_Y - HOME_ROW_FROM_FRONT,
+        key_top_z=LAP_BASE_BOTTOM + LAPTOP_SIZE[2],
         half_span=HOME_ROW_HALF_SPAN,
     )
