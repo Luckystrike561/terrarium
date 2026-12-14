@@ -1,8 +1,7 @@
 """One flat, untextured material per colour: rough, without specular, so the
 glTF carries a plain base colour that Godot draws with Lambert shading. A
-glowing colour (a screen that is on, a lit lamp) emits its colour over a
-black base, so light never brightens it past itself, and a baked lightmap is
-the one texture a material may carry."""
+glowing colour (a lit bulb, an LED) emits its colour over a black base, so
+light never brightens it past itself."""
 
 from dataclasses import dataclass, field
 
@@ -38,26 +37,6 @@ class Palette:
         if color not in self.materials:
             self.materials[color] = _flat_material(color)
         return self.materials[color]
-
-
-def lightmapped_material(name: str, image: bpy.types.Image, *, blended: bool) -> bpy.types.Material:
-    """A material whose colour is the image's, filtered linearly. A `blended`
-    one takes its alpha from the image too."""
-    material = bpy.data.materials.new(name)
-    material.use_nodes = True
-    nodes = material.node_tree.nodes
-    shader = nodes["Principled BSDF"]
-    _make_rough(shader)
-    texture = nodes.new("ShaderNodeTexImage")
-    texture.image = image
-    texture.interpolation = "Linear"
-    texture.extension = "EXTEND"
-    material.node_tree.links.new(texture.outputs["Color"], shader.inputs["Base Color"])
-    if blended:
-        material.node_tree.links.new(texture.outputs["Alpha"], shader.inputs["Alpha"])
-        material.surface_render_method = "BLENDED"
-    nodes.active = texture
-    return material
 
 
 def _flat_material(color: str) -> bpy.types.Material:

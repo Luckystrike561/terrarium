@@ -28,8 +28,10 @@ FACING_STEPS = {"down": (0, 1), "up": (0, -1), "right": (1, 0), "left": (-1, 0)}
 DESK_FACING_ORDER = ("up", "down", "left", "right")
 DEFAULT_FACING = "down"
 DESK_CATEGORY = "desks"
-GLASS_FRAME_THICKNESS = 0.06
+GLASS_FRAME_THICKNESS = 0.05
 """A glass partition's thickness: a wall item on one hangs half of it off the tile's centre line."""
+CARPET_TOP = 0.014
+"""The top of a rug's field: what an item whose whole footprint is carpet stands on, and a seat on a carpet tile."""
 
 WALK_LEG_TILES = (2, 1)
 """The octagon's leg lengths tried, longest first."""
@@ -70,6 +72,8 @@ class Seat:
     facing: str
     location: Vector
     yaw_deg: float
+    floor_z: float
+    """The floor under the seat: CARPET_TOP on a carpet tile, else 0."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,9 +113,16 @@ def _place_items(manifest: OfficeManifest, layout: OfficeLayout) -> list[PlacedI
         elif item.placement == SURFACE_PLACEMENT:
             location = grid_to_world(*centre, surfaces.get((placed.col, placed.row), 0.0))
         else:
-            location = grid_to_world(*centre)
+            location = grid_to_world(*centre, stand_height(layout, placed.col, placed.row, (cols, rows)))
         items.append(PlacedItem(placed.uid, placed.type, item, variant, placed.col, placed.row, location, ORIENTATION_YAW_DEG[orientation]))
     return items
+
+
+def stand_height(layout: OfficeLayout, col: int, row: int, footprint: tuple[int, int]) -> float:
+    """What a floor item stands on: a rug when its whole footprint is carpet, else the floor."""
+    cols, rows = footprint
+    on_carpet = all(layout.carpet(col + dc, row + dr) is not None for dr in range(rows) for dc in range(cols))
+    return CARPET_TOP if on_carpet else 0.0
 
 
 def _is_known(manifest: OfficeManifest, layout_type: str) -> bool:
@@ -125,7 +136,7 @@ def _surface_heights(manifest: OfficeManifest, layout: OfficeLayout) -> dict[tup
         item, variant = manifest.variant_of_type(placed.type)
         if item.category != DESK_CATEGORY or item.placement == SURFACE_PLACEMENT:
             continue
-        top = item_spec(manifest, item).height
+        top = item_spec(manifest, item).height + stand_height(layout, placed.col, placed.row, (variant.footprint_cols, variant.footprint_rows))
         for dr in range(variant.footprint_rows):
             for dc in range(variant.footprint_cols):
                 tile = (placed.col + dc, placed.row + dr)
@@ -156,6 +167,7 @@ def _seats(manifest: OfficeManifest, items: list[PlacedItem]) -> list[Seat]:
         if placed.item.seat_z_px is None:
             continue
         seat_height = height_m(placed.item.seat_z_px)
+        floor_z = placed.location.z
         for index, (col, row) in enumerate(placed.tiles):
             if (col, row) in taken:
                 continue
@@ -168,8 +180,9 @@ def _seats(manifest: OfficeManifest, items: list[PlacedItem]) -> list[Seat]:
                     col=col,
                     row=row,
                     facing=facing,
-                    location=grid_to_world(col + 0.5, row + 0.5, seat_height),
+                    location=grid_to_world(col + 0.5, row + 0.5, floor_z + seat_height),
                     yaw_deg=math.degrees(math.atan2(step[0], step[1])),
+                    floor_z=floor_z,
                 )
             )
     return seats

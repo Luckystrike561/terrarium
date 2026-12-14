@@ -1,25 +1,28 @@
 """The furniture library: every item of the office manifest built by its
 archetype and sized by the manifest alone, one root per item for the scene
-to copy wherever a layout places it.
+to copy wherever a layout places it, and the props a layout's seats call
+for (`props`).
 
 Each root is an empty named after the item, its glTF extras saying what the
-item is (placement, footprint, height, seat, states). Under it are the
-parts every state shares and, for an item with states, one mesh per state
-that only that state shows. Occlusion is baked per item, on a floor and,
-for a wall item, against a wall, so it holds wherever the item stands and
-however it is turned. The floor's contact shadows are the room's to bake.
+item is (placement, footprint, height, seat and how far it is drawn up,
+states), or which prop it is. Under it are the parts every state shares
+and, for an item with states, one mesh per state that only that state
+shows. Occlusion is baked per item, on a floor and, for a wall item,
+against a wall, so it holds wherever the item stands and however it is
+turned. The floor's contact shadows are the room's to bake.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 import bpy
 
-from .archetypes import ARCHETYPES, ArchetypeError, ItemParts, ItemSpec, check_coverage
+from .archetypes import ARCHETYPES, ArchetypeError, ItemParts, ItemSpec, check_coverage, seat_pull_m
 from .manifest import FurnitureItem, OfficeManifest
 from .materials import Palette
 from .meshes import MeshBuilder
 from .occlusion import OcclusionBake, bake_occlusion
+from .props import PROPS
 from .units import height_m, rise_m
 
 SURFACE_REFERENCE_ITEM = "DESK"
@@ -36,7 +39,10 @@ STATE_KEY = "state"
 
 @dataclass(frozen=True, slots=True)
 class LibraryItem:
-    spec: ItemSpec
+    name: str
+    """The manifest item's id, or the prop's."""
+    spec: ItemSpec | None
+    """None for a prop."""
     root: bpy.types.Object
     body: bpy.types.Object | None
     states: dict[str, bpy.types.Object]
@@ -62,9 +68,10 @@ def item_spec(manifest: OfficeManifest, item: FurnitureItem) -> ItemSpec:
 
 
 def build_library(manifest: OfficeManifest, palette: Palette) -> list[LibraryItem]:
-    """Every manifest item, in manifest order, each at the origin."""
+    """Every manifest item in manifest order, then every prop, each at the origin."""
     check_coverage(manifest)
-    return [_build_item(item_spec(manifest, item), palette) for item in manifest.furniture.values()]
+    items = [_build_item(item_spec(manifest, item), palette) for item in manifest.furniture.values()]
+    return items + [_build_prop(name, build, palette) for name, build in PROPS.items()]
 
 
 def bake_library(library: list[LibraryItem], bake: OcclusionBake, palette: Palette) -> float:
@@ -73,7 +80,7 @@ def bake_library(library: list[LibraryItem], bake: OcclusionBake, palette: Palet
     for index, entry in enumerate(library):
         entry.root.location = (index * BAKE_SPACING, 0.0, 0.0)
     helpers = [_ground(len(library), palette)]
-    helpers += [_backdrop(index, entry.spec.width, palette) for index, entry in enumerate(library) if entry.spec.item.placement == WALL_PLACEMENT]
+    helpers += [_backdrop(index, entry.spec.width, palette) for index, entry in enumerate(library) if entry.spec is not None and entry.spec.item.placement == WALL_PLACEMENT]
     bpy.context.view_layer.update()
     seconds = 0.0
     for state, targets in _bake_passes(library):
@@ -118,7 +125,16 @@ def _build_item(spec: ItemSpec, palette: Palette) -> LibraryItem:
     for state in item.states:
         states[state] = _child(parts.states[state], f"{item.id}-{state}", root, palette)
         states[state][STATE_KEY] = state
-    return LibraryItem(spec=spec, root=root, body=body, states=states)
+    return LibraryItem(name=item.id, spec=spec, root=root, body=body, states=states)
+
+
+def _build_prop(name: str, build: Callable[[MeshBuilder], None], palette: Palette) -> LibraryItem:
+    root = bpy.data.objects.new(name, None)
+    bpy.context.scene.collection.objects.link(root)
+    root["prop"] = name
+    builder = MeshBuilder()
+    build(builder)
+    return LibraryItem(name=name, spec=None, root=root, body=_child(builder, f"{name}-body", root, palette), states={})
 
 
 def _child(builder: MeshBuilder, name: str, root: bpy.types.Object, palette: Palette) -> bpy.types.Object:
@@ -140,6 +156,7 @@ def _extras(spec: ItemSpec) -> dict[str, object]:
     }
     if spec.seat is not None:
         extras["seat_m"] = round(spec.seat, 4)
+        extras["seat_pull_m"] = round(seat_pull_m(item.id), 4)
     return extras
 
 

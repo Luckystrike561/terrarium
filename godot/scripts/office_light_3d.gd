@@ -1,24 +1,25 @@
 class_name OfficeLight3D
 extends RefCounted
 
-## The light every 3D scene of the office shares, for the WebGL2 renderer:
-## one soft sun and a flat ambient colour over flat Lambert materials, the
-## occlusion and the sun's shadow baked into the models, no post-process.
+## The light every 3D scene of the office shares, direction B's, for the
+## WebGL2 renderer: one broad key from above and the viewer's front left
+## over flat Lambert materials, a high white ambient, linear tone mapping,
+## no shadow and no post-process. The contact occlusion is baked into the
+## models, so nothing goes crisp or black.
 ##
-## The sun comes from the viewer's front left, high, so tops are brightest,
-## faces turned to +row mid and faces turned to +col darkest, as in the 2D art.
-## It casts no shadow: in Godot 4.7.2's Compatibility renderer a shadowed
-## directional light is added twice once the ambient light is not black,
-## which doubled the office's brightness in the web export. Blender bakes
-## its shadow from the same direction instead (lighting.SUN_ELEVATION_DEG and
-## SUN_FROM_GRID in the model scripts).
+## Tops and faces turned to +row come out near their palette colour, faces
+## turned to +col at about 0.87 of it, the ratio of the palette's wall to
+## its wall shade. The sun casts no shadow: in Godot 4.7.2's Compatibility
+## renderer a shadowed directional light is added twice once the ambient
+## light is not black. Behind the cutaway is the backdrop's pale cream.
 
-const SUN_ELEVATION_DEG := 64.0
+const SUN_ELEVATION_DEG := 45.0
 const SUN_FROM := Vector2(0.5, 0.87)
-const SUN_ENERGY := 0.6
-const AMBIENT_COLOR := Color("#e8eef8")
-const AMBIENT_ENERGY := 0.5
-const CLEAR_COLOR := Color(0.0784314, 0.0862745, 0.109804)
+const SUN_ENERGY := 0.35
+const AMBIENT_COLOR := Color.WHITE
+const AMBIENT_ENERGY := 0.75
+## palette.BACKDROP in the model scripts.
+const BACKDROP := Color("#eef6c5")
 
 
 static func add_to(scene: Node3D) -> void:
@@ -30,7 +31,7 @@ static func add_to(scene: Node3D) -> void:
 	scene.add_child(sun)
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = CLEAR_COLOR
+	environment.background_color = BACKDROP
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = AMBIENT_COLOR
 	environment.ambient_light_energy = AMBIENT_ENERGY

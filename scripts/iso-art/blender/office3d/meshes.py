@@ -1,6 +1,6 @@
-"""Low-poly parts (bevelled boxes, prisms, pyramids, icospheres) gathered into
-one flat-shaded mesh, each part with one flat colour and, for a skinned mesh,
-the one bone it follows. Quads may carry lightmap UVs."""
+"""Low-poly parts (bevelled boxes, prisms, pyramids, icospheres, flat quads
+cut where baked occlusion should vary) gathered into one flat-shaded mesh,
+each part with one flat colour and, for a skinned mesh, the one bone it follows."""
 
 import math
 from collections.abc import Sequence
@@ -23,6 +23,8 @@ class Bevel:
 
 NO_BEVEL = Bevel(0.0)
 POSITION_DECIMALS = 6
+THIN_PART = 0.05 + 1e-6
+"""Parts this thin or thinner across are never cut for the bake (`_cut`)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,13 +83,20 @@ class MeshBuilder:
         part.faces.new(top_ring)
         self._append(part, color, placement, bone)
 
-    def add_ico(self, radius: float, color: str, placement: Placement = Placement(), scale: Vec3 = (1.0, 1.0, 1.0)) -> None:
+    def add_ico(
+        self,
+        radius: float,
+        color: str,
+        placement: Placement = Placement(),
+        scale: Vec3 = (1.0, 1.0, 1.0),
+        bone: str | None = None,
+    ) -> None:
         """A once-subdivided icosphere centred on the placement's location,
-        scaled along x, y and z: foliage, a lamp bulb, a cushion's puff."""
+        scaled along x, y and z: foliage, a lamp bulb, a cushion's puff, a joint."""
         part = bmesh.new()
         bmesh.ops.create_icosphere(part, subdivisions=1, radius=radius)
         bmesh.ops.scale(part, vec=Vector(scale), verts=part.verts)
-        self._append(part, color, placement, None)
+        self._append(part, color, placement, bone)
 
     def add_pyramid(self, base: float, height: float, color: str, placement: Placement = Placement(), bone: str | None = None) -> None:
         """A square pyramid, its base centred on the placement's location."""
@@ -100,31 +109,60 @@ class MeshBuilder:
             part.faces.new((corners[i], corners[(i + 1) % 4], apex))
         self._append(part, color, placement, bone)
 
-    def add_quad_grid(self, corners: Sequence[Vec3], color: str, cuts: int) -> None:
+    def add_frustum(
+        self,
+        bottom: tuple[float, float],
+        top: tuple[float, float],
+        height: float,
+        color: str,
+        placement: Placement = Placement(),
+        bevel: Bevel = NO_BEVEL,
+        bone: str | None = None,
+    ) -> None:
+        """A box tapered from a `bottom` rectangle (x, y) to a `top` one,
+        `height` tall, its base centred on the placement's location: a torso,
+        a limb, a pot."""
+        part = bmesh.new()
+        corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+        low = [part.verts.new((sx * bottom[0] / 2, sy * bottom[1] / 2, 0.0)) for sx, sy in corners]
+        high = [part.verts.new((sx * top[0] / 2, sy * top[1] / 2, height)) for sx, sy in corners]
+        part.faces.new(list(reversed(low)))
+        part.faces.new(high)
+        for i in range(4):
+            j = (i + 1) % 4
+            part.faces.new((low[i], low[j], high[j], high[i]))
+        _bevel(part, bevel)
+        self._append(part, color, placement, bone)
+
+    def add_quad_grid(self, corners: Sequence[Vec3], color: str, cuts: int, cuts_v: int | None = None) -> None:
         """A flat quad (corners counter-clockwise seen from its front) split into
-        (cuts + 1)^2 cells."""
+        (cuts + 1) cells from its first corner to its second and (cuts_v + 1),
+        `cuts` unless given, from its first to its fourth."""
         part = bmesh.new()
         a, b, c, d = (Vector(co) for co in corners)
-        steps = cuts + 1
+        steps_u = cuts + 1
+        steps_v = (cuts if cuts_v is None else cuts_v) + 1
         grid = [
-            [part.verts.new(a.lerp(b, u / steps).lerp(d.lerp(c, u / steps), v / steps)) for u in range(steps + 1)]
-            for v in range(steps + 1)
+            [part.verts.new(a.lerp(b, u / steps_u).lerp(d.lerp(c, u / steps_u), v / steps_v)) for u in range(steps_u + 1)]
+            for v in range(steps_v + 1)
         ]
-        for v in range(steps):
-            for u in range(steps):
+        for v in range(steps_v):
+            for u in range(steps_u):
                 part.faces.new((grid[v][u], grid[v][u + 1], grid[v + 1][u + 1], grid[v + 1][u]))
         self._append(part, color, Placement(), None)
 
-    def add_uv_quad(self, corners: Sequence[Vec3], uvs: Sequence[tuple[float, float]], color: str) -> None:
-        """A flat quad (corners counter-clockwise seen from its front) with a UV
-        per corner, for a lightmap."""
-        uv_layer = self._bm.loops.layers.uv.verify()
-        verts = [self._bm.verts.new(co) for co in corners]
-        face = self._bm.faces.new(verts)
-        face.material_index = self._slot(self._colors, color)
-        face.smooth = False
-        for loop, uv in zip(face.loops, uvs, strict=True):
-            loop[uv_layer].uv = uv
+    def add_quad_strip(self, corners: Sequence[Vec3], color: str, cuts: Sequence[float]) -> None:
+        """A flat quad (corners counter-clockwise seen from its front) cut
+        across at each fraction of the way from its first corner to its
+        second in `cuts`, ascending, between 0 and 1."""
+        part = bmesh.new()
+        a, b, c, d = (Vector(co) for co in corners)
+        steps = [0.0, *cuts, 1.0]
+        near = [part.verts.new(a.lerp(b, step)) for step in steps]
+        far = [part.verts.new(d.lerp(c, step)) for step in steps]
+        for index in range(len(steps) - 1):
+            part.faces.new((near[index], near[index + 1], far[index + 1], far[index]))
+        self._append(part, color, Placement(), None)
 
     @property
     def is_empty(self) -> bool:
@@ -185,7 +223,13 @@ def _bevel(part: bmesh.types.BMesh, bevel: Bevel) -> None:
 
 
 def _cut(part: bmesh.types.BMesh, size: Vec3, cuts: tuple[int, int, int]) -> None:
+    """Cuts along each axis, except along a rod: a part no thicker than
+    THIN_PART across both other axes (a post, a rail) has faces too narrow
+    for baked occlusion to vary across, so cutting it only adds triangles."""
     for axis, count in enumerate(cuts):
+        across = [size[other] for other in range(3) if other != axis]
+        if max(across) <= THIN_PART:
+            continue
         for step in range(1, count + 1):
             offset = -size[axis] / 2 + size[axis] * step / (count + 1)
             normal = Vector((0, 0, 0))

@@ -1,12 +1,18 @@
 extends Node3D
 
-## The 3D office: the room Blender generated from the office manifest and
-## the default layout, every furniture item that layout places at its cell,
-## in its orientation and state, a worker seated on every seat, and one more
-## walking the octagon of free floor the room's WalkStart marker gives, a leg
-## in each of the eight directions with a pause at every corner. Lit by
-## OfficeLight3D. Not the office the server reports yet: no live layout, no
-## agents.
+## The 3D office in direction B: the room Blender generated from the office
+## manifest and the default layout, every furniture item that layout places
+## at its cell, in its orientation and state, a worker typing on every seat
+## (at a PC, a laptop on the table, or a laptop on the lap, as the room's
+## seat marker says), and one more walking the octagon of free floor the
+## room's WalkStart marker gives, a leg in each of the eight directions
+## with a pause at every corner. Lit by OfficeLight3D. Not the office the
+## server reports yet: no live layout, no agents.
+##
+## Every worker draws the one character mesh, in one of its outfits in
+## turn. With `--capture=<png>` (a desktop run, hosted in a viewport of the
+## size the image should be, as style_b/office_view.tscn does) every clip is
+## frozen at a fixed moment and the frame saved, and the run quits.
 
 # Measured by the 3D scene's check: the first frame with the office on screen.
 const READY_MARK := "terrarium:office3d-ready"
@@ -21,11 +27,12 @@ const FURNITURE_MODEL := "res://models/furniture.glb"
 const CHARACTER_MODEL := "res://models/character.glb"
 
 const PAUSE_SEC := 1.0
-## Shirts the sitters wear in turn, so a full office is not one worker cloned:
-## the worker's own teal, then the office's accents.
-const SHIRTS: Array[Color] = [
-	Color("#49b3a6"), Color("#e9765b"), Color("#e2b04a"), Color("#5aa6e8"), Color("#a8b89a"), Color("#9a6fb0"),
-]
+## How far into its typing clip each sitter starts, by seat index, so the
+## office does not type in step: a golden-ratio stride through the clip.
+const TYPE_PHASE_STEP := 0.618034
+const TYPE_CLIP_SEC := 1.2
+## The state a PC shows while someone types at it, as the current client turns on what an agent at work faces.
+const WORKING_STATE := "on"
 
 var _room: OfficeRoom3D
 var _sitters: Array[Character3D] = []
@@ -41,6 +48,7 @@ var _facings_idled := {}
 var _last_yaw := 0.0
 ## The fastest the walker's facing turned between two frames, in degrees a second.
 var _max_turn_deg_per_sec := 0.0
+var _capture := ""
 
 @onready var _camera: OfficeCamera3D = $Camera
 
@@ -51,7 +59,12 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	_capture = SceneCapture3D.path()
 	OfficeLight3D.add_to(self)
+	var fetch_started := Time.get_ticks_usec()
+	if not await GltfModel.fetch(self, [FURNITURE_MODEL, ROOM_MODEL, CHARACTER_MODEL]):
+		return
+	_model_load_ms["fetch"] = (Time.get_ticks_usec() - fetch_started) / 1000.0
 	var started := Time.get_ticks_usec()
 	var library := FurnitureLibrary3D.open(FURNITURE_MODEL)
 	_note_load(FURNITURE_MODEL, started)
@@ -72,15 +85,16 @@ func _ready() -> void:
 		push_error("[Godot] %s has no WalkStart marker" % ROOM_MODEL)
 		worker.free()
 		return
-	var shirts: Array[StandardMaterial3D] = []
-	for color in SHIRTS:
-		shirts.append(Character3D.shirt_in(color, worker))
+	var outfits := Character3D.outfits_of(worker)
 	for index in _room.seats.size():
 		var seat := _room.seats[index]
 		var sitter := Character3D.new(worker.duplicate() as Node3D, seat.tile)
 		add_child(sitter)
-		sitter.dress(shirts[index % shirts.size()])
-		sitter.sit(seat.transform)
+		if not outfits.is_empty():
+			sitter.dress(outfits[index % outfits.size()])
+		sitter.sit(seat.transform, seat.clip, fmod(index * TYPE_PHASE_STEP, 1.0) * TYPE_CLIP_SEC)
+		if not seat.keyboard.is_empty():
+			_room.show_state(seat.keyboard, WORKING_STATE)
 		_sitters.append(sitter)
 	_leg_tiles = int(_room.walk_start.leg_tiles)
 	for leg: Array in _room.walk_start.legs:
@@ -90,6 +104,10 @@ func _ready() -> void:
 	_walker.arrived.connect(_on_corner)
 	_camera.fit(SceneStats3D.corners(_room))
 	_walk_leg()
+	if not _capture.is_empty():
+		_freeze()
+		await SceneCapture3D.save(get_viewport(), _capture)
+		return
 	await RenderingServer.frame_post_draw
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("performance.mark('%s')" % READY_MARK)
@@ -128,14 +146,18 @@ func _publish_scene(library: FurnitureLibrary3D) -> void:
 	var seats := []
 	for index in _room.seats.size():
 		var seat := _room.seats[index]
+		var sitter := _sitters[index]
 		seats.append({
 			"id": seat.id,
 			"col": seat.tile.x,
 			"row": seat.tile.y,
 			"facing": seat.facing,
-			"height": seat.transform.origin.y,
+			"pose": seat.pose,
+			"clip": sitter.current_clip(),
+			"rootHeight": seat.transform.origin.y,
 			"yawDeg": rad_to_deg(seat.transform.basis.get_euler().y),
-			"seated": _sitters[index].position.is_equal_approx(seat.transform.origin),
+			"seated": sitter.position.is_equal_approx(seat.transform.origin),
+			"laptop": _room.props.has(seat.id),
 		})
 	var scene := {
 		"placements": placements,
@@ -145,6 +167,7 @@ func _publish_scene(library: FurnitureLibrary3D) -> void:
 		"librarySeatHeights": library.seat_heights(),
 		"modelLoadMs": _model_load_ms,
 		"triangles": SceneStats3D.triangles(self),
+		"characterTriangles": SceneStats3D.triangles(_walker),
 		"frameBounds": SceneStats3D.frame_bounds(_camera, SceneStats3D.corners(_room)),
 	}
 	JavaScriptBridge.eval("window.%s = %s" % [SCENE_HOOK, JSON.stringify(scene)])
@@ -152,6 +175,15 @@ func _publish_scene(library: FurnitureLibrary3D) -> void:
 
 func _note_load(path: String, started_usec: int) -> void:
 	_model_load_ms[path.get_file()] = (Time.get_ticks_usec() - started_usec) / 1000.0
+
+
+## Stops every clip and the walk where they are, for a capture.
+func _freeze() -> void:
+	for sitter in _sitters:
+		sitter.freeze()
+	_walker.freeze()
+	_walker.set_process(false)
+	set_process(false)
 
 
 func _walk_leg() -> void:

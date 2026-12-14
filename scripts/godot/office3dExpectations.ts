@@ -30,9 +30,16 @@ export interface Seat3D {
   col: number;
   row: number;
   facing: string;
-  height: number;
+  /** `desk` or `lap`: where the sitter's keyboard is. */
+  pose: string;
+  /** The clip the sitter plays. */
+  clip: string;
+  /** Height of the sitter's root: the floor under the seat, or a rug's top. */
+  rootHeight: number;
   yawDeg: number;
   seated: boolean;
+  /** Whether a laptop was placed for the sitter, which types on a PC otherwise. */
+  laptop: boolean;
 }
 
 export interface FrameBounds {
@@ -52,6 +59,8 @@ export interface OfficeScene3D {
   librarySeatHeights: Record<string, number>;
   modelLoadMs: Record<string, number>;
   triangles: number;
+  /** Triangles of one character: every worker draws the same mesh. */
+  characterTriangles: number;
   frameBounds: FrameBounds;
 }
 
@@ -71,20 +80,24 @@ export interface Catalogue3D {
 
 export type ScaleMeasure = 'characterM' | 'deskWidthM' | 'deskHeightM' | 'seatM' | 'monitorTopM';
 
-/** The office's ergonomic scale, in metres: a worker about 1.7 m tall, a desk
- * 1.2 to 1.6 m wide and about 0.75 m high, a chair seat at 0.45 m and a
- * monitor's top about 1.4 m off the floor. */
+/** The office's ergonomic scale, in metres: a worker about 1.7 m tall, a
+ * two-seat desk filling its two tiles but 2 cm at each end and about 0.75 m
+ * high, a chair seat at 0.45 m where its sitter sits and a monitor's top
+ * about 1.4 m off the floor. */
 export const SCALE_RANGES: Record<ScaleMeasure, [min: number, max: number]> = {
   characterM: [1.6, 1.8],
-  deskWidthM: [1.2, 1.6],
+  deskWidthM: [1.9, 2.0],
   deskHeightM: [0.7, 0.8],
   seatM: [0.42, 0.48],
   monitorTopM: [1.3, 1.5],
 };
+/** The typing clip of each seated pose, as Blender keyed them. */
+export const POSE_CLIPS: Record<string, string> = { desk: 'type', lap: 'type_lap' };
+/** A sitter's root is on the floor or on a rug at most this high. */
+const MAX_ROOT_HEIGHT_M = 0.02;
 /** Rounding the meshes' float positions carry past their millimetre. */
 const MEASURE_TOLERANCE_M = 0.001;
-/** The markers' rounding of a seat height or a turn. */
-const SEAT_HEIGHT_TOLERANCE_M = 0.005;
+/** The markers' rounding of a turn. */
 const YAW_TOLERANCE_DEG = 0.5;
 
 const FACING_NAMES: Record<Direction, string> = {
@@ -153,8 +166,8 @@ export function placementFailures(
   return failures;
 }
 
-/** The current client's seats exactly, each at its item's seat height,
- * turned to its facing, with a sitter on its seat point. */
+/** The current client's seats exactly, each on an item the library gives a
+ * seat height, turned to its facing, with a sitter on its seat point. */
 export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string[] {
   const failures: string[] = [];
   const key = (id: string, col: number, row: number, facing: string) =>
@@ -186,13 +199,26 @@ export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string
     const seatHeight = scene.librarySeatHeights[item];
     if (seatHeight === undefined) {
       failures.push(`seat ${seat.id}: ${item || 'no item'} has no seat height in the library`);
-    } else if (Math.abs(seat.height - seatHeight) > SEAT_HEIGHT_TOLERANCE_M) {
-      failures.push(
-        `seat ${seat.id}: at ${seat.height.toFixed(3)} m, ${item}'s seat is at ${seatHeight} m`,
-      );
     }
     if (yawGapDeg(seat.yawDeg, facingYawDeg(seat.facing)) > YAW_TOLERANCE_DEG) {
       failures.push(`seat ${seat.id}: turned ${seat.yawDeg.toFixed(1)}°, facing ${seat.facing}`);
+    }
+  }
+  return failures;
+}
+
+/** Every sitter typing in the clip of its pose, its root on the floor, a lap sitter on a laptop. */
+export function sitterFailures(scene: OfficeScene3D): string[] {
+  const failures: string[] = [];
+  for (const seat of scene.seats) {
+    const clip = POSE_CLIPS[seat.pose];
+    if (clip === undefined) failures.push(`${seat.id}: no seated pose ${seat.pose}`);
+    else if (seat.clip !== clip)
+      failures.push(`${seat.id}: plays ${seat.clip}, its ${seat.pose} pose types in ${clip}`);
+    if (seat.pose === 'lap' && !seat.laptop)
+      failures.push(`${seat.id}: types on its lap with no laptop`);
+    if (seat.rootHeight < -MEASURE_TOLERANCE_M || seat.rootHeight > MAX_ROOT_HEIGHT_M) {
+      failures.push(`${seat.id}: root ${seat.rootHeight.toFixed(3)} m above the floor`);
     }
   }
   return failures;
