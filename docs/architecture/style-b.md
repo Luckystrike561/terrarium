@@ -100,11 +100,11 @@ The web export no longer packs the models into `index.pck`: `npm run godot:expor
 | ------------------- | ----------- | -----------: | -------------: | ----------------------: | ------------------------- |
 | Compressed payload  | under 25 MB |      7.35 MB |        8.01 MB |                 7.62 MB | **7.56 MB**               |
 | Of it the 3D models |             |              |    in the pack |                  293 KB | **238 KB**                |
-| First frame         | under 4 s   |        2.3 s |   3.0 to 3.6 s |                  3.29 s | **3.42, 3.16 and 3.17 s** |
+| First frame         | under 4 s   |        2.3 s |   3.0 to 3.6 s |                  3.29 s | **3.19, 3.24 and 3.23 s** |
 
-**The payload is 0.21 MB over the pixel client's, all of it the three models**, on top of the engine and the pack both clients download (7.32 MB, 7.10 MB of it the engine's `index.wasm`). The reduction below took 55 KB of Brotli and 15 318 drawn triangles off. Below 7.35 MB lies only dropping the models, so it stops there. The first frame keeps 0.6 s of the budget. 0.42 to 0.46 s of it is the models' fetch, which starts once the engine runs.
+**The payload is 0.21 MB over the pixel client's, all of it the three models**, on top of the engine and the pack both clients download (7.32 MB, 7.10 MB of it the engine's `index.wasm`). The reduction below took 55 KB of Brotli and 15 318 drawn triangles off. Below 7.35 MB lies only dropping the models, so it stops there. The first frame keeps at least 0.75 s of the budget. 0.42 to 0.46 s of it is the models' fetch, which starts once the engine runs.
 
-The pack the 2D office downloads before its first frame went from 2 188 920 B (833 616 B Brotli) to 167 188 B (145 269 B). On this machine `npm run godot:check` measured a payload of 9.20 MB and first frames of 4 110, 3 687 and 3 712 ms with the models in the pack, and 8.52 MB with 3 770, 3 650 and 3 827 ms without: the models cost the 2D start about 0.1 s and 0.68 MB, inside the runner's own spread.
+The pack the 2D office downloads before its first frame went from 2 188 920 B (833 616 B Brotli) on this branch's base to 167 188 B (145 269 B), against 1 680 328 B (309 168 B) for master's export with the furnished M2 models. Every one of the pack's 2D files is byte for byte master's: 86 of its 100 entries are identical, and the other 14 are the 3D scenes' scripts and the two caches that list every script class. The 3D scripts stay in the pack (35 561 B, 31 928 B Brotli), but the 2D office never loads them. Three runs of `npm run godot:check` on a quiet machine (load average under 2) measured 8.68 MB and 4 180, 3 666 and 3 678 ms for master's export, and 8.52 MB and 3 555, 3 670 and 3 971 ms for this one: the models cost the 2D start 0.16 MB, about 13 ms on the check's LAN, well inside the spread between runs.
 
 ## LOD rules
 
@@ -143,7 +143,7 @@ godot --path godot res://style_b/cast_sheet.tscn                                
 godot --path godot res://style_b/zone.tscn -- --capture=docs/media/art-direction/style-b-zone.png
 ```
 
-`--capture=<png>` freezes every clip at a fixed time, saves the 1920 × 1080 render and quits. The scenes are desktop runs of the same project, renderer (GL Compatibility) and camera code as the web export. `godot/export_presets.cfg` excludes `style_b/*` from the web export. `office_view.tscn` hosts the office scene itself in a 1920 × 1080 render target, so its camera fits the office at zoom 3 of that target, the game's zoom 1 drawn at three times its frame.
+`--capture=<png>` freezes every clip at a fixed time, saves the 1920 × 1080 render and quits. The scenes are desktop runs of the same project, renderer (GL Compatibility) and camera code as the web export. `godot/style_b/.gdignore` keeps Godot from scanning the folder, so nothing in it is imported or exported: its scripts load each other by path and its models through `GltfModel`, which needs no import. `office_view.tscn` hosts the office scene itself in a 1920 × 1080 render target, so its camera fits the office at zoom 3 of that target, the game's zoom 1 drawn at three times its frame.
 
 | File                                       | What                                                                                   |
 | ------------------------------------------ | -------------------------------------------------------------------------------------- |
