@@ -96,13 +96,13 @@ The shell's 22 290 are the floor's 11 768, the walls' 3 836, the partitions' 2 9
 
 The web export no longer packs the models into `index.pck`: `npm run godot:export` copies them beside it (`dist/godot/models/`, precompressed like the rest), and the 3D scenes fetch the ones they read. The 2D default never downloads them. Measured with the 3D scene's check (`npm run godot:office3d`, on godot:check's 100 Mbit/s LAN with a 2 ms round trip, three runs on a quiet machine):
 
-|                     | Budget      | Pixel client | M2's 3D office | B, before the reduction | **B**                     |
-| ------------------- | ----------- | -----------: | -------------: | ----------------------: | ------------------------- |
-| Compressed payload  | under 25 MB |      7.35 MB |        8.01 MB |                 7.62 MB | **7.56 MB**               |
-| Of it the 3D models |             |              |    in the pack |                  293 KB | **238 KB**                |
-| First frame         | under 4 s   |        2.3 s |   3.0 to 3.6 s |                  3.29 s | **3.19, 3.24 and 3.23 s** |
+|                     | Budget      |    Pixel client | M2's 3D office | B, before the reduction | **B**                                    |
+| ------------------- | ----------- | --------------: | -------------: | ----------------------: | ---------------------------------------- |
+| Compressed payload  | under 25 MB |         8.52 MB |        8.01 MB |                 7.62 MB | **7.56 MB**                              |
+| Of it the 3D models |             |                 |    in the pack |                  293 KB | **238 KB**                               |
+| First frame         | under 4 s   | 3.70 s (median) |   3.0 to 3.6 s |                  3.29 s | **3.19, 3.24 and 3.23 s, median 3.23 s** |
 
-**The payload is 0.21 MB over the pixel client's, all of it the three models**, on top of the engine and the pack both clients download (7.32 MB, 7.10 MB of it the engine's `index.wasm`). The reduction below took 55 KB of Brotli and 15 318 drawn triangles off. Below 7.35 MB lies only dropping the models, so it stops there. The first frame keeps at least 0.75 s of the budget. 0.42 to 0.46 s of it is the models' fetch, which starts once the engine runs.
+**The payload is 0.21 MB over the 7.35 MB the pixel client was documented at, all of it the three models**, on top of the engine and the pack both clients download (7.32 MB, 7.10 MB of it the engine's `index.wasm`). Measured today the pixel client downloads more, 8.52 MB, since it also fetches a 1.08 MB pixel font and its sheets. The reduction below took 55 KB of Brotli and 15 318 drawn triangles off. Below 7.35 MB lies only dropping the models, so it stops there. The first frame keeps at least 0.75 s of the budget. 0.42 to 0.46 s of it is the models' fetch, which starts once the engine runs.
 
 The pack the 2D office downloads before its first frame went from 2 188 920 B (833 616 B Brotli) on this branch's base to 167 188 B (145 269 B), against 1 680 328 B (309 168 B) for master's export with the furnished M2 models. Every one of the pack's 2D files is byte for byte master's: 86 of its 100 entries are identical, and the other 14 are the 3D scenes' scripts and the two caches that list every script class. The 3D scripts stay in the pack (35 561 B, 31 928 B Brotli), but the 2D office never loads them. Three runs of `npm run godot:check` on a quiet machine (load average under 2) measured 8.68 MB and 4 180, 3 666 and 3 678 ms for master's export, and 8.52 MB and 3 555, 3 670 and 3 971 ms for this one: the models cost the 2D start 0.16 MB, about 13 ms on the check's LAN, well inside the spread between runs.
 

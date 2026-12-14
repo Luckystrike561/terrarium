@@ -268,12 +268,12 @@ Run times are from one machine (Blender's CPU bake on the build machine, the exp
 
 ## Budget
 
-`npm run godot:office3d` loads the 3D office the way `npm run godot:check` loads the 2D one: the real server, Chromium throttled to a 100 Mbit/s LAN with a 2 ms round trip, every byte fetched counted, the first frame being the `terrarium:office3d-ready` mark `office3d.gd` sets after the first frame with the office in it is drawn. It fails past godot:check's own limits, and reports the payload against the pixel client's.
+`npm run godot:office3d` loads the 3D office the way `npm run godot:check` loads the 2D one: the real server, Chromium throttled to a 100 Mbit/s LAN with a 2 ms round trip, every byte fetched counted, the first frame being the `terrarium:office3d-ready` mark `office3d.gd` sets after the first frame with the office in it is drawn. It fails past godot:check's own limits on a single load (godot:check holds the median of three, and runs in CI), and reports the payload against the pixel client's.
 
-|                                                | Budget      | Pixel client (godot-client.md) | 3D office                 |
-| ---------------------------------------------- | ----------- | ------------------------------ | ------------------------- |
-| Compressed payload                             | under 25 MB | 7.35 MB                        | **7.56 MB**               |
-| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s   | 2.3 s                          | **3.19, 3.24 and 3.23 s** |
-| Console errors and warnings                    | none        | none                           | none                      |
+|                                                | Budget      | Pixel client (godot-client.md) | 3D office                                |
+| ---------------------------------------------- | ----------- | ------------------------------ | ---------------------------------------- |
+| Compressed payload                             | under 25 MB | 8.52 MB                        | **7.56 MB**                              |
+| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s   | 3.70 s, median of three        | **3.19, 3.24 and 3.23 s, median 3.23 s** |
+| Console errors and warnings                    | none        | none                           | none                                     |
 
-The payload is the engine and pack both clients download (7.32 MB) and the three models only the 3D scene fetches (238 KB of Brotli): [style-b.md](style-b.md#triangles-payload-and-first-frame) has the reduction that took it from 7.62 MB, the LOD rules, and the 2D client's numbers before and after the models left the pack. The three first frames were measured on a quiet machine (load average under 2). Chromium's SwiftShader renders on the CPU, so the first frame grows with whatever else the machine runs: 2D exports of 8.5 to 8.8 MB measured anywhere from 3.0 to 9.5 s on shared CI runners.
+The payload is the engine and pack both clients download (7.32 MB) and the three models only the 3D scene fetches (238 KB of Brotli), less than the 2D office, which also fetches a 1.08 MB pixel font and its sheets: [style-b.md](style-b.md#triangles-payload-and-first-frame) has the reduction that took it from 7.62 MB, the LOD rules, and the 2D client's numbers before and after the models left the pack. The three first frames were measured on a quiet machine (load average under 2). Chromium's SwiftShader renders on the CPU, so the first frame grows with whatever else the machine runs: 2D exports of 8.5 to 8.8 MB measured anywhere from 3.0 to 9.5 s on shared CI runners.

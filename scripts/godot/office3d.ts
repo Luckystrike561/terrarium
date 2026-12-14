@@ -116,7 +116,7 @@ const LAN_LATENCY_MS = 2;
 const MAX_PAYLOAD_BYTES = 25 * 1000 * 1000;
 const MAX_FIRST_FRAME_MS = 4000;
 /** What the pixel client's office fetched on that LAN, which the 3D office is reported against. */
-const PIXEL_CLIENT_PAYLOAD_BYTES = 7.35 * 1000 * 1000;
+const PIXEL_CLIENT_PAYLOAD_BYTES = 8.52 * 1000 * 1000;
 
 interface ProofResult {
   elevationDeg: number;
