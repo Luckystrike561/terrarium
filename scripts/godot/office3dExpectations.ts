@@ -22,6 +22,9 @@ export interface Placement3D {
   row: number;
 }
 
+/** A placed item with the turn its model got in the scene, in degrees about the up axis. */
+export type PlacedModel3D = Placement3D & { yawDeg: number };
+
 export interface Seat3D {
   id: string;
   col: number;
@@ -33,6 +36,7 @@ export interface Seat3D {
   clip: string;
   /** Height of the sitter's root: the floor under the seat, or a rug's top. */
   rootHeight: number;
+  yawDeg: number;
   seated: boolean;
   /** Whether a laptop was placed for the sitter, which types on a PC otherwise. */
   laptop: boolean;
@@ -47,10 +51,12 @@ export interface FrameBounds {
 
 /** `office3d.gd`'s SCENE_HOOK. */
 export interface OfficeScene3D {
-  placements: Placement3D[];
+  placements: PlacedModel3D[];
   seats: Seat3D[];
   sitters: number;
   libraryItems: string[];
+  /** Item id to the height of its seat surface, in metres, as the library's models carry it. */
+  librarySeatHeights: Record<string, number>;
   modelLoadMs: Record<string, number>;
   triangles: number;
   /** Triangles of one character: every worker draws the same mesh. */
@@ -91,6 +97,8 @@ export const POSE_CLIPS: Record<string, string> = { desk: 'type', lap: 'type_lap
 const MAX_ROOT_HEIGHT_M = 0.02;
 /** Rounding the meshes' float positions carry past their millimetre. */
 const MEASURE_TOLERANCE_M = 0.001;
+/** The markers' rounding of a turn. */
+const YAW_TOLERANCE_DEG = 0.5;
 
 const FACING_NAMES: Record<Direction, string> = {
   [Direction.DOWN]: 'down',
@@ -98,10 +106,27 @@ const FACING_NAMES: Record<Direction, string> = {
   [Direction.RIGHT]: 'right',
   [Direction.UP]: 'up',
 };
+/** The grid step a facing looks along, as (col, row). */
+const FACING_STEPS: Record<string, [number, number]> = {
+  down: [0, 1],
+  right: [1, 0],
+  up: [0, -1],
+  left: [-1, 0],
+};
+/** The facing each manifest orientation turns an item to. An item without
+ * orientations keeps its model's front, which faces down. */
+const ORIENTATION_FACINGS: Record<string, string> = {
+  '': 'down',
+  front: 'down',
+  right: 'right',
+  back: 'up',
+  left: 'left',
+};
 
-/** Every item of the layout at its cell, as the manifest's variant of its frame, and nothing else. */
+/** Every item of the layout at its cell, as the manifest's variant of its frame
+ * and turned to its orientation, and nothing else. */
 export function placementFailures(
-  placements: readonly Placement3D[],
+  placements: readonly PlacedModel3D[],
   layout: OfficeLayout,
   manifest: OfficeManifest,
 ): string[] {
@@ -131,11 +156,18 @@ export function placementFailures(
       const got = actual[key as keyof typeof expected];
       if (got !== value) failures.push(`${placed.uid}: ${key} ${got}, the layout says ${value}`);
     }
+    const yawDeg = facingYawDeg(ORIENTATION_FACINGS[expected.orientation]);
+    if (yawGapDeg(actual.yawDeg, yawDeg) > YAW_TOLERANCE_DEG) {
+      failures.push(
+        `${placed.uid}: turned ${actual.yawDeg.toFixed(1)}°, ${expected.orientation || 'front'} is ${yawDeg}°`,
+      );
+    }
   }
   return failures;
 }
 
-/** The current client's seats exactly, each with a sitter on its seat point. */
+/** The current client's seats exactly, each on an item the library gives a
+ * seat height, turned to its facing, with a sitter on its seat point. */
 export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string[] {
   const failures: string[] = [];
   const key = (id: string, col: number, row: number, facing: string) =>
@@ -155,6 +187,23 @@ export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string
   if (scene.sitters !== scene.seats.length) {
     failures.push(`${scene.sitters} sitters for ${scene.seats.length} seats`);
   }
+  const [min, max] = SCALE_RANGES.seatM;
+  for (const [item, seatHeight] of Object.entries(scene.librarySeatHeights)) {
+    if (seatHeight < min || seatHeight > max) {
+      failures.push(`${item}'s seat at ${seatHeight} m, outside ${min} to ${max} m`);
+    }
+  }
+  const itemOf = new Map(scene.placements.map((placement) => [placement.uid, placement.item]));
+  for (const seat of scene.seats) {
+    const item = itemOf.get(seat.id.split(':')[0]) ?? '';
+    const seatHeight = scene.librarySeatHeights[item];
+    if (seatHeight === undefined) {
+      failures.push(`seat ${seat.id}: ${item || 'no item'} has no seat height in the library`);
+    }
+    if (yawGapDeg(seat.yawDeg, facingYawDeg(seat.facing)) > YAW_TOLERANCE_DEG) {
+      failures.push(`seat ${seat.id}: turned ${seat.yawDeg.toFixed(1)}°, facing ${seat.facing}`);
+    }
+  }
   return failures;
 }
 
@@ -173,6 +222,17 @@ export function sitterFailures(scene: OfficeScene3D): string[] {
     }
   }
   return failures;
+}
+
+/** The turn about the up axis that faces a model's front (+row) along a facing. */
+function facingYawDeg(facing: string): number {
+  const [dcol, drow] = FACING_STEPS[facing];
+  return (Math.atan2(dcol, drow) * 180) / Math.PI;
+}
+
+/** The smaller angle between two turns, wrapping at 360°. */
+function yawGapDeg(a: number, b: number): number {
+  return Math.abs(((((a - b) % 360) + 540) % 360) - 180);
 }
 
 /** One model per item of the manifest in the furniture library, and no other. */

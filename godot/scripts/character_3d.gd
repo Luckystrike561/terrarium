@@ -109,8 +109,9 @@ func dress(outfit: Dictionary) -> void:
 				mesh.set_surface_override_material(surface, outfit[material.resource_name])
 
 
-## Seats the character: its root on the seat's root on the floor, facing the
-## seat's way, playing `clip` from `time_sec`.
+## Seats the character for good: its root on the seat's root on the floor,
+## facing the seat's way, playing `clip` from `time_sec`. A seated character
+## never turns or walks again.
 func sit(seat: Transform3D, clip: String, time_sec: float) -> void:
 	_route.clear()
 	position = seat.origin
@@ -118,6 +119,7 @@ func sit(seat: Transform3D, clip: String, time_sec: float) -> void:
 	_body.rotation.y = _facing_rad
 	_player.play(clip)
 	_player.seek(time_sec, true)
+	set_process(false)
 
 
 ## Stops the clip where it is, so a capture is the same on every run.
