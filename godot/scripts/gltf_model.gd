@@ -22,7 +22,7 @@ static var _fetched: Dictionary[String, PackedByteArray] = {}
 
 ## Fetches the models at `paths` in the web export, all at once, through
 ## HTTPRequest nodes under `parent`. False, with the reason logged, when one
-## cannot be fetched; true at once in a desktop run.
+## cannot be fetched. True at once in a desktop run.
 static func fetch(parent: Node, paths: Array[String]) -> bool:
 	if not OS.has_feature("web"):
 		return true

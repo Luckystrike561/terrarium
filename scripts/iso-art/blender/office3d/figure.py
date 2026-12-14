@@ -118,7 +118,7 @@ OFFICE_OUTFITS = (
     Outfit(palette.PANEL_LIGHT, palette.TROUSERS, palette.HAIR_BROWN, palette.SKIN_DARK),
     Outfit(palette.OAK, palette.TROUSERS, palette.HAIR_DARK, palette.SKIN),
 )
-"""The office's one figure wears the first; the scene recolours its shirt,
+"""The office's one figure wears the first. The scene recolours its shirt,
 hair and skin into the others, so a full office is not one worker cloned
 while every worker draws the same mesh."""
 
