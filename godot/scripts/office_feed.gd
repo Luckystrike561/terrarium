@@ -4,9 +4,14 @@ extends Node
 ## The transport to the server's /ws, held open as the current client holds
 ## it. Each time it opens it sends webviewReady, which the server answers
 ## with the whole office state, so a transport that drops and reopens
-## resynchronises. A dropped transport is reopened with exponential backoff,
-## and one the main loop stood still on for long is closed and reopened.
-## Frames that are not a JSON object with a string type are dropped here.
+## resynchronises. The client draws from the office manifest's sheets, so it
+## asks the server to leave out the sprite and furniture messages: several MB
+## that would otherwise come before the agents and hold back the roster by
+## seconds, more the busier the page is drawing. A dropped transport is
+## reopened with exponential backoff, and one the main loop stood still on for
+## long is closed and reopened. Frames that are not a JSON object with a
+## string type are dropped here. It runs before the office's other nodes each
+## frame, so a message it hands on this frame is drawn this frame.
 
 ## The first layoutLoaded. The office is drawn from it once, so later ones are not passed on.
 signal layout_loaded(layout: Dictionary)
@@ -14,9 +19,12 @@ signal layout_loaded(layout: Dictionary)
 signal message_received(message: Dictionary)
 
 const WEBSOCKET_PATH := "/ws"
-## The handshake replies with every sprite as hex strings before the layout,
-## in messages of several MB, which must fit the peer's inbound buffer.
+## Every message must fit the peer's inbound buffer. The largest the office
+## asks for is layoutLoaded, the first floor's layout and the bundled one,
+## tens of KB, but a layout.json of the user's own has no bound.
 const INBOUND_BUFFER_BYTES := 32 * 1024 * 1024
+## Processes before every node at the default priority, 0.
+const PROCESS_PRIORITY := -1
 const RETRY_MIN_SEC := 0.25
 const RETRY_MAX_SEC := 4.0
 ## While the main loop stands still (a hidden tab stops it) the browser keeps
@@ -38,6 +46,10 @@ var _has_layout := false
 var _last_poll_msec := -1
 
 
+func _init() -> void:
+	process_priority = PROCESS_PRIORITY
+
+
 func _ready() -> void:
 	_open()
 
@@ -57,7 +69,7 @@ func _process(_delta: float) -> void:
 				return
 			if not _greeted:
 				_greeted = true
-				_peer.send_text(JSON.stringify({"type": "webviewReady"}))
+				_peer.send_text(JSON.stringify({"type": "webviewReady", "includeAssets": false}))
 			while _peer.get_available_packet_count() > 0:
 				var packet := _peer.get_packet()
 				if _peer.was_string_packet():
