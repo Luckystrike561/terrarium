@@ -6,7 +6,7 @@ The 2D scene stays the default. The export starts in it unless told otherwise, `
 
 ![The 3D office in the web export at its fitted view](img/office3d.png)
 
-The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken by `npm run godot:office3d`: the fitted view, zoom 1, so 1 tile is a 32 × 16 diamond in the 640 × 360 frame, shown at twice its size. The whole diorama is in the frame, 29.6 px from its left and right edges and 12.6 and 13.1 px from its top and bottom. [style-b.md](style-b.md) has the same view drawn at 1920 × 1080 with 4× MSAA.
+The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken by `npm run godot:office3d`: the fitted view, zoom 1, so 1 tile is a 32 × 16 diamond in the 640 × 360 frame, drawn at the 1280 × 720 canvas's own pixels with 4× MSAA ([Render resolution](#render-resolution)). The whole diorama is in the frame, 29.6 px from its left and right edges and 12.6 and 13.1 px from its top and bottom. [style-b.md](style-b.md) has the same view rendered by the desktop build at 1920 × 1080, which the web export matches in a 1920 × 1080 window.
 
 ## Launching it
 
@@ -71,7 +71,7 @@ server/src/godotLaunchPage.ts   The page with its launch arguments filled in, an
 | Projection  | orthographic, `keep_aspect = KEEP_HEIGHT`                                                                                                                                                                                          |
 | Azimuth     | 45°, on the +col +row side, looking toward -col -row                                                                                                                                                                               |
 | Elevation   | 30° (`rotation = (-30°, 45°, 0)`, Euler YXZ)                                                                                                                                                                                       |
-| Frame       | the project's fixed 640 × 360, integer-scaled to the window like the 2D scene                                                                                                                                                      |
+| Frame       | the project's fixed 640 × 360, the camera's px; the office scene draws it at the window's own resolution ([Render resolution](#render-resolution))                                                                                 |
 | Zoom        | whole steps 1 to 4                                                                                                                                                                                                                 |
 | Image plane | 32 · zoom / √2 px per unit: 22.627 at zoom 1, 67.882 at zoom 3                                                                                                                                                                     |
 | `size`      | 360 / (32 · zoom / √2) units of height: 15.910 at zoom 1, 7.955 at 2, 5.303 at 3, 3.977 at 4                                                                                                                                       |
@@ -83,6 +83,21 @@ server/src/godotLaunchPage.ts   The page with its launch arguments filled in, an
 A unit square seen from elevation _e_ is sin _e_ times as tall as it is wide on screen, so a 2:1 diamond needs sin _e_ = ½: 30°. 26.565° (atan ½) is the slope of the diamond's edges on screen, not the elevation, and draws a tile 32 × 14.3.
 
 On load the camera takes the largest whole zoom at which every corner of every mesh's bounds fits the frame, centred, as the 2D camera fits the office. The default layout is 581 × 334 px at zoom 1 (its 22 + 16 tiles across less the walls' backs, its 1.99 m walls and 0.25 m slab up and down), so it fits only at zoom 1. A wheel gesture zooms one step around the cursor, gestures being wheel events less than 150 ms apart as in the 2D scene. There is no pan yet.
+
+## Render resolution
+
+The project's window settings are the 2D office's: a fixed 640 × 360 viewport scaled to the window by whole numbers, no antialiasing, so its pixel art stays pixel-exact. Drawn that way, the 3D office is rasterised at 640 × 360 and scaled up, its edges stair-stepped and its thin parts (partition frames, chair legs, faces) broken. On its first frame `office3d.gd` switches its own window to `canvas_items` stretch, scaled by any factor, with 4× MSAA: the frame stays 640 × 360 for the camera, the wheel and the check's numbers, while the 3D scene is drawn at the window's pixels. In a 1920 × 1080 window that is zoom 3 of the window, the same density, framing and MSAA as direction B's reference render ([style-b.md](style-b.md)). Hosted in another viewport (`style_b/office_view.tscn`, which captures that render), it keeps the host's size and MSAA. The 2D office, the proof scene, the scale check and the catalogue keep the project's settings.
+
+![The 3D office in the web export, in a 1920 × 1080 Chromium page](../media/art-direction/style-b-live.png)
+
+Measured on the export served with `TERRARIUM_GODOT_SCENE=office3d`, in a 1920 × 1080 Chromium page on Intel Iris Xe (ANGLE over Mesa, a 144 Hz display), three page loads each, the median of 300 frame intervals per load:
+
+|                              |                           Median frame | 95th percentile |
+| ---------------------------- | -------------------------------------: | --------------: |
+| 640 × 360 scaled up, no MSAA | 27.7, 20.9 and 20.9 ms, median 20.9 ms |         34.8 ms |
+| Window pixels, 4× MSAA       | 27.8, 27.8 and 27.8 ms, median 27.8 ms |         41.6 ms |
+
+Frames land on the display's 6.9 ms vsync, so the change costs one more vsync interval a frame on this GPU, about 48 to 36 frames a second. The image is the page's own screenshot: its mean colour matches the reference's within 0.1 of 255 on every channel, and 95.6 % of its pixels are within 16 of the reference's, the rest being the walker and the typing hands, frozen in the reference and live in the page.
 
 ## Projection proof
 

@@ -60,6 +60,7 @@ func _init() -> void:
 
 func _ready() -> void:
 	_capture = SceneCapture3D.path()
+	_render_at_window_density()
 	OfficeLight3D.add_to(self)
 	var fetch_started := Time.get_ticks_usec()
 	if not await GltfModel.fetch(self, [FURNITURE_MODEL, ROOM_MODEL, CHARACTER_MODEL]):
@@ -171,6 +172,21 @@ func _publish_scene(library: FurnitureLibrary3D) -> void:
 		"frameBounds": SceneStats3D.frame_bounds(_camera, SceneStats3D.corners(_room)),
 	}
 	JavaScriptBridge.eval("window.%s = %s" % [SCENE_HOOK, JSON.stringify(scene)])
+
+
+## Draws the office at the window's own resolution with 4x MSAA, as direction
+## B's reference render is, instead of the 2D office's pixel-exact 640 x 360
+## frame scaled up: the frame stays 640 x 360 for the camera and the check, but
+## only canvas items are scaled to the window, by any factor, so the 3D scene
+## is rasterised at the window's pixels. A host viewport, as the desktop
+## capture's render target, keeps its own size and MSAA.
+func _render_at_window_density() -> void:
+	var window := get_viewport() as Window
+	if window == null:
+		return
+	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
+	window.msaa_3d = Viewport.MSAA_4X
 
 
 func _note_load(path: String, started_usec: int) -> void:
