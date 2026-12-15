@@ -58,7 +58,7 @@ scripts/iso-art/blender/
     markers.py                  All of it as glTF empties for the Godot scene
     shell.py, overlaps.py       The cutaway shell and its entrance door, and the check that no two of its parts overlap
     showcase.py                 The scale check's and the catalogue's layouts
-    contact_proof.py            Every seat's soles on its floor, and a workstation's hands on its keys, in every seated clip, on every frame
+    contact_proof.py            Every seat's soles on its floor, its thighs on its seat's cushion, and a workstation's hands on its keys, in every seated clip, on every frame
     figure.py, figure_motion.py, rig.py   The 6.5-head figure, its walk, idle and raised hand
     seated_pose.py, seated_rest.py, clips.py   Its seated clips, solved against the keyboard and the thighs, and which seat plays which
     occlusion.py, meshes.py, materials.py, palette.py, gltf.py
@@ -230,7 +230,7 @@ The catalogue scene (`catalogue3d`) shows all 38 items: Blender builds its layou
 - **Reserved seats.** The seats of the CTO's office, every floor tile the first executive chair reaches without stepping through a doorway (a gap of at most two tiles in a wall line), as the current client bounds it: `office-45`, `office-48`, `office-49`, `office-56` and `office-56:1`. No agent is given one.
 - **Standing spots.** Walkable tiles no seat is approached from, outside the CTO's office and every doorway, nearest the door first: 130 in the default layout.
 
-Before it exports, the stage proves every seat's contacts on the placed meshes (`contact_proof.py`) in every clip its pose plays, and stops the build if one hand misses its keys or one sole its floor by more than 0.02 mm on any frame.
+Before it exports, the stage proves every seat's contacts on the placed meshes (`contact_proof.py`) in every clip its pose plays, and stops the build if one hand misses its keys or one sole its floor by more than 0.02 mm on any frame, or the thighs do not sink the seated pose's 8 mm into the cushion of the item the seat is on, within the same 0.02 mm, measured by a plumb line onto that item's placed mesh under every vertex of the thighs over the cushion. Every seat measures 8.002 to 8.004 mm on every frame, so no sitter hovers over its seat.
 
 `npm run godot:office3d` holds the office to the layout: every placement's frame, item, orientation, state and cell against the layout and the manifest, and its model's turn against its orientation, and every seat against the current client's `layoutToSeats` (id, cell, facing), its marker's turn against its facing, its item's seat height in the library (inside the scale check's range), its pose (a workstation exactly when a desk-height top with a PC or a laptop is in front of a drawn-up chair), and whether it is reserved, against the current client's rule.
 
