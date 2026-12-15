@@ -132,8 +132,9 @@ func _sync() -> void:
 			_bring_in(agent)
 	if roster.snapshots > 0:
 		_has_drawn_snapshot = true
+	var taken := _taken_seat_ids()
 	for placement in placements.values():
-		_move_up(placement)
+		_move_up(placement, taken)
 		_show_activity(placement)
 	_show_screens()
 
@@ -225,12 +226,12 @@ func _sit(placement: Placement, journey: int) -> void:
 
 
 ## Moves an agent at work off a lounge seat or a standing spot onto a free
-## workstation, and a standing agent onto any seat that frees.
-func _move_up(placement: Placement) -> void:
+## workstation, and a standing agent onto any seat that frees, keeping
+## `taken` up to date.
+func _move_up(placement: Placement, taken: Dictionary) -> void:
 	if placement.is_moving or (placement.seat != null and placement.seat.is_workstation()):
 		return
 	var agent: AgentRoster.Agent = roster.agents[placement.agent_id]
-	var taken := _taken_seat_ids()
 	var seat: OfficeRoom3D.Seat = null
 	if placement.seat == null:
 		seat = _seating.pick_seat(agent.seat_id, _areas_of(agent), taken)
@@ -240,6 +241,9 @@ func _move_up(placement: Placement) -> void:
 		return
 	var from := placement.seat.approach if placement.seat != null else placement.spot
 	var was_seated := placement.seat != null
+	if was_seated:
+		taken.erase(placement.seat.id)
+	taken[seat.id] = true
 	placement.seat = seat
 	if not was_seated:
 		_set_off(placement, _walkways.route(from, seat.approach))
@@ -275,9 +279,19 @@ func _leave(character: Character3D, approach: Vector2i) -> void:
 		Character3D.Posture.SEATED:
 			character.stood.connect(again, CONNECT_ONE_SHOT)
 			character.stand_up(approach)
+		Character3D.Posture.WALKING:
+			var step := character.step_under_way()
+			var route: Array[Vector2i] = [step]
+			route.append_array(_walkways.route(step, _walkways.entry))
+			_walk_out(character, route)
 		_:
-			character.arrived.connect(func() -> void: _fade_away(character), CONNECT_ONE_SHOT)
-			character.walk(_walkways.route(character.tile, _walkways.entry))
+			_walk_out(character, _walkways.route(character.tile, _walkways.entry))
+
+
+## Walks `character` along `route`, which ends in front of the door, and fades it out there.
+func _walk_out(character: Character3D, route: Array[Vector2i]) -> void:
+	character.arrived.connect(func() -> void: _fade_away(character), CONNECT_ONE_SHOT)
+	character.walk(route)
 
 
 func _fade_away(character: Character3D) -> void:

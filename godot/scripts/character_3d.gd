@@ -283,6 +283,11 @@ func is_walking() -> bool:
 	return posture == Posture.WALKING
 
 
+## The tile the step under way ends on, or the tile it stands on when it is not walking.
+func step_under_way() -> Vector2i:
+	return _route[0] if not _route.is_empty() else tile
+
+
 ## Fades from invisible to whole, then emits `faded`.
 func fade_in() -> void:
 	_opacity = 0.0
