@@ -71,7 +71,7 @@ server/src/godotLaunchPage.ts   The page with its launch arguments filled in, an
 | Projection  | orthographic, `keep_aspect = KEEP_HEIGHT`                                                                                                                                                                                          |
 | Azimuth     | 45°, on the +col +row side, looking toward -col -row                                                                                                                                                                               |
 | Elevation   | 30° (`rotation = (-30°, 45°, 0)`, Euler YXZ)                                                                                                                                                                                       |
-| Frame       | the project's fixed 640 × 360, the camera's px; the office scene draws it at the window's own resolution ([Render resolution](#render-resolution))                                                                                 |
+| Frame       | the project's fixed 640 × 360 in the camera's px, drawn by the office scene at the window's own resolution ([Render resolution](#render-resolution))                                                                               |
 | Zoom        | whole steps 1 to 4                                                                                                                                                                                                                 |
 | Image plane | 32 · zoom / √2 px per unit: 22.627 at zoom 1, 67.882 at zoom 3                                                                                                                                                                     |
 | `size`      | 360 / (32 · zoom / √2) units of height: 15.910 at zoom 1, 7.955 at 2, 5.303 at 3, 3.977 at 4                                                                                                                                       |
@@ -97,7 +97,7 @@ Measured on the export served with `TERRARIUM_GODOT_SCENE=office3d`, in a 1920 �
 | 640 × 360 scaled up, no MSAA | 27.7, 20.9 and 20.9 ms, median 20.9 ms |         34.8 ms |
 | Window pixels, 4× MSAA       | 27.8, 27.8 and 27.8 ms, median 27.8 ms |         41.6 ms |
 
-Frames land on the display's 6.9 ms vsync, so the change costs one more vsync interval a frame on this GPU, about 48 to 36 frames a second. The image is the page's own screenshot: its mean colour matches the reference's within 0.1 of 255 on every channel, and 95.6 % of its pixels are within 16 of the reference's, the rest being the walker and the typing hands, frozen in the reference and live in the page.
+Frames land on the display's 6.9 ms vsync, so the change costs one more vsync interval a frame on this GPU, about 48 to 36 frames a second. At a device pixel ratio of 2 (a 3 840 × 2 160 canvas) the median stays 27.7 ms: four times the pixels add no measurable frame time. A page of another shape is letterboxed to the 640 × 360 frame and scaled by any factor (1.875 in a 1200 × 900 page), the camera still at zoom 1. The image is the page's own screenshot: its mean colour matches the reference's within 0.1 of 255 on every channel, and 95.6 % of its pixels are within 16 of the reference's, the rest being the walker and the typing hands, frozen in the reference and live in the page.
 
 ## Projection proof
 
