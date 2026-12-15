@@ -47,7 +47,7 @@ const FADE_SEC := 0.4
 
 var tile: Vector2i
 var posture := Posture.STANDING
-## Every tile it reached, oldest first.
+## Every tile its latest walk reached, oldest first.
 var trail: Array[Vector2i] = []
 ## Which body it is drawn with.
 var detail := Detail.NEAR:
@@ -263,6 +263,7 @@ func walk(route: Array[Vector2i]) -> void:
 	for next in route:
 		assert(next != previous and (next - previous).abs().x <= 1 and (next - previous).abs().y <= 1, "a route steps to a neighbouring tile")
 		previous = next
+	trail.clear()
 	_route = route.duplicate()
 	if _route.is_empty():
 		posture = Posture.STANDING
