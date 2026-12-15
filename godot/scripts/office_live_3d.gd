@@ -209,7 +209,11 @@ func _arrive(placement: Placement, journey: int) -> void:
 		placement.character.face(_into_room())
 		_is_dirty = true
 		return
-	var agent: AgentRoster.Agent = roster.agents[placement.agent_id]
+	# A message this frame can take the agent out of the roster before the
+	# next sync sends its character out: it does not sit down then.
+	var agent: AgentRoster.Agent = roster.agents.get(placement.agent_id)
+	if agent == null:
+		return
 	placement.character.seated.connect(func() -> void: _sit(placement, journey), CONNECT_ONE_SHOT)
 	placement.character.sit_down(placement.seat.transform, _seated_clip(agent, placement.seat))
 

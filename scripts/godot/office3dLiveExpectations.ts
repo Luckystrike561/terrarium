@@ -140,20 +140,19 @@ export function walkableTiles(layout: OfficeLayout, manifest: OfficeManifest): T
 }
 
 /** Every step of `trail` to a neighbouring walkable tile, a diagonal one past
- * two walkable tiles, from the door's entry when it came in at the door, to
- * the tile its seat is approached from or to its standing spot. */
+ * two walkable tiles, from the door's entry to the tile its seat is
+ * approached from or to its standing spot. */
 export function trailFailures(
   character: LiveCharacter3D,
   scene: OfficeScene3D,
   walkable: TileSet,
-  cameInAtTheDoor: boolean,
 ): string[] {
   const label = `agent ${character.id}`;
   const failures: string[] = [];
   const trail = character.trail;
-  if (trail.length === 0) return cameInAtTheDoor ? [`${label}: walked no tile`] : [];
+  if (trail.length === 0) return [`${label}: walked no tile`];
   const [entryCol, entryRow] = scene.door.entry;
-  if (cameInAtTheDoor && (trail[0][0] !== entryCol || trail[0][1] !== entryRow)) {
+  if (trail[0][0] !== entryCol || trail[0][1] !== entryRow) {
     failures.push(`${label}: came in at ${trail[0]}, not at the door's ${scene.door.entry}`);
   }
   for (const [index, [col, row]] of trail.entries()) {

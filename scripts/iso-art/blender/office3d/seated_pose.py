@@ -357,24 +357,6 @@ def standing_sole_gap_mm(armature: bpy.types.Object, groups: VertexGroups, rig: 
     return {"rest": millimetres(rest), "idle": [millimetres(min(frames)), millimetres(max(frames))]}
 
 
-def surface_top(triangles: np.ndarray, x_range: tuple[float, float], y_range: tuple[float, float], step: float) -> float:
-    """The highest point of the triangles (n x 3 x 3) over a grid of points
-    `step` apart across the rectangle, where a plumb line through each first meets them."""
-    top = -math.inf
-    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
-    denominator = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
-    usable = np.abs(denominator) > 1e-12
-    for x in np.arange(x_range[0], x_range[1] + step / 2, step):
-        for y in np.arange(y_range[0], y_range[1] + step / 2, step):
-            u = ((b[:, 1] - c[:, 1]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (y - c[:, 1])) / np.where(usable, denominator, 1.0)
-            v = ((c[:, 1] - a[:, 1]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (y - c[:, 1])) / np.where(usable, denominator, 1.0)
-            inside = usable & (u >= 0) & (v >= 0) & (u + v <= 1)
-            if inside.any():
-                heights = u * a[:, 2] + v * b[:, 2] + (1 - u - v) * c[:, 2]
-                top = max(top, float(heights[inside].max()))
-    return top
-
-
 def measure_contact(groups: VertexGroups, rig: RigMap, side: str, target: KeyboardTarget) -> HandContact:
     points = groups.positions(rig.hand_bones[side])
     lowest = points[:, 2].min()

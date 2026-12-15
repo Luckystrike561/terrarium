@@ -34,6 +34,7 @@ import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
 import type { OfficeScene3D } from './office3dExpectations.js';
 import {
   type Activity,
+  CLIPS,
   type LiveCharacter3D,
   type LiveState3D,
   LOUNGE_POSE,
@@ -169,7 +170,7 @@ export async function seatAgents(
   const walkable = walkableTiles(run.layout, run.manifest);
   const failures: string[] = [];
   for (const character of state.characters) {
-    failures.push(...trailFailures(character, run.scene, walkable, true));
+    failures.push(...trailFailures(character, run.scene, walkable));
     failures.push(...settledFailures(character, 'typing'));
     if (character.pose !== WORKSTATION_POSE)
       failures.push(`agent ${character.id}: given ${character.seat} with a workstation free`);
@@ -269,7 +270,7 @@ export async function fillTheOffice(
   }
   const walkable = walkableTiles(run.layout, run.manifest);
   for (const character of joined) {
-    failures.push(...trailFailures(character, run.scene, walkable, true));
+    failures.push(...trailFailures(character, run.scene, walkable));
     failures.push(...settledFailures(character, 'typing'));
   }
   const standing = state.characters.filter((c) => c.seat === null);
@@ -294,7 +295,9 @@ export async function leaveAWorkstation(
   ids: number[],
 ): Promise<{ failures: string[]; ids: number[] }> {
   const before = await readLive3D(run.page);
-  const leaver = before.characters.find((c) => c.pose === WORKSTATION_POSE && c.clip === 'type')!;
+  const leaver = before.characters.find(
+    (c) => c.pose === WORKSTATION_POSE && c.clip === CLIPS.typing,
+  )!;
   const lounging = new Set(
     before.characters.filter((c) => c.pose === LOUNGE_POSE).map((c) => c.id),
   );
@@ -435,7 +438,7 @@ function screenFailures(state: LiveState3D, scene: OfficeScene3D): string[] {
   const failures: string[] = [];
   const working = new Set(
     state.characters
-      .filter((c: LiveCharacter3D) => c.clip === 'type' || c.clip === 'read')
+      .filter((c: LiveCharacter3D) => c.clip === CLIPS.typing || c.clip === CLIPS.reading)
       .map((c) => c.seat),
   );
   for (const seat of scene.seats) {
