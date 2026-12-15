@@ -4,6 +4,10 @@ Direction B is the clean cartoon office the operator chose: low-poly hard surfac
 
 ![The whole office at the game camera's fitted zoom 1, drawn at 1920 x 1080](../media/art-direction/style-b-office.png)
 
+The web export draws the same office at the same density in a 1920 × 1080 page, served with `TERRARIUM_GODOT_SCENE=office3d` ([godot-3d.md](godot-3d.md#render-resolution)):
+
+![The web export's 3D office in a 1920 × 1080 Chromium page](../media/art-direction/style-b-live.png)
+
 ## The whole office
 
 The default layout (22 × 16 tiles, revision 3) places 92 items of 32 distinct manifest items and gives 33 seats. Every one of the manifest's 38 items is built (the catalogue scene shows the six the layout leaves out), each by its archetype from its own manifest entry: footprint, height through the height line, seat height, variants and their states, category. No item is placed by hand: the room's markers put each model where the layout puts it, so a changed manifest or layout is a new build of `build.py`, not an edit.
@@ -203,7 +207,7 @@ Low-poly hard surface, flat shaded, no outlines, no textures, no cables, no keyc
 
 ## Light and occlusion
 
-The Godot side (`OfficeLight3D`, which every 3D scene of the office now shares): one sun 45° high from the viewer's front left (the office's horizontal `(0.5, 0.87)` toward the sun) at energy 0.35, a white ambient at 0.75, linear tone mapping, no shadow, no visible fixture, the backdrop behind the cutaway. The B scenes render with 4× MSAA, the web export without (as M2). Tops and faces turned to +row come out near their palette colour, faces turned to +col at about 0.87 of it, the ratio of the palette's wall to wall shade.
+The Godot side (`OfficeLight3D`, which every 3D scene of the office now shares): one sun 45° high from the viewer's front left (the office's horizontal `(0.5, 0.87)` toward the sun) at energy 0.35, a white ambient at 0.75, linear tone mapping, no shadow, no visible fixture, the backdrop behind the cutaway. The B scenes and the web export's 3D office render with 4× MSAA, the office at the window's own pixels ([godot-3d.md](godot-3d.md#render-resolution)). Tops and faces turned to +row come out near their palette colour, faces turned to +col at about 0.87 of it, the ratio of the palette's wall to wall shade.
 
 The occlusion is baked, as for M2, by Cycles on the CPU, seed 0, 256 samples, into a byte colour attribute that the glTF carries as `COLOR_0` and Godot multiplies into the base colour:
 
@@ -327,3 +331,5 @@ The Quaternius head ratios are measured on the mesh, crown to chin (the lowest s
 The office: `build.py` twice, every `godot/models/*.glb` byte-identical between the two runs, the contact proof and the overlap check passing in the `room` stage, its printed numbers quoted above. `npm run godot:export` with the pinned 4.7.2 release, then `npm run godot:office3d` three times on a quiet machine (load average under 2): grid proof, placements, seats, sitters, library, framing, scale and catalogue checks green, the three first frames and the payload quoted above. `npm run godot:check` three times before and three times after the models left the pack, quoted above. The office image rendered by `style_b/office_view.tscn` in the desktop build of Godot 4.7.2 on Mesa (Intel Iris Xe).
 
 The zone: `build_style_b.py` once more on the shared archetypes and shell, the cast's five `.glb` files byte-identical to the committed ones (the figure, the rig and the solve moved, unchanged), the zone and the desk set rebuilt and their images, the close-up and the cast sheet captured again.
+
+The web export: `npm run godot:export`, the server run with `TERRARIUM_CLIENT=godot` and `TERRARIUM_GODOT_SCENE=office3d`, its root page captured in a 1920 × 1080 Chromium page (`style-b-live.png`: 92 placements of 32 items, a library of 38, 33 seats, 33 seated), and `/pixi/` on the same server still drawing the pixel office (`style-b-live-pixi.png`).

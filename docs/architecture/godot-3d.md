@@ -6,7 +6,7 @@ The 2D scene stays the default. The export starts in it unless told otherwise, `
 
 ![The 3D office in the web export at its fitted view](img/office3d.png)
 
-The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken by `npm run godot:office3d`: the fitted view, zoom 1, so 1 tile is a 32 × 16 diamond in the 640 × 360 frame, shown at twice its size. The whole diorama is in the frame, 29.6 px from its left and right edges and 12.6 and 13.1 px from its top and bottom. [style-b.md](style-b.md) has the same view drawn at 1920 × 1080 with 4× MSAA.
+The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken by `npm run godot:office3d`: the fitted view, zoom 1, so 1 tile is a 32 × 16 diamond in the 640 × 360 frame, drawn at the 1280 × 720 canvas's own pixels with 4× MSAA ([Render resolution](#render-resolution)). The whole diorama is in the frame, 29.6 px from its left and right edges and 12.6 and 13.1 px from its top and bottom. [style-b.md](style-b.md) has the same view rendered by the desktop build at 1920 × 1080, which the web export matches in a 1920 × 1080 window.
 
 ## Launching it
 
@@ -71,7 +71,7 @@ server/src/godotLaunchPage.ts   The page with its launch arguments filled in, an
 | Projection  | orthographic, `keep_aspect = KEEP_HEIGHT`                                                                                                                                                                                          |
 | Azimuth     | 45°, on the +col +row side, looking toward -col -row                                                                                                                                                                               |
 | Elevation   | 30° (`rotation = (-30°, 45°, 0)`, Euler YXZ)                                                                                                                                                                                       |
-| Frame       | the project's fixed 640 × 360, integer-scaled to the window like the 2D scene                                                                                                                                                      |
+| Frame       | the project's fixed 640 × 360 in the camera's px, drawn by the office scene at the window's own resolution ([Render resolution](#render-resolution))                                                                               |
 | Zoom        | whole steps 1 to 4                                                                                                                                                                                                                 |
 | Image plane | 32 · zoom / √2 px per unit: 22.627 at zoom 1, 67.882 at zoom 3                                                                                                                                                                     |
 | `size`      | 360 / (32 · zoom / √2) units of height: 15.910 at zoom 1, 7.955 at 2, 5.303 at 3, 3.977 at 4                                                                                                                                       |
@@ -83,6 +83,21 @@ server/src/godotLaunchPage.ts   The page with its launch arguments filled in, an
 A unit square seen from elevation _e_ is sin _e_ times as tall as it is wide on screen, so a 2:1 diamond needs sin _e_ = ½: 30°. 26.565° (atan ½) is the slope of the diamond's edges on screen, not the elevation, and draws a tile 32 × 14.3.
 
 On load the camera takes the largest whole zoom at which every corner of every mesh's bounds fits the frame, centred, as the 2D camera fits the office. The default layout is 581 × 334 px at zoom 1 (its 22 + 16 tiles across less the walls' backs, its 1.99 m walls and 0.25 m slab up and down), so it fits only at zoom 1. A wheel gesture zooms one step around the cursor, gestures being wheel events less than 150 ms apart as in the 2D scene. There is no pan yet.
+
+## Render resolution
+
+The project's window settings are the 2D office's: a fixed 640 × 360 viewport scaled to the window by whole numbers, no antialiasing, so its pixel art stays pixel-exact. Drawn that way, the 3D office is rasterised at 640 × 360 and scaled up, its edges stair-stepped and its thin parts (partition frames, chair legs, faces) broken. On its first frame `office3d.gd` switches its own window to `canvas_items` stretch, scaled by any factor, with 4× MSAA. The viewport's visible rectangle stays the 640 × 360 frame, so the camera still fits the office at zoom 1 of it and the wheel, the scene hooks and the check keep their numbers, while the 3D scene is rasterised at the window's pixels: in a 1920 × 1080 window each frame pixel is 3 × 3 window pixels, the density, framing and MSAA of direction B's reference render ([style-b.md](style-b.md)). Hosted in another viewport (`style_b/office_view.tscn`, which captures that render), it keeps the host's size and MSAA. The 2D office, the proof scene, the scale check and the catalogue keep the project's settings.
+
+![The 3D office in the web export, in a 1920 × 1080 Chromium page](../media/art-direction/style-b-live.png)
+
+Measured on the export served with `TERRARIUM_GODOT_SCENE=office3d`, in a 1920 × 1080 Chromium page on Intel Iris Xe (ANGLE over Mesa, a 144 Hz display), three page loads each, the median of 300 frame intervals per load:
+
+|                              |                           Median frame | 95th percentile |
+| ---------------------------- | -------------------------------------: | --------------: |
+| 640 × 360 scaled up, no MSAA | 27.7, 20.9 and 20.9 ms, median 20.9 ms |         34.8 ms |
+| Window pixels, 4× MSAA       | 27.8, 27.8 and 27.8 ms, median 27.8 ms |         41.6 ms |
+
+Frames land on the display's 6.9 ms vsync, so the change costs one more vsync interval a frame on this GPU, about 48 to 36 frames a second. At a device pixel ratio of 2 (a 3 840 × 2 160 canvas) the median stays 27.7 ms: four times the pixels add no measurable frame time. A page of another shape is letterboxed to the 640 × 360 frame and scaled by any factor (1.875 in a 1200 × 900 page), the camera still at zoom 1. The image is the page's own screenshot: its mean colour matches the reference's within 0.1 of 255 on every channel, and 95.6 % of its pixels are within 16 of the reference's, the rest being the walker and the typing hands, frozen in the reference and live in the page.
 
 ## Projection proof
 
@@ -275,10 +290,10 @@ Run times are from one machine (Blender's CPU bake on the build machine, the exp
 
 `npm run godot:office3d` loads the 3D office the way `npm run godot:check` loads the 2D one: the real server, Chromium throttled to a 100 Mbit/s LAN with a 2 ms round trip, every byte fetched counted, the first frame being the `terrarium:office3d-ready` mark `office3d.gd` sets after the first frame with the office in it is drawn. It fails past godot:check's own limits on a single load (godot:check holds the median of three, and runs in CI), and reports the payload against the pixel client's.
 
-|                                                | Budget      | Pixel client (godot-client.md) | 3D office                                |
-| ---------------------------------------------- | ----------- | ------------------------------ | ---------------------------------------- |
-| Compressed payload                             | under 25 MB | 8.52 MB                        | **7.56 MB**                              |
-| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s   | 3.70 s, median of three        | **3.19, 3.24 and 3.23 s, median 3.23 s** |
-| Console errors and warnings                    | none        | none                           | none                                     |
+|                                                | Budget      | Pixel client (godot-client.md) | 3D office                                                        |
+| ---------------------------------------------- | ----------- | ------------------------------ | ---------------------------------------------------------------- |
+| Compressed payload                             | under 25 MB | 8.52 MB                        | **7.56 MB**                                                      |
+| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s   | 3.70 s, median of three        | **3.36, 3.36 and 3.19 s, median 3.36 s** (3.23 s before 4× MSAA) |
+| Console errors and warnings                    | none        | none                           | none                                                             |
 
-The payload is the engine and pack both clients download (7.32 MB) and the three models only the 3D scene fetches (238 KB of Brotli), less than the 2D office, which also fetches a 1.08 MB pixel font and its sheets: [style-b.md](style-b.md#triangles-payload-and-first-frame) has the reduction that took it from 7.62 MB, the LOD rules, and the 2D client's numbers before and after the models left the pack. The three first frames were measured on a quiet machine (load average under 2). Chromium's SwiftShader renders on the CPU, so the first frame grows with whatever else the machine runs: 2D exports of 8.5 to 8.8 MB measured anywhere from 3.0 to 9.5 s on shared CI runners.
+The payload is the engine and pack both clients download (7.32 MB) and the three models only the 3D scene fetches (238 KB of Brotli), less than the 2D office, which also fetches a 1.08 MB pixel font and its sheets: [style-b.md](style-b.md#triangles-payload-and-first-frame) has the reduction that took it from 7.62 MB, the LOD rules, and the 2D client's numbers before and after the models left the pack. The first frames at the canvas's pixels with 4× MSAA were measured at a load average of about 13, the 3.23 s before them on a quiet machine (load average under 2), so the two medians are not a like-for-like measure of what the antialiased render costs. Chromium's SwiftShader renders on the CPU, so the first frame grows with whatever else the machine runs: 2D exports of 8.5 to 8.8 MB measured anywhere from 3.0 to 9.5 s on shared CI runners.
