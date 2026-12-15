@@ -63,7 +63,6 @@ export function ConnectionForm({
 
   return (
     <form
-      data-testid="connection-form"
       className="flex flex-col gap-6"
       onSubmit={(e) => {
         e.preventDefault();

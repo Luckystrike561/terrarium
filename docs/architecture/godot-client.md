@@ -168,7 +168,7 @@ Rollback is the same switch: restart the server without it. Nothing is rebuilt o
 
 The switch is ready before the client is. A browser on another machine over plain HTTP cannot run the export (see [Budget](#budget)), so `godot` fits a browser on the server's own machine or behind HTTPS until that changes. The Docker image ships the export, so the switch works there too.
 
-A second, independent switch, `TERRARIUM_GODOT_SCENE`, picks the scene the export runs wherever it is served, the 2D office unless it says `office3d` (see [godot-3d.md](godot-3d.md#launching-it)).
+A second, independent switch, `TERRARIUM_GODOT_SCENE`, picks the scene the export runs wherever it is served, the 2D office unless it says `office3d` (see [godot-3d.md](godot-3d.md#launching-it)). The office3d page, asked for with the server's `?token=`, also loads the Pixi client's connections HUD from `/pixi/` (see [godot-3d.md](godot-3d.md#connections-menu)).
 
 ## Budget
 

@@ -641,7 +641,9 @@ describe('/ws connection messages', () => {
 
     const leaked = waitForMessage(viewer, 'connectionsLoaded');
     const heard = waitForMessage(owner, 'connectionsLoaded');
-    owner.send(JSON.stringify({ type: 'updateConnection', id: 'local', enabled: false }));
+    owner.send(
+      JSON.stringify({ type: 'updateConnection', requestId: 'r1', id: 'local', enabled: false }),
+    );
 
     expect(await heard).toMatchObject({ connections: [{ id: 'local', enabled: false }] });
     expect(await leaked).toBeNull();
