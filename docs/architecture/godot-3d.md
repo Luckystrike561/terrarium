@@ -1,12 +1,12 @@
 # Godot client: the 3D scene
 
-The Godot export holds a second office scene, in 3D, next to the pixel-art one, drawn in direction B ([style-b.md](style-b.md)): low-poly hard-surface models generated in Blender from the office manifest, flat matte colours, soft contact occlusion baked into the models, an orthographic camera on the same 32 × 16 grid. It shows the bundled default layout (22 × 16, revision 3) as a diorama: the walnut floor and its rugs, the two back walls cut away and the glass partitions, every one of its 92 furniture placements generated from the office manifest, a worker typing on each of its 33 seats (at a PC, at a laptop on the table or with a laptop on the lap) and one more walking an octagon of free floor. It reads no live state: no layout from `/ws`, no agents.
+The Godot export holds a second office scene, in 3D, next to the pixel-art one, drawn in direction B ([style-b.md](style-b.md)): low-poly hard-surface models generated in Blender from the office manifest, flat matte colours, soft contact occlusion baked into the models, an orthographic camera on the same 32 × 16 grid. It shows the bundled default layout (22 × 16, revision 3) as a diorama: the walnut floor and its rugs, the two back walls cut away, the glass partitions and the entrance door, every one of its 92 furniture placements generated from the office manifest, and, live from the server's `/ws`, every agent of the server's own floor as a worker who comes in at the door, walks to a seat, sits down and plays what its agent does, with the 2D office's badges, bubbles, label and quota jars over it ([Live agents](#live-agents)). The room is the bundled default layout whatever `layout.json` the server serves, because the models are built from it.
 
 The 2D scene stays the default. The export starts in it unless told otherwise, `npm run godot:check` checks it unchanged, and it never downloads the 3D models: the export keeps them beside its pack, and only a 3D scene fetches them.
 
 ![The 3D office in the web export at its fitted view](img/office3d.png)
 
-The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken by `npm run godot:office3d`: the fitted view, zoom 1, so 1 tile is a 32 × 16 diamond in the 640 × 360 frame, shown at twice its size. The whole diorama is in the frame, 29.6 px from its left and right edges and 12.6 and 13.1 px from its top and bottom. [style-b.md](style-b.md) has the same view drawn at 1920 × 1080 with 4× MSAA.
+The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken by `npm run godot:office3d` at the end of its live run: the fitted view, zoom 1, so 1 tile is a 32 × 16 diamond in the 640 × 360 frame, shown at twice its size, every seat taken, one agent standing by the door, one character hovered and the quota jars on the coffee machine. The whole diorama is in the frame, 29.6 px from its left and right edges and 12.6 and 13.1 px from its top and bottom. [style-b.md](style-b.md) has the same view drawn at 1920 × 1080 with 4× MSAA.
 
 ## Launching it
 
@@ -29,10 +29,15 @@ godot/
   scenes/scale_check3d.tscn     A desk, a monitor, a chair and a worker, measured
   scenes/catalogue3d.tscn       Every furniture item of the manifest
   scenes/grid_proof3d.tscn      The projection proof's 3 × 3 checker
-  scripts/office3d.gd           Lights the office, places it, seats a typing worker on every seat, walks the octagon
-  scripts/office_room_3d.gd     A room Blender generated: its shell, every item and laptop its markers place, its seats
-  scripts/furniture_library_3d.gd  The 38 furniture models and the laptops, read once, copied wherever a room places one
-  scripts/character_3d.gd       One worker: walked tile to tile in eight directions, or seated typing, in one of its outfits
+  scripts/office3d.gd           Lights the office, places it, opens /ws once it is on screen, hands the agents to the live office
+  scripts/office_room_3d.gd     A room Blender generated: its shell, every item and laptop its markers place, its seats, door and walkways
+  scripts/furniture_library_3d.gd  The 38 furniture models and the laptop, read once, copied wherever a room places one
+  scripts/office_walkways_3d.gd Where characters walk: the walkable tiles (an A* over them), the door, the standing spots
+  scripts/agent_seating_3d.gd   The seat rule: which seat, or which standing spot, an agent that joins is given
+  scripts/office_live_3d.gd     The live agents as characters: in at the door, to a seat, the clip for what each does, out again
+  scripts/office_overlays_3d.gd Badges, bubbles, the hovered label and the quota jars, projected every frame and kept in the frame
+  scripts/live_check_hook_3d.gd The check's view of the live office, read when it asks
+  scripts/character_3d.gd       One worker: walking tile to tile in eight directions, sitting down, seated, standing up, fading in or out
   scripts/office_light_3d.gd    Direction B's sun, ambient light and backdrop, every 3D scene's
   scripts/office_camera_3d.gd   The orthographic camera: projection, pixel-exact aim, fit, wheel zoom
   scripts/gltf_model.gd         Fetches the models in the web export, reads a .glb at run time, gives it flat Lambert materials
@@ -46,18 +51,23 @@ scripts/iso-art/blender/
   office3d/                     The models in code:
     units.py, ergonomics.py     One tile is one metre, the height line, and the desk, seat, keyboard and laptop numbers
     manifest.py, layout.py      What the models are built from
-    archetypes/, props.py       The 34 hand-modelled families the 38 furniture items are built by, the laptops
-    furniture.py                Every manifest item built by its archetype, and the laptops, their occlusion baked
-    placements.py, sitters.py, markers.py   Where a layout puts items, seats, sitters and laptops and the walker, as glTF empties
-    shell.py, overlaps.py       The cutaway shell, and the check that no two of its parts overlap
+    archetypes/, props.py       The 34 hand-modelled families the 38 furniture items are built by, the laptop
+    furniture.py                Every manifest item built by its archetype, and the laptop, their occlusion baked
+    placements.py, sitters.py   Where a layout puts items and seats, and each seat's pose, keyboard and laptop
+    walkways.py                 The walkable floor, the door, each seat's approach, the CTO's office, the standing spots
+    markers.py                  All of it as glTF empties for the Godot scene
+    shell.py, overlaps.py       The cutaway shell and its entrance door, and the check that no two of its parts overlap
     showcase.py                 The scale check's and the catalogue's layouts
-    contact_proof.py            Every sitter's hands on its keys and soles on its floor, on every frame
-    figure.py, figure_motion.py, rig.py, seated_pose.py   The 6.5-head figure, its clips and its solved seated poses
+    contact_proof.py            Every seat's soles on its floor, and a workstation's hands on its keys, in every seated clip, on every frame
+    figure.py, figure_motion.py, rig.py   The 6.5-head figure, its walk, idle and raised hand
+    seated_pose.py, seated_rest.py, clips.py   Its seated clips, solved against the keyboard and the thighs, and which seat plays which
     occlusion.py, meshes.py, materials.py, palette.py, gltf.py
   sources/character.blend, furniture.blend
 scripts/godot/
-  office3d.ts                   npm run godot:office3d: the proof, the checks, the screenshots and the budget
+  office3d.ts                   npm run godot:office3d: the proof, the checks, the live run, the screenshots and the budget
   office3dExpectations.ts       What the checks hold the scenes to
+  office3dLive.ts               The live run: agents sent through the page's /ws, what the office draws for them, the frame time
+  office3dLiveExpectations.ts   What the live office must show, from the layout and the manifest on their own
   gridProof.ts                  The proof's pixel classification and panels
 server/src/godotLaunchPage.ts   The page with its launch arguments filled in, and its encoding
 ```
@@ -181,7 +191,7 @@ Every model faces -Y in Blender (the office's +row), the way its `front` variant
 
 `ARCHETYPES` maps every item id to its archetype, and the build stops when a manifest item has none or an entry names an item the manifest lacks: a missing item is no office at all. Items sharing an archetype differ by their manifest entries (the bookshelf's shelves follow its height, the kanban board's columns its footprint), and colours that differ from one painting or bookshelf to the next are picked from the accent palette by a hash of the item's id, the same on every build.
 
-The library is exported as **one `furniture.glb`**, a root per item, rather than a file per archetype. Godot reads it with one `GLTFDocument` parse (about 100 ms) and copies a root wherever a room places the item, the copies sharing their meshes, and the items share the palette's materials across the whole library. Each root carries glTF extras (item, category, placement, footprint, height in metres, seat height, how far a chair's seat stands drawn up toward what it faces, states, orientations), which Godot reads as node metadata, and each state part says its state. Two roots are props, not manifest items: the laptop a sitter types on at a table and the one on a lap (`props.py`), each modelled round the keyboard numbers of its pose.
+The library is exported as **one `furniture.glb`**, a root per item, rather than a file per archetype. Godot reads it with one `GLTFDocument` parse (about 100 ms) and copies a root wherever a room places the item, the copies sharing their meshes, and the items share the palette's materials across the whole library. Each root carries glTF extras (item, category, placement, footprint, height in metres, seat height, how far a chair's seat stands drawn up toward what it faces, states, orientations), which Godot reads as node metadata, and each state part says its state. One root is a prop, not a manifest item: the laptop a worker types on at a table with no PC (`props.py`), modelled round the keyboard numbers of the desk pose.
 
 ![Every item of the manifest once, in the catalogue scene](img/office3d-catalogue.png)
 
@@ -191,14 +201,23 @@ The catalogue scene (`catalogue3d`) shows all 38 items: Blender builds its layou
 
 `build.py`'s `room` stage reads the layout the server would serve (the highest `default-layout-<N>.json`, or `--layout <path>`), the same file the 2D client draws, and exports the shell with an empty for everything the layout puts somewhere, its glTF extras saying what:
 
-- **`Place-<uid>`**, one per furniture placement (92 in the default layout), at the point the item's model goes and turned to its variant's orientation, carrying uid, frame, item, orientation, state, col and row. `OfficeRoom3D` copies the item's model from the library there, showing the placement's state, except that a PC a sitter types at is shown `on`, as the current client turns on what an agent at work faces. An item whose whole footprint is carpet stands on the rug's top, 14 mm up.
-- **`Seat-<id>`**, one per seat (33), at the sitter's root and turned to its facing, carrying the pose (`desk` or `lap`), the clip that pose types with and the keyboard's centre. The seats follow the current client's rule: one on every footprint tile of every item the manifest gives a seat height, named after the item's uid (uid, then uid:1, uid:2…), facing the item's orientation, else the first neighbouring desk tile (up, down, left, right), else down. The root is on the floor (or the rug) under the seat cushion: a drawn-up chair's tile centre moved `seat_pull_m` toward what it faces, any other seat's tile centre. `sitters.py` picks the pose ([style-b.md](style-b.md#seated-on-every-seat)), and `office3d.gd` seats a worker on each playing its clip, its phase offset by the golden ratio from the last so the room does not type in step, each worker in one of eight outfits in turn so a full office is not one worker cloned.
-- **`Prop-<id>`**, one per laptop (20), where its sitter types, carrying which laptop.
-- **`WalkStart`**, the tile a worker starts its octagon from, the octagon's leg length (`leg_tiles`) and the grid step of each leg in turn (`legs`), so the scene walks the very route the floor was checked along: the octagon of free floor (no wall, no item standing on it, no seat) nearest the first desk, its legs along each grid direction in turn, two tiles long where such an octagon fits and one tile otherwise. Its two-tile legs span 7 × 7 tiles, and no such octagon fits the free floor of the furnished default layout, so its walker's legs are one tile long.
+- **`Place-<uid>`**, one per furniture placement (92 in the default layout), at the point the item's model goes and turned to its variant's orientation, carrying uid, frame, item, orientation, state, col and row. `OfficeRoom3D` copies the item's model from the library there, showing the placement's state, and the live office turns a PC on while the agent seated at it works, as the current client does. An item whose whole footprint is carpet stands on the rug's top, 14 mm up.
+- **`Seat-<id>`**, one per seat (33), at the sitter's root and turned to its facing, carrying its cell, the pose (`desk` or `lounge`), the keyboard's centre (a workstation's only), the layout area its tile is in, whether it is reserved and the tile it is sat down on from. The seats follow the current client's rule: one on every footprint tile of every item the manifest gives a seat height, named after the item's uid (uid, then uid:1, uid:2…), facing the item's orientation, else the first neighbouring desk tile (up, down, left, right), else down. The root is on the floor (or the rug) under the seat cushion: a drawn-up chair's tile centre moved `seat_pull_m` toward what it faces, any other seat's tile centre. `sitters.py` picks the pose ([style-b.md](style-b.md#seated-on-every-seat)).
+- **`Prop-<id>`**, one per laptop (10), on the table of each workstation with no PC, where its sitter types.
+- **`Door`**, on the wall tile the entrance stands on, carrying that tile and the floor tile in front of it.
+- **`Walkways`**, the grid of walkable tiles as rows of `#` and `.`, and the standing spots in order.
 
-Before it exports, the stage proves every sitter's contacts on the placed meshes (`contact_proof.py`) and stops the build if one hand misses its keys or one sole its floor by more than 0.02 mm on any frame of its clip.
+`walkways.py` plans the floor characters walk, the same in Blender and Godot:
 
-`npm run godot:office3d` holds the office to the layout: every placement's frame, item, orientation, state and cell against the layout and the manifest, and its model's turn against its orientation, and every seat against the current client's `layoutToSeats` (id, cell, facing), its marker's turn against its facing, its item's seat height in the library (inside the scale check's range), and its sitter's pose, clip and root on the floor or the rug, with a sitter on it.
+- **Walkable.** A floor tile no floor item stands on (wall items hang above the floor, surface items stand on a desk), in the largest region of such tiles that steps connect. A step goes to any of the eight neighbours, a diagonal one only when both tiles beside it are walkable, so no step cuts a corner of furniture. The default layout has 198.
+- **The door.** A closed oak door on a solid wall tile that no wall item hangs on, framed by solid wall on both sides, opening onto free floor outside the CTO's office: of those, the one from which the walks to every agent seat are shortest in total. In the default layout that is the left wall's tile (0, 7), opening onto (1, 7). `shell.py` cuts the baseboard for it and stands the door, its casing and its handle on the wall's face.
+- **Approaches.** A seat is sat down on from the walkable neighbour behind it, else beside it, else in front of it, else diagonally behind it. Every one of the 28 agent seats has one.
+- **Reserved seats.** The seats of the CTO's office, every floor tile the first executive chair reaches without stepping through a doorway (a gap of at most two tiles in a wall line), as the current client bounds it: `office-45`, `office-48`, `office-49`, `office-56` and `office-56:1`. No agent is given one.
+- **Standing spots.** Walkable tiles no seat is approached from, outside the CTO's office and every doorway, nearest the door first: 130 in the default layout.
+
+Before it exports, the stage proves every seat's contacts on the placed meshes (`contact_proof.py`) in every clip its pose plays, and stops the build if one hand misses its keys or one sole its floor by more than 0.02 mm on any frame.
+
+`npm run godot:office3d` holds the office to the layout: every placement's frame, item, orientation, state and cell against the layout and the manifest, and its model's turn against its orientation, and every seat against the current client's `layoutToSeats` (id, cell, facing), its marker's turn against its facing, its item's seat height in the library (inside the scale check's range), its pose (a workstation exactly when a desk-height top with a PC or a laptop is in front of a drawn-up chair), and whether it is reserved, against the current client's rule.
 
 Only layout version 1, revision 3 is read: the 2D client's migrations of older layouts are not ported. The layout is read when the models are built, not at run time: a different `layout.json` needs `build.py -- --stages room --layout <path>` and a new export.
 
@@ -235,13 +254,78 @@ light = 1 - strength × (1 - occlusion). Each item is baked alone, 6 m from the 
 
 ## The character
 
-Direction B's figure at 6.5 heads, 1.74 m to the top of its hair, bevelled boxes in the palette ([style-b.md](style-b.md#cast)): 1 896 triangles on a 16-bone skeleton (root, hips, spine, head, each side's upper arm, forearm, hand, thigh, shin and foot) and one skinned mesh, every part following exactly one bone with full weight, so nothing stretches.
+Direction B's figure at 6.5 heads, 1.74 m to the top of its hair, bevelled boxes in the palette ([style-b.md](style-b.md#cast)), on a 16-bone skeleton (root, hips, spine, head, each side's upper arm, forearm, hand, thigh, shin and foot), every part following exactly one bone with full weight, so nothing stretches.
 
-- **Clips.** `walk` 0.8 s and `idle` 2 s, keyed on every frame at 40 fps from periodic functions of the cycle's phase, so the last frame equals the first and the loop has no seam, the soles on the floor on every frame. `type` and `type_lap`, 1.2 s each, are the two seated typing loops `seated_pose.py` solves, the root on the floor under the seat cushion. No clip moves or turns the root: the scene does.
-- **Eight directions.** `Character3D` walks a route of tiles, each step to one of the eight neighbours, at the ground one `walk` cycle covers (the root's extras say how far), so the feet do not slide. It faces each step (yaw `atan2(dcol, drow)`, +row being the model's front), turning its body at 540° a second rather than snapping, and cross-fades `walk` and `idle` over 0.2 s, the clip under way left where it is. A new facing never restarts or pops the clip.
-- **Outfits.** `Character3D.dress` recolours the shirt, hair and skin materials of one character only, from eight outfits the root's extras list.
+- **Two bodies.** The skeleton carries two skinned meshes. The near body is the figure as modelled, 1 896 triangles. The far body, 536 triangles, is the same parts built coarser (`figure.FAR`): the chamfers under 3 cm left out, the head's, the hair's and the chest's kept in one segment so the silhouette keeps its rounding, the joint balls plain icosahedrons, every part at its near extent. `OfficeLive3D` draws every character with the far body below zoom 2, where the figure stands about 34 px tall and a centimetre is a fifth of a pixel, and with the near body from zoom 2 on. The contact proof holds the near body. The far body's hands and soles are the same boxes without their 1 and 2 cm chamfers, so where they meet the keys or the floor it differs by a few millimetres, a twentieth of a pixel where it is drawn.
 
-The office walks one worker around the octagon from `WalkStart`, along its `legs` from +col clockwise, with a one-second idle at every corner, so it walks and idles facing all eight directions. `npm run godot:office3d` holds it to that: after the screenshot it waits for the walker to walk and idle in all eight facings, and fails if its facing ever turned faster than 540° a second between two frames, which a facing that snapped would.
+- **Clips.** Seven loops, keyed on every frame at 40 fps from periodic functions of the cycle's phase, so the last frame equals the first and no loop has a seam:
+
+  | Clip             | Length | Pose                                                                                                          |
+  | ---------------- | -----: | ------------------------------------------------------------------------------------------------------------- |
+  | `walk`           |  0.8 s | standing, the soles on the floor on every frame                                                               |
+  | `idle`           |    2 s | standing, breathing                                                                                           |
+  | `raise_hand`     |  1.2 s | standing, breathing, the right arm raised and swaying out and in                                              |
+  | `type`           |  1.2 s | seated at the keyboard, the hands typing on its keys                                                          |
+  | `read`           |  2.4 s | seated at the keyboard, the hands resting on its keys, the head scanning the screen                           |
+  | `sit`            |  2.4 s | seated upright, breathing, the hands resting on the thighs                                                    |
+  | `sit_raise_hand` |  1.2 s | seated upright, the right arm raised over the head, its hand swaying side to side, the left hand on its thigh |
+
+  `seated_pose.py` solves `type` and `read` against the keyboard, `seated_rest.py` solves `sit` and `sit_raise_hand` against the thighs, the root on the floor under the seat cushion. No clip moves or turns the root: the scene does.
+
+- **Eight directions.** `Character3D` walks a route of tiles, each step to one of the eight neighbours, at the ground one `walk` cycle covers (the root's extras say how far), so the feet do not slide. It faces each step (yaw `atan2(dcol, drow)`, +row being the model's front), turning its body at 540° a second rather than snapping, and cross-fades its clips over 0.2 s, the clip under way left where it is. A new facing never restarts or pops the clip.
+- **Sitting down and standing up.** From the tile its seat is approached from, the root slides onto the seat's root in 0.6 s, turning to the seat's facing, while the clip cross-fades into the seated one, and standing up does the reverse, so a character never jumps onto or off a seat.
+- **Outfits.** Eight, from the root's extras: each recolours the shirt, hair and skin. `Character3D.outfits_of` builds one mesh per outfit and body once, the body's six colours merged into one surface with each part's colour multiplied into the occlusion in its vertex colours, so every character is one draw and characters in one outfit share their meshes. The light falls on it exactly as on the figure's own materials: the colours are kept in sRGB in the vertices so the dark shoes and hair keep their shades in 8 bits.
+
+## Live agents
+
+`office3d.gd` opens `/ws` once the office's first frame is drawn, so the handshake never delays it, and hands every message to `OfficeLive3D` and `OfficeOverlays3D`. `AgentRoster`, the 2D office's, turns the messages into agents. The 3D office draws the agents of the server's own floor (`machineId` the local machine's): the room is one floor, and every other floor is another machine's.
+
+### Seats
+
+`AgentSeating3D` gives an agent that joins a seat by the current client's rule, over the 3D room's own seats:
+
+1. its saved seat when that is free, unless it is a lounge seat while a workstation is free,
+2. else a free workstation,
+3. else a free lounge seat,
+
+at each step preferring a seat in one of the agent's areas, then one in no area, then any, at random among those (seeded, so a capture is the same on every run). A **workstation** is a seat with a keyboard before it, a PC's or a laptop's, so no agent at work ever sits on a sofa or a stool. The CTO's office is the CTO's: its five seats are never given. In the default layout that leaves 28 agent seats, 22 workstations (12 at a PC, 10 at a laptop) and 6 lounge seats.
+
+**Overflow.** With every seat taken, an agent stands on the first free standing spot, nearest the door first: a lobby by the door, idling or raising its hand. The 130 spots of the default layout hold far more agents than a machine runs. When a seat frees, an agent at work on a lounge seat or a standing spot moves to it if it is a workstation, and a standing agent takes any seat: both walk there. The office is never given a second floor for overflow, because floors are machines.
+
+### Coming and going
+
+An agent that joins comes in at the door: its character appears 0.3 m in front of the door's face, fades in over 0.4 s facing into the room, walks the A\* route of `OfficeWalkways3D` to the tile its seat is approached from (or to its standing spot), and sits down. An agent that leaves stands up, walks back to the tile in front of the door and fades out there. The agents of the first snapshot after the page opens were in the office before it was drawn, so they appear on their seats at once. A workstation's PC is on while its agent sits at it at work, and back in the state the layout places it in otherwise, as the current client turns on what an agent at work faces.
+
+### What a character plays
+
+| What the agent does                   | At a workstation | On a lounge seat | Standing     |
+| ------------------------------------- | ---------------- | ---------------- | ------------ |
+| runs a tool, or writes                | `type`           | `sit`            | `idle`       |
+| runs a tool its module reads with     | `read`           | `sit`            | `idle`       |
+| waits for a permission                | `sit_raise_hand` | `sit_raise_hand` | `raise_hand` |
+| is done, or waits for input           | `sit`            | `sit`            | `idle`       |
+| is on its way to its seat or the door | `walk`           | `walk`           | `walk`       |
+
+A character changes clip by cross-fading over 0.2 s, and starts its loops a golden-ratio step further into a 2.4 s cycle than the last character spawned, so a full office does not move in step.
+
+### Overlays
+
+`OfficeOverlays3D` draws, in a canvas layer over the room, the 2D office's own overlays: each character's status badge, its speech bubble when one is up, the label of the character under the pointer (the same `AgentLabel`), and one coffee-bean jar per quota meter (the same `QuotaJars`) standing 2 px over the coffee machine's top. Each frame, it projects the top of each character's hair (wherever the clip has put the head) and the machine's top through the camera, and places the overlays where the 2D office places them over a 32 px figure: the bubble's bottom 4 px over the head, the badge's centre 13 px to its right, the label's bottom 12 px over it, all scaled by the zoom with the badge and bubble sprites, as the 2D office scales them. The label and the jars keep their size in frame px at every zoom. They always face the viewer, because they are drawn in screen space.
+
+**Clamping.** Every overlay slides along each axis only as far as keeps it whole in the frame (the 2D overlays' rule for the label, applied to all of them): a badge, a bubble or a label never leaves the frame, a character's off it included, and one that fits needs no slide.
+
+### Checked
+
+`npm run godot:office3d` drives the live office through the page's own `/ws`, the server's messages passed through a proxy that adds the check's agents, and holds it, from the layout and the manifest on their own (`office3dLiveExpectations.ts`), to:
+
+- **Seating.** Twenty agents come in at the door, each step of each trail to a walkable neighbour (a diagonal one past two walkable tiles), the first from the tile in front of the door, the last on the tile its seat is approached from, each seated on a workstation, playing `type`, its PC on.
+- **Activities.** One agent reads, one waits for a permission, one is done and one waits for input: each character plays the table's clip on its seat and shows the current client's badge and bubble.
+- **Overflow.** Agents join until every seat is taken and two more: the last workstations, then the lounge seats, where an agent at work sits and never types, then the standing spots by the door, in order.
+- **Leaving.** An agent at a workstation leaves: its character walks out at the door and fades, an agent at work moves from a lounge seat to the freed workstation and a standing one takes the freed lounge seat.
+- **Overlays and bodies.** Quota meters stand as jars on the coffee machine, a hovered character shows its label, and wheeled in to the frame's corner, where most characters are off the frame, no badge, bubble, label or jar leaves it. Every character is drawn with its far body at the fitted view and with its near one wheeled in.
+- **Every seat posed.** Every seat a workstation exactly when a drawn-up chair faces a desk-height top with a PC facing it or a laptop on it, its keyboard that PC's or that laptop's, and every other seat a lounge seat with nothing to type on.
+
+Then every agent leaves and the office is empty again. No seat is held twice, none in the CTO's office, and a workstation's PC is on exactly while its agent sits at it at work, at every step.
 
 ## Pipeline
 
@@ -260,25 +344,26 @@ Blender 4.5 LTS (measured with 4.5.17, its bundled Python 3.11) runs headless, f
 3. **Godot.** The `.glb` files are not imported into scenes: `godot/models/.gdignore` keeps the editor from scanning or importing them at all, and `GltfModel` reads them at run time with `GLTFDocument` and `GLTFState`. Godot's scene import gives imported nodes random ids, so imported scenes would make every export differ from the last, which `godot/web-export.sha256` forbids. For the same reason every `.tscn` carries a fixed `uid` in its header and a fixed `unique_id` on each node: a scene without them gets random ones on every fresh import.
 4. **Web export.** Godot never sees the models, so they are not in `index.pck`, and `npm run godot:export` copies them beside it (`dist/godot/models/`), precompressed and checksummed like the rest. `GltfModel.fetch` downloads the ones a 3D scene reads from `models/` beside the page, in parallel, before the scene builds, and a desktop run reads them from `res://` as before. So the 2D scene, the default, never downloads them, and it never loads a 3D scene's scripts either: `launch.gd` changes to a scene by path only once it is chosen. The models and `godot/style_b/` are kept out with `.gdignore`, and the preset has no exclude filter, because Godot 4.7.2 applies that filter by erasing each match from the set of exported paths in directory listing order, and each erase moves the set's last path into the gap: the global class and UID caches in `index.pck` then follow the filesystem's listing order, which differs between machines.
 
-| Measured                            | Value                                                                                                                                                                |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Whole `build.py` run, wall clock    | about 9 s on this machine, most of it the occlusion bakes and the contact proof                                                                                      |
-| `.glb` sizes                        | 976 376 B furniture, 360 156 B character, 1 185 688 B room, 39 912 B scale, 547 436 B catalogue: 3 109 568 B in all                                                  |
-| Beside the export, Brotli           | 87 899 B furniture, 37 729 B character, 112 379 B room: 238 007 B the office fetches                                                                                 |
-| The export's `index.pck`            | 167 188 B, 145 269 B Brotli (1 680 232 B and 308 924 B with M2's models packed in it)                                                                                |
-| Fetched, read and built at run time | 420 to 460 ms fetching the three, then about 70 ms furniture, 57 ms room, 15 ms character                                                                            |
-| Triangles                           | 13 180 for the 38 furniture models and two laptops, 22 290 room shell, 1 896 worker. The office draws **119 858**: shell, 92 placed items, 20 laptops and 34 workers |
+| Measured                            | Value                                                                                                                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Whole `build.py` run, wall clock    | about 11 s on this machine, most of it the occlusion bakes and the contact proof                                                                                          |
+| `.glb` sizes                        | 967 076 B furniture, 555 716 B character, 1 211 136 B room, 39 740 B scale, 545 552 B catalogue: 3 319 220 B in all                                                       |
+| Beside the export, Brotli           | 86 308 B furniture, 48 324 B character, 116 162 B room: 250 794 B the office fetches                                                                                      |
+| The export's `index.pck`            | 198 652 B, 174 519 B Brotli (167 188 B and 145 269 B before the live office's scripts, 1 680 232 B and 308 924 B with M2's models packed in it)                           |
+| Fetched, read and built at run time | 420 to 475 ms fetching the three, then 45 to 80 ms furniture, about 45 ms room, 20 ms character                                                                           |
+| Triangles                           | 13 068 for the 38 furniture models and the laptop, 22 634 room shell, 1 896 near and 536 far worker. The empty office draws **54 842**, and **65 562** with twenty agents |
 
 Run times are from one machine (Blender's CPU bake on the build machine, the export in headless Chromium on SwiftShader) and vary between runs.
 
 ## Budget
 
-`npm run godot:office3d` loads the 3D office the way `npm run godot:check` loads the 2D one: the real server, Chromium throttled to a 100 Mbit/s LAN with a 2 ms round trip, every byte fetched counted, the first frame being the `terrarium:office3d-ready` mark `office3d.gd` sets after the first frame with the office in it is drawn. It fails past godot:check's own limits on a single load (godot:check holds the median of three, and runs in CI), and reports the payload against the pixel client's.
+`npm run godot:office3d` loads the 3D office the way `npm run godot:check` loads the 2D one: the real server, Chromium throttled to a 100 Mbit/s LAN with a 2 ms round trip, every byte fetched counted, the first frame being the `terrarium:office3d-ready` mark `office3d.gd` sets after the first frame with the office in it is drawn. It fails past godot:check's own limits on a single load (godot:check holds the median of three, and runs in CI), and reports the payload against the pixel client's. It then times the office's frames in a browser of its own that draws as fast as it can (vsync and the frame rate limit off, so a frame's interval is what it cost), at the fitted view, empty and with twenty agents seated, and fails when the twenty add more than a third to the empty office's median frame.
 
-|                                                | Budget      | Pixel client (godot-client.md) | 3D office                                |
-| ---------------------------------------------- | ----------- | ------------------------------ | ---------------------------------------- |
-| Compressed payload                             | under 25 MB | 8.52 MB                        | **7.56 MB**                              |
-| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s   | 3.70 s, median of three        | **3.19, 3.24 and 3.23 s, median 3.23 s** |
-| Console errors and warnings                    | none        | none                           | none                                     |
+|                                                | Budget                                  | Pixel client (godot-client.md) | 3D office                                                            |
+| ---------------------------------------------- | --------------------------------------- | ------------------------------ | -------------------------------------------------------------------- |
+| Compressed payload                             | under 25 MB                             | 8.52 MB                        | **7.60 MB**                                                          |
+| Office on screen on a 100 Mbit/s LAN, 2 ms RTT | under 4 s                               | 3.70 s, median of three        | **3.44, 3.26 and 3.33 s, median 3.33 s**                             |
+| Median frame, twenty agents seated             | at most a third over the empty office's | none                           | **45.5 ms over 40.1 ms, 13 % more** (57.0 ms, 46 %, without the LOD) |
+| Console errors and warnings                    | none                                    | none                           | none                                                                 |
 
-The payload is the engine and pack both clients download (7.32 MB) and the three models only the 3D scene fetches (238 KB of Brotli), less than the 2D office, which also fetches a 1.08 MB pixel font and its sheets: [style-b.md](style-b.md#triangles-payload-and-first-frame) has the reduction that took it from 7.62 MB, the LOD rules, and the 2D client's numbers before and after the models left the pack. The three first frames were measured on a quiet machine (load average under 2). Chromium's SwiftShader renders on the CPU, so the first frame grows with whatever else the machine runs: 2D exports of 8.5 to 8.8 MB measured anywhere from 3.0 to 9.5 s on shared CI runners.
+The payload is the engine and pack both clients download (7.35 MB) and the three models only the 3D scene fetches (251 KB of Brotli), less than the 2D office, which also fetches a 1.08 MB pixel font and its sheets: [style-b.md](style-b.md#triangles-payload-and-first-frame) has the frame time with and without the LOD, the LOD rules, and the 2D client's numbers before and after the models left the pack. The live office added about 41 KB: 13 KB of models (the character's clips and far body, less the lap laptop) and 29 KB of scripts in the pack, which the 2D office downloads too. The three first frames and frame times were measured while the machine ran other work (load average 8 to 14): Chromium's SwiftShader renders on the CPU, so both grow with whatever else the machine runs. The same office measured 3.19 to 3.24 s on a quiet machine before the live agents, and 2D exports of 8.5 to 8.8 MB measured anywhere from 3.0 to 9.5 s on shared CI runners.
