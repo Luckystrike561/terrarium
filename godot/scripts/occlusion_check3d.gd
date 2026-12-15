@@ -42,9 +42,9 @@ const TOWARD_CAMERA := Vector3(1.0, 0.0, 1.0)
 ## A standing worker faces the camera's side, the grid step (1, 1).
 const FACING_CAMERA_YAW := PI / 4.0
 const DESK_ITEM := "DESK"
-const SCREEN_ITEM := "PC"
+const PC_ITEM := "PC"
 ## The PC stands on the desk's left tile.
-const SCREEN_ON_DESK := Vector3(-0.5, 0.0, 0.0)
+const PC_ON_DESK := Vector3(-0.5, 0.0, 0.0)
 ## The desk walk, tile centre to tile centre around the desk at the origin:
 ## from diagonally behind the PC, along the desk's back, down its right end
 ## and in front of it.
@@ -209,20 +209,20 @@ func _check_seated() -> void:
 ## tile, its walk held at its first frame.
 func _check_walk() -> void:
 	var desk := _placed(DESK_ITEM, "front", Vector3.ZERO)
-	var screen := _placed(SCREEN_ITEM, "front", SCREEN_ON_DESK + Vector3.UP * float(_library.info(DESK_ITEM).height_m))
+	var pc := _placed(PC_ITEM, "front", PC_ON_DESK + Vector3.UP * float(_library.info(DESK_ITEM).height_m))
 	var points := _walk_points()
 	for step in points.size():
 		var worker := _standing(points[step].origin, points[step].basis.get_euler().y, Character3D.WALK)
 		var subject := {"kind": "walk", "item": DESK_ITEM, "orientation": "front", "place": "step %d" % step, "step": step}
-		await _check([desk, screen], worker, NO_SEAT_M, subject)
+		await _check([desk, pc], worker, NO_SEAT_M, subject)
 		if step == 0:
 			_camera.set_view(ZOOM, ORIGIN_PX + SHIFT_PX)
 			subject["kind"] = "shifted"
-			await _check([desk, screen], worker, NO_SEAT_M, subject)
+			await _check([desk, pc], worker, NO_SEAT_M, subject)
 			_camera.set_view(ZOOM, ORIGIN_PX)
 		worker.free()
 	desk.free()
-	screen.free()
+	pc.free()
 
 
 ## A worker diagonally in front of a task chair, where a standing case drew

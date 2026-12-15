@@ -45,7 +45,7 @@ export interface OcclusionCase {
   place: string;
   /** Standing: diagonally behind the seat rather than in front of it. */
   isFarther?: boolean;
-  /** Seated: on an item whose model rises above its seat. */
+  /** Seated: on a chair whose model rises above its seat. */
   hasBack?: boolean;
   /** Seated: facing the camera's side. */
   facesCamera?: boolean;
