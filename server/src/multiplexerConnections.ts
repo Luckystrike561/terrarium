@@ -102,7 +102,7 @@ export class MultiplexerConnections implements ModuleHandle {
       id: crypto.randomBytes(CONNECTION_ID_BYTES).toString('hex'),
       enabled: true,
     };
-    const refusal = (await this.refusalOf(added)) ?? this.takenBy(added);
+    const refusal = (await this.refusalOf(added)) ?? this.duplicateRefusal(added);
     if (refusal) return refusal;
     this.settings = [...this.settings, added];
     writeConnections(this.settings);
@@ -132,7 +132,7 @@ export class MultiplexerConnections implements ModuleHandle {
       enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
     };
     if (!isSameServer(current, updated)) {
-      const refusal = (await this.refusalOf(updated)) ?? this.takenBy(updated);
+      const refusal = (await this.refusalOf(updated)) ?? this.duplicateRefusal(updated);
       if (refusal) return refusal;
     }
     const latest = this.find(id);
@@ -163,10 +163,10 @@ export class MultiplexerConnections implements ModuleHandle {
 
   /** Why the office cannot listen to `connection`: another connection reaches its herdr server already, or a
    *  multiplexer did not answer through it. Undefined once every multiplexer answered. Another add or edit may take
-   *  the same server while the probe runs, so a caller checks takenBy again before it saves. */
+   *  the same server while the probe runs, so a caller checks duplicateRefusal again before it saves. */
   private async refusalOf(connection: ConnectionSettings): Promise<string | undefined> {
-    const taken = this.takenBy(connection);
-    if (taken) return taken;
+    const duplicate = this.duplicateRefusal(connection);
+    if (duplicate) return duplicate;
     for (const multiplexer of this.options.multiplexers) {
       const error = await multiplexer.probe(endpointOf(connection));
       if (error) return error;
@@ -175,7 +175,7 @@ export class MultiplexerConnections implements ModuleHandle {
   }
 
   /** Why `connection` would be a second way to the same herdr server, or undefined. */
-  private takenBy(connection: ConnectionSettings): string | undefined {
+  private duplicateRefusal(connection: ConnectionSettings): string | undefined {
     const duplicate = this.settings.find(
       (existing) => existing.id !== connection.id && isSameServer(existing, connection),
     );

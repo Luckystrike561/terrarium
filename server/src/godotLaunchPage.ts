@@ -32,8 +32,8 @@ const BODY_END = '</body>';
 
 /**
  * The export's page, loading the connections HUD from the Pixi client's build
- * at `pixiRoute`: its stylesheets and its module script, after everything the
- * export's own page holds, so the HUD draws over the engine's canvas.
+ * at `pixiRoute`: its stylesheets and its module script, at the end of the
+ * page's body.
  */
 export function withConnectionsHud(
   page: string,
