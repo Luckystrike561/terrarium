@@ -63,7 +63,12 @@ describe('herdr module endpoints', () => {
   });
 
   afterEach(async () => {
-    process.env = { ...savedEnv };
+    // Restored in place: a plain object assigned to process.env stops reaching the real environment, so the PATH a
+    // later test sets would no longer decide which `ssh` the server spawns.
+    for (const key of Object.keys(process.env)) {
+      if (!(key in savedEnv)) delete process.env[key];
+    }
+    Object.assign(process.env, savedEnv);
     await new Promise<void>((resolve) => (herdr ? herdr.close(() => resolve()) : resolve()));
     herdr = undefined;
     fs.rmSync(tmpHome, { recursive: true, force: true });
