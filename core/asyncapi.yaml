@@ -829,6 +829,15 @@ components:
       properties:
         type:
           const: webviewReady
+        includeAssets:
+          type: boolean
+          description: >-
+            Whether the handshake carries the sprite and furniture messages
+            (characterSpritesLoaded, petSpritesLoaded, floorTilesLoaded,
+            wallTilesLoaded, carpetTilesLoaded, furnitureAssetsLoaded), several
+            MB sent before the agents. Absent means true. The Godot client
+            draws from the office manifest's sheets and sends false, so its
+            snapshot of the agents is not queued behind them.
 
     CloseAgent:
       description: Close (dismiss) an agent.

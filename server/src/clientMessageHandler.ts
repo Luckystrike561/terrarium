@@ -93,7 +93,7 @@ export function handleClientMessage(
 
   switch (msg.type) {
     case 'webviewReady':
-      handleWebviewReady(send, ctx);
+      handleWebviewReady(msg, send, ctx);
       break;
 
     case 'closeAgent': {
@@ -315,7 +315,11 @@ function standaloneConsentEffects(
   };
 }
 
-function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
+function handleWebviewReady(
+  msg: Record<string, unknown>,
+  send: WsSend,
+  ctx: ClientMessageContext,
+): void {
   const { store, runtime, cache } = ctx;
   const adapter = store.getAdapter();
   const modules = modulesOf(ctx);
@@ -323,8 +327,8 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   // 1. Provider capabilities (must arrive before any agent messages)
   send({ ...providerCapabilitiesMessage(modules) });
 
-  // 2. Assets (from server cache, loaded at startup via pngjs)
-  if (cache) {
+  // 2. Assets (from server cache, loaded at startup via pngjs), unless the client draws from the office manifest's sheets
+  if (cache && msg.includeAssets !== false) {
     if (cache.characters) {
       send({
         type: 'characterSpritesLoaded',

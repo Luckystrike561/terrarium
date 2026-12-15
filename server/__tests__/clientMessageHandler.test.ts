@@ -279,6 +279,33 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
       expect(carpetMsgs).toHaveLength(0);
     });
 
+    it('sends no asset message to a client that asks for none, and the rest as before', () => {
+      /* eslint-disable terrarium/no-inline-colors */
+      const cache: AssetCache = {
+        characters: null,
+        pets: null,
+        floorTiles: [[['#000000']]],
+        wallTiles: [[[['#aabbcc']]]],
+        carpetTiles: [[[['#112233']]]],
+        furniture: null,
+        defaultLayout: null,
+      };
+      /* eslint-enable terrarium/no-inline-colors */
+      store.set(1, createTestAgent({ id: 1, isWaiting: true }));
+      ctx = freshCtx(cache);
+      handleClientMessage({ type: 'webviewReady' }, (m) => sent.push(m), ctx);
+      const assetTypes: unknown[] = ['floorTilesLoaded', 'wallTilesLoaded', 'carpetTilesLoaded'];
+      const everything = sent.map((m) => m.type);
+      sent = [];
+
+      handleClientMessage({ type: 'webviewReady', includeAssets: false }, (m) => sent.push(m), ctx);
+
+      expect(sent.map((m) => m.type)).toEqual(
+        everything.filter((type) => !assetTypes.includes(type)),
+      );
+      expect(sent.find((m) => m.type === 'existingAgents')).toMatchObject({ agents: [1] });
+    });
+
     it('always emits areaMappingsLoaded, even with no persisted mappings (sends {})', () => {
       handleClientMessage({ type: 'webviewReady' }, (m) => sent.push(m), ctx);
 

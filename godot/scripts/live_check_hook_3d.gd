@@ -2,12 +2,13 @@ class_name LiveCheckHook3D
 extends RefCounted
 
 ## The 3D scene's check's view of the live office, read when the check asks:
-## a page function that writes, synchronously, every agent's character
-## (seat, standing spot, tile, posture, body, clip, the tiles it walked,
-## where its feet and the top of its head land in the frame), the characters
-## on their way out, the triangles drawn, every workstation PC's state, and
-## every overlay drawn (bubbles, badges, the label, the jars), geometry in
-## frame px. Read on request, it costs the office nothing while no one asks.
+## a page function that writes, synchronously, how many agents the roster
+## holds, every agent's character (seat, standing spot, tile, posture, body,
+## clip, the tiles it walked, where its feet and the top of its head land in
+## the frame), the characters on their way out, the triangles drawn, every
+## workstation PC's state, and every overlay drawn (bubbles, badges, the
+## label, the jars), geometry in frame px. Read on request, it costs the
+## office nothing while no one asks.
 
 const REQUEST_HOOK := "__terrariumOffice3dLive"
 const STATE_HOOK := "__terrariumOffice3dLiveState"
@@ -34,6 +35,7 @@ func _publish(_args: Array) -> void:
 		"frames": Engine.get_frames_drawn(),
 		"zoom": _camera.zoom,
 		"snapshots": _live.roster.snapshots,
+		"roster": _live.roster.agents.size(),
 		"characters": _characters(),
 		"leaving": _live.leaving.size(),
 		"triangles": SceneStats3D.triangles(_room) + SceneStats3D.triangles(_live),

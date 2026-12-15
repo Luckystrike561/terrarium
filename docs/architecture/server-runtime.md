@@ -59,7 +59,7 @@ Server discovery is written to `~/.terrarium/server.json` as `{ port, pid, authT
 
 The connection messages go to `runtime.connections` and, like `hooksConsentResponse`, are accepted only from a privileged (tokened) socket, because they open SSH sessions to other machines. `connectionsLoaded` is sent on the handshake and on every change, to privileged sockets only, because it names SSH targets. `floorsLoaded` goes to every socket: it names machines by their connection labels, never by target. A floor id, also on `agentCreated` and `existingAgents`, is `local` or an HMAC of the host keyed with a secret drawn at startup (`machineIdOf`), so it groups connections by host without naming it. Nothing stores a floor id, so a new key per process costs nothing. `AgentRuntime` recomputes the floor list (`listFloors`) on every connection change and broadcasts it only when it changed, after the removed connection's agents are gone.
 
-On `webviewReady` the handler sends assets, then `layoutLoaded`, then agent state. Agent state comes AFTER `layoutLoaded`, because the characters it targets only exist once the layout flush creates them. The asset order is in [assets.md](assets.md#load-order).
+On `webviewReady` the handler sends assets, then `layoutLoaded`, then agent state. Agent state comes AFTER `layoutLoaded`, because the characters it targets only exist once the layout flush creates them. A client whose `webviewReady` says `includeAssets: false` gets no asset message at all: the Godot client draws from the office manifest's sheets, and the 6.4 MB of sprites would otherwise come before its agents. The asset order is in [assets.md](assets.md#load-order).
 
 ## AgentState
 

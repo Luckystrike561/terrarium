@@ -295,6 +295,12 @@ Direction B's figure at 6.5 heads, 1.74 m to the top of its hair, bevelled boxes
 
 `office3d.gd` opens `/ws` once the office's first frame is drawn, so the handshake never delays it, and hands every message to `OfficeLive3D` and `OfficeOverlays3D`. `AgentRoster`, the 2D office's, turns the messages into agents. The 3D office draws the agents of every floor in its one room, whatever their `machineId`: it is the whole office, not one floor of the current client's building. The server often runs where no agent does, as the Docker image does, reaching every agent through an SSH connection, so every agent is on a connection's floor and the server's own floor alone would leave the room empty.
 
+### Boot
+
+The page's `/ws` handshake leaves the assets out: `OfficeFeed` sends `webviewReady` with `includeAssets: false`, so the 6.4 MB of sprite and furniture hex strings the server sends the current client first, which the Godot client never reads, do not come ahead of `existingAgents`. With them, the deployed office drew its roster 8 to 24 s after its socket opened, later in a larger window and with more else for the browser to draw, since it takes the frames in more slowly the more it spends drawing (14.4 s in a 1600 × 1000 window and 24.0 s in a 2400 × 1500 one with the pixel client open beside it). A capture taken before that showed every chair empty. Without them the snapshot comes 460 bytes in and lands 0.33 to 0.44 s after the socket opens, at either size.
+
+The boot ends when the first snapshot is drawn: `OfficeLive3D` draws it the moment it is applied, its agents on their seats, and `office3d.gd` logs `[Godot] office3d boot: N agents applied, M characters spawned`, sets `window.__terrariumOffice3dBoot` to `{ appliedAgents, spawnedCharacters }` and marks `terrarium:office3d-roster` on the page's performance timeline. M is below N only when every seat and standing spot is taken. Anything that captures or measures the live office waits for that mark rather than a delay: how long the page takes to reach it depends on the machine, what it draws then does not. `OfficeFeed` processes before every other node, so the office draws in the same frame whatever the feed applied, and never ends a frame with fewer characters than its roster holds.
+
 ### Seats
 
 `AgentSeating3D` gives an agent that joins a seat by the current client's rule, over the 3D room's own seats:
@@ -333,8 +339,9 @@ A character changes clip by cross-fading over 0.2 s, and starts its loops a gold
 
 ### Checked
 
-`npm run godot:office3d` drives the live office through the page's own `/ws`, the server's messages passed through a proxy that adds the check's agents, and holds it, from the layout and the manifest on their own (`office3dLiveExpectations.ts`), to:
+`npm run godot:office3d` drives the live office through the page's own `/ws`, the server's messages passed through a proxy that adds the check's agents, and holds it, from the layout and the manifest on their own (`office3dLiveExpectations.ts`), to the steps below. Every read of the office in every step fails the run if it draws fewer characters than the roster it received.
 
+- **Boot.** On a server of its own whose omp sessions already hold the production roster's shape (twenty-four agents, every one done but the last) before the page opens: no asset message reaches the page, the boot record counts all twenty-four applied and spawned, and once settled the one at work types at a workstation and every other rests.
 - **Seating.** Twenty agents, every other one on another machine's floor, come in at the door, each step of each trail to a walkable neighbour (a diagonal one past two walkable tiles), the first from the tile in front of the door, the last on the tile its seat is approached from, each seated on a workstation, playing `type`, its PC on.
 - **Activities.** One agent reads, one waits for a permission, one is done and one waits for input: each character plays the table's clip on its seat and shows the current client's badge and bubble.
 - **Overflow.** Agents join until every seat is taken and two more: the last workstations, then the lounge seats, where an agent at work sits and never types, then the standing spots by the door, in order. The agent that is done and the one that waits for input hand their workstations to two of them, each typing once seated, and sit or stand where those were, resting. No agent at work is then away from a keyboard while one not active holds a workstation.

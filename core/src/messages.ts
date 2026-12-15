@@ -348,6 +348,7 @@ export type QuotaUnit = 'usd' | 'tokens' | 'requests';
 
 export interface WebviewReady {
   type: 'webviewReady';
+  includeAssets?: boolean;
 }
 
 export interface CloseAgent {

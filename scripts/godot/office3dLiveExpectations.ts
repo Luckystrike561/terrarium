@@ -82,6 +82,8 @@ export interface LiveState3D {
   frames: number;
   zoom: number;
   snapshots: number;
+  /** How many agents the roster holds, of every floor: the office draws a character for each. */
+  roster: number;
   characters: LiveCharacter3D[];
   leaving: number;
   /** Triangles the room and its characters draw. */
