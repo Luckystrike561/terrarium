@@ -39,6 +39,7 @@ import {
   type LiveState3D,
   LOUNGE_POSE,
   detailFailures,
+  expectedClip,
   overlayFailures,
   settledFailures,
   trailFailures,
@@ -210,15 +211,20 @@ export async function changeActivities(run: LiveRun, ids: number[]): Promise<str
   };
   let state: LiveState3D;
   try {
+    // The hook reads each badge from the roster when asked, but a clip changes
+    // only on the office's next sync, a frame later: wait for both.
     state = await waitForLive3D(
       run.page,
       (s) =>
-        Object.entries(expected).every(
-          ([id, want]) =>
-            s.characters.find((c) => c.id === Number(id))?.badge?.sprite === want.badge,
-        ),
+        Object.entries(expected).every(([id, want]) => {
+          const character = s.characters.find((c) => c.id === Number(id));
+          return (
+            character?.badge?.sprite === want.badge &&
+            character.clip === expectedClip(character, want.activity)
+          );
+        }),
       CHANGE_TIMEOUT_MS,
-      'the four activities drawn',
+      'the four activities drawn and played',
     );
   } catch (error) {
     return [`activity: ${(error as Error).message}`];

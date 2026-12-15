@@ -19,7 +19,9 @@
  * drawn-up chair faces a desk-height top with a keyboard on it), hold one
  * model per manifest item and frame the whole room with a margin. Then its
  * /ws runs through the check's proxy and the live agents are taken through
- * `office3dLive.ts`. The office full of agents, one hovered, is saved as
+ * `office3dLive.ts`. It must be drawn at the canvas's own pixels with
+ * antialiased edges, as direction B's reference render is, not at the
+ * 640 × 360 frame scaled up. The office full of agents, one hovered, is saved as
  * docs/architecture/img/office3d.png.
  *
  * Frame time: in a browser of its own that draws as fast as it can, the
@@ -316,13 +318,30 @@ async function captureFrame(
 
 /** What every capture must be: one uniform block per frame pixel, and not one flat colour. */
 function frameFailures(label: string, frame: Frame, blurredPixels: number): string[] {
-  const failures: string[] = [];
+  const failures = flatFrameFailures(label, frame);
   if (blurredPixels > 0)
     failures.push(`${label}: ${blurredPixels} frame pixels not a uniform block`);
-  if (frame.data.every((value, i) => i % 4 === 3 || value === frame.data[i % 4])) {
-    failures.push(`${label}: the frame is one flat colour`);
-  }
   return failures;
+}
+
+/**
+ * What the office's capture must be: drawn at the canvas's own pixels, as
+ * direction B's reference render is, so frame pixels that are one uniform
+ * block everywhere mean it was drawn at 640 × 360 and scaled up.
+ */
+function windowDensityFailures(label: string, frame: Frame, blurredPixels: number): string[] {
+  const failures = flatFrameFailures(label, frame);
+  if (blurredPixels === 0)
+    failures.push(
+      `${label}: drawn at the 640 × 360 frame and scaled up, not at the canvas's pixels`,
+    );
+  return failures;
+}
+
+function flatFrameFailures(label: string, frame: Frame): string[] {
+  if (frame.data.every((value, i) => i % 4 === 3 || value === frame.data[i % 4]))
+    return [`${label}: the frame is one flat colour`];
+  return [];
 }
 
 async function runProof(
@@ -405,7 +424,7 @@ async function runOffice(
     screenshot: async () => {
       const { frame, blurredPixels, png } = await captureFrame(page);
       fs.writeFileSync(OFFICE_IMAGE, png);
-      shotFailures.push(...frameFailures('office3d', frame, blurredPixels));
+      shotFailures.push(...windowDensityFailures('office3d', frame, blurredPixels));
     },
   };
   const seated = await seatAgents(run);

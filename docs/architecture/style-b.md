@@ -4,6 +4,10 @@ Direction B is the clean cartoon office the operator chose: low-poly hard surfac
 
 ![The whole office at the game camera's fitted zoom 1, drawn at 1920 x 1080](../media/art-direction/style-b-office.png)
 
+The web export draws the same office at the same density in a 1920 × 1080 page, served with `TERRARIUM_GODOT_SCENE=office3d` ([godot-3d.md](godot-3d.md#render-resolution)):
+
+![The web export's 3D office in a 1920 × 1080 Chromium page](../media/art-direction/style-b-live.png)
+
 ## The whole office
 
 The default layout (22 × 16 tiles, revision 3) places 92 items of 32 distinct manifest items and gives 33 seats. Every one of the manifest's 38 items is built (the catalogue scene shows the six the layout leaves out), each by its archetype from its own manifest entry: footprint, height through the height line, seat height, variants and their states, category. No item is placed by hand: the room's markers put each model where the layout puts it, so a changed manifest or layout is a new build of `build.py`, not an edit.
@@ -116,6 +120,8 @@ The pack the 2D office downloads before its first frame went from 2 188 920 B (8
 | Near body at every zoom, no LOD |  39.1, 36.2, 39.8 ms |          57.6, 57.0, 56.9 ms |  46 % |        67 to 68 ms |          92 762 |
 | Far body below zoom 2, the LOD  |  40.1, 38.2, 40.1 ms |          45.3, 47.6, 45.5 ms |  13 % |        50 to 66 ms |          65 562 |
 
+Those runs drew the 640 × 360 frame scaled up. Drawn at the 1280 × 720 canvas's pixels with 4× MSAA ([godot-3d.md](godot-3d.md#render-resolution)), one run at a load average of 5 to 13 measured 197.8 ms empty and 241.4 ms with twenty agents without the LOD (22 % more), 190.3 and 212.8 ms with it (12 %): rasterising takes most of the frame there, so the agents' vertices weigh less in it.
+
 Added is the median of the twenty agents' medians over the empty office's. Measured before the LOD was chosen, one run each, twenty agents seated with the near body: a material per part (six draws a worker) added 22 ms and one surface per outfit 14 to 17 ms, posing the skeletons every frame against never cost about 8 ms of that, and hiding the twenty characters while they kept animating cost nothing measurable. So the cost is SwiftShader's work per vertex, once skinning and once drawing, which a body with a quarter of the vertices cuts.
 
 ## LOD rules
@@ -125,7 +131,7 @@ Added is the median of the twenty agents' medians over the empty office's. Measu
 3. **No cuts along a rod.** A part no thicker than 5 cm across both other axes (a post, a rail) is never cut along its length (`meshes.THIN_PART`).
 4. **Build only what the camera sees.** No back faces of walls, no slab bottom or far sides.
 5. **One mesh per model, copied, one draw per worker.** Every placement of an item shares its model's mesh: unique triangles stay at 13 068 for the furniture however many the layout places. Each outfit is a mesh per body, built once from the figure's with its colours in the vertices and shared by every worker who wears it, so a worker is one draw.
-6. **A far body below zoom 2.** At the fitted view a worker stands about 34 px tall and a centimetre is a fifth of a pixel, so the near body's small chamfers and round joints draw nothing there but cost their vertices twice. The far body (536 triangles against 1 896) leaves out the chamfers under 3 cm, keeps the head's, the hair's and the chest's in one segment, and makes the joints plain icosahedrons, every part at its near extent. It adds 3 882 B of Brotli to `character.glb` and takes twenty agents from 46 % to 13 % over the empty office's frame. From zoom 2 on, the near body is drawn. Per-category atlasing has no texture to pack: every material is one flat colour.
+6. **A far body below zoom 2.** At the fitted view a worker stands about 34 px tall in the 640 × 360 frame and a centimetre is a fifth of a frame pixel, three fifths of a window pixel in a 1920 × 1080 window, so the near body's small chamfers and round joints draw next to nothing there but cost their vertices twice. The far body (536 triangles against 1 896) leaves out the chamfers under 3 cm, keeps the head's, the hair's and the chest's in one segment, and makes the joints plain icosahedrons, every part at its near extent. It adds 3 882 B of Brotli to `character.glb` and takes twenty agents from 46 % to 13 % over the empty office's frame. From zoom 2 on, the near body is drawn. Per-category atlasing has no texture to pack: every material is one flat colour.
 7. **Pose every frame.** Posing seated workers at 15 Hz, staggered, saved 2 to 4 ms with the near body and nothing measurable with the far one, so the animation is not rated down.
 
 ## Where the office still differs from the reference
@@ -218,7 +224,7 @@ Low-poly hard surface, flat shaded, no outlines, no textures, no cables, no keyc
 
 ## Light and occlusion
 
-The Godot side (`OfficeLight3D`, which every 3D scene of the office now shares): one sun 45° high from the viewer's front left (the office's horizontal `(0.5, 0.87)` toward the sun) at energy 0.35, a white ambient at 0.75, linear tone mapping, no shadow, no visible fixture, the backdrop behind the cutaway. The B scenes render with 4× MSAA, the web export without (as M2). Tops and faces turned to +row come out near their palette colour, faces turned to +col at about 0.87 of it, the ratio of the palette's wall to wall shade.
+The Godot side (`OfficeLight3D`, which every 3D scene of the office now shares): one sun 45° high from the viewer's front left (the office's horizontal `(0.5, 0.87)` toward the sun) at energy 0.35, a white ambient at 0.75, linear tone mapping, no shadow, no visible fixture, the backdrop behind the cutaway. The B scenes and the web export's 3D office render with 4× MSAA, the office at the window's own pixels ([godot-3d.md](godot-3d.md#render-resolution)). Tops and faces turned to +row come out near their palette colour, faces turned to +col at about 0.87 of it, the ratio of the palette's wall to wall shade.
 
 The occlusion is baked, as for M2, by Cycles on the CPU, seed 0, 256 samples, into a byte colour attribute that the glTF carries as `COLOR_0` and Godot multiplies into the base colour:
 
@@ -342,3 +348,5 @@ The Quaternius head ratios are measured on the mesh, crown to chin (the lowest s
 The office: `build.py` twice, every `godot/models/*.glb` byte-identical between the two runs, the contact proof and the overlap check passing in the `room` stage, its printed numbers quoted above. `npm run godot:export` with the pinned 4.7.2 release, then `npm run godot:office3d` three times on a quiet machine (load average under 2): grid proof, placements, seats, sitters, library, framing, scale and catalogue checks green, the three first frames and the payload quoted above. `npm run godot:check` three times before and three times after the models left the pack, quoted above. The office image rendered by `style_b/office_view.tscn` in the desktop build of Godot 4.7.2 on Mesa (Intel Iris Xe).
 
 The zone: `build_style_b.py` once more on the shared archetypes and shell, the cast's five `.glb` files byte-identical to the committed ones (the figure, the rig and the solve moved, unchanged), the zone and the desk set rebuilt and their images, the close-up and the cast sheet captured again.
+
+The web export: `npm run godot:export`, the server run with `TERRARIUM_CLIENT=godot` and `TERRARIUM_GODOT_SCENE=office3d`, its root page captured in a 1920 × 1080 Chromium page (`style-b-live.png`: 92 placements of 32 items, a library of 38, 33 seats, 33 seated), and `/pixi/` on the same server still drawing the pixel office (`style-b-live-pixi.png`).
