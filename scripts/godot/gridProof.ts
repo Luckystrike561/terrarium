@@ -11,6 +11,9 @@ import { PNG } from 'pngjs';
 /** Where the checker sits, as the Godot proof scene publishes it. */
 export interface ProofView {
   zoom: number;
+  /** The zooms the office's camera offers, from the least to the most. */
+  zoomMin: number;
+  zoomMax: number;
   elevationDeg: number;
   originX: number;
   originY: number;

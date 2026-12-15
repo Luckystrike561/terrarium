@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://co501uovvj0l6"]
+
+[ext_resource type="Script" uid="uid://cb5hdljrmithw" path="res://scripts/occlusion_check3d.gd" id="1_occlusion"]
+[ext_resource type="Script" uid="uid://krtrpccbw4dl" path="res://scripts/office_camera_3d.gd" id="2_camera"]
+
+[node name="OcclusionCheck3D" type="Node3D" unique_id=1397039421]
+script = ExtResource("1_occlusion")
+
+[node name="Camera" type="Camera3D" parent="." unique_id=2046754438]
+script = ExtResource("2_camera")

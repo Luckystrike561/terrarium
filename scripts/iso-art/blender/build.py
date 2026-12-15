@@ -14,15 +14,15 @@ sources/character.blend and exports godot/models/character.glb. `room`
 generates the shell from the manifest and a layout (the bundled default
 layout unless --layout names another), refuses a shell whose parts overlap,
 lays out where characters walk and sets the entrance door on the wall,
-seats a sitter on every seat and proves its soles on its floor, and a
-workstation's hands on its keys, on every frame of every seated clip the
-seat plays, bakes the shell with every item and laptop standing in it, and
-exports godot/models/room.glb with the markers that place the furniture,
-the seats, their laptops, the door and the walkways: the layout is its
-source, so it has no .blend. `scale` and `catalogue` do the same, with no
-one living in them, for the scale check's and the catalogue's layouts into
-scale.glb and catalogue.glb. Prints each stage's timings, counts, sizes and
-proofs as one JSON line.
+seats a sitter on every seat and proves its soles on its floor, its thighs
+on its seat's cushion and a workstation's hands on its keys, on every frame
+of every seated clip the seat plays, bakes the shell with every item and
+laptop standing in it, and exports godot/models/room.glb with the markers
+that place the furniture, the seats, their laptops, the door and the
+walkways: the layout is its source, so it has no .blend. `scale` and
+`catalogue` do the same, with no one living in them, for the scale check's
+and the catalogue's layouts into scale.glb and catalogue.glb. Prints each
+stage's timings, counts, sizes and proofs as one JSON line.
 """
 
 import argparse
@@ -222,7 +222,7 @@ def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str, l
     library = build_library(manifest, palette)
     placed = _stand_furniture(plan, library)
     props = _stand_props(sitters, library) if lived_in else {}
-    contacts = prove_contacts(sitters, _keyboards(sitters, placed, props), CHARACTER_SOURCE) if lived_in else []
+    contacts = prove_contacts(sitters, _chairs(sitters, placed), _keyboards(sitters, placed, props), CHARACTER_SOURCE) if lived_in else []
     for entry in library:
         for obj in [*entry.meshes, entry.root]:
             bpy.data.objects.remove(obj)
@@ -288,6 +288,11 @@ def _copies(meshes: list[bpy.types.Object], matrix: Matrix, owner: str) -> list[
     return copies
 
 
+def _chairs(sitters: list[Sitter], placed: dict[str, list[bpy.types.Object]]) -> dict[str, list[bpy.types.Object]]:
+    """The meshes of the chair each sitter sits on, its seat id's uid before any `:`."""
+    return {sitter.seat.id: placed[sitter.seat.id.split(":")[0]] for sitter in sitters}
+
+
 def _keyboards(sitters: list[Sitter], placed: dict[str, list[bpy.types.Object]], props: dict[str, list[bpy.types.Object]]) -> dict[str, list[bpy.types.Object]]:
     """The meshes each workstation's keyboard is part of: its PC's, or its laptop's."""
     return {sitter.seat.id: placed[sitter.keyboard_uid] if sitter.keyboard_uid is not None else props[sitter.seat.id] for sitter in sitters if sitter.is_workstation}
@@ -314,8 +319,9 @@ def _contact_summary(contacts: list[SeatContact]) -> dict[str, object]:
         "frames_each": sorted({contact.frames for contact in contacts}),
         "hand_gap_mm": [min(contact.hand_gap_mm[0] for contact in on_keys), max(contact.hand_gap_mm[1] for contact in on_keys)],
         "sole_gap_mm": [min(contact.sole_gap_mm[0] for contact in contacts), max(contact.sole_gap_mm[1] for contact in contacts)],
+        "seat_gap_mm": [min(contact.seat_gap_mm[0] for contact in contacts), max(contact.seat_gap_mm[1] for contact in contacts)],
         "all_on_keyboard": all(contact.on_keyboard for contact in on_keys),
-        "per_seat": {seat: {contact.clip: [*(contact.hand_gap_mm or ()), *contact.sole_gap_mm] for contact in contacts if contact.seat == seat} for seat in dict.fromkeys(contact.seat for contact in contacts)},
+        "per_seat": {seat: {contact.clip: [*(contact.hand_gap_mm or ()), *contact.sole_gap_mm, *contact.seat_gap_mm] for contact in contacts if contact.seat == seat} for seat in dict.fromkeys(contact.seat for contact in contacts)},
     }
 
 
