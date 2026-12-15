@@ -4,15 +4,18 @@
  * they do as the server would, and LiveCheckHook3D tells what the office
  * draws for them:
  *
- * - twenty agents join and come in at the door, walk the free floor without
- *   cutting a corner of furniture to the tile their seat is approached from,
- *   and sit down at a workstation each, typing, each workstation's PC on;
+ * - twenty agents, every other one on another machine's floor, join and come
+ *   in at the door, walk the free floor without cutting a corner of
+ *   furniture to the tile their seat is approached from, and sit down at a
+ *   workstation each, typing, each workstation's PC on;
  * - one reads, one asks for a permission, one is done and one waits for
  *   input, and each plays what that is and shows the current client's badge
  *   and bubble for it;
  * - agents join until every seat is taken and two more: the last
  *   workstations, then the lounge seats, where an agent at work sits and
- *   never types, then the standing spots by the door, in order;
+ *   never types, then the standing spots by the door, in order; the agent
+ *   that is done and the one that waits for input hand their workstations
+ *   to agents at work and rest where those were;
  * - an agent at a workstation leaves: it walks out at the door and fades,
  *   an agent at work moves from a lounge seat to the freed workstation and a
  *   standing one takes the freed lounge seat;
@@ -38,6 +41,7 @@ import {
   type LiveCharacter3D,
   type LiveState3D,
   LOUNGE_POSE,
+  deskFailures,
   detailFailures,
   expectedClip,
   overlayFailures,
@@ -53,6 +57,8 @@ const STATE_HOOK = '__terrariumOffice3dLiveState';
 /** How many agents the frame time is measured with on screen. */
 export const AGENTS_ON_SCREEN = 20;
 const FIRST_AGENT_ID = 9001;
+/** The floors the seated agents are on in turn, the server's own and a connection's: the one room draws both. */
+const MACHINE_IDS = ['local', 'another-machine'];
 /** Agents past the seat count, who stand. */
 const STANDING_AGENTS = 2;
 const READING_TOOL = 'Read';
@@ -159,7 +165,13 @@ export async function seatAgents(
   run.proxy.send([
     JSON.stringify({ type: 'providerCapabilities', providers: [{ readingTools: [READING_TOOL] }] }),
     ...ids.map((id, index) =>
-      JSON.stringify({ type: 'agentCreated', id, palette: index, folderName: `project-${index}` }),
+      JSON.stringify({
+        type: 'agentCreated',
+        id,
+        palette: index,
+        folderName: `project-${index}`,
+        machineId: MACHINE_IDS[index % MACHINE_IDS.length],
+      }),
     ),
   ]);
   const state = await waitForLive3D(
@@ -243,13 +255,21 @@ export async function changeActivities(run: LiveRun, ids: number[]): Promise<str
   return failures.map((f) => `activity: ${f}`);
 }
 
-/** Agents join until every seat is taken and STANDING_AGENTS more. */
+/**
+ * Agents join until every seat is taken and STANDING_AGENTS more. The agents
+ * left done or waiting for input yield their workstations to agents at work
+ * and move to the lounge seats or standing spots those leave.
+ */
 export async function fillTheOffice(
   run: LiveRun,
   ids: number[],
 ): Promise<{ failures: string[]; ids: number[] }> {
   const agentSeats = run.scene.seats.filter((seat) => !seat.reserved && seat.approach !== null);
   const workstations = agentSeats.filter((seat) => seat.pose === WORKSTATION_POSE).length;
+  const yielding = (await readLive3D(run.page)).characters.filter(
+    (c) => c.pose === WORKSTATION_POSE && c.active === false,
+  );
+  const yieldedSeats = new Set(yielding.map((c) => c.seat));
   const joining = Array.from(
     { length: agentSeats.length + STANDING_AGENTS - ids.length },
     (_, index) => FIRST_AGENT_ID + ids.length + index,
@@ -260,24 +280,35 @@ export async function fillTheOffice(
     ),
   );
   const all = [...ids, ...joining];
+  // An agent at work settles on a lounge seat or a spot a frame before it
+  // sets off for a workstation it takes over: settled alone can be a frame early.
   const state = await waitForLive3D(
     run.page,
-    settled(all.length),
+    (s) => settled(all.length)(s) && deskFailures(s).length === 0,
     SETTLE_TIMEOUT_MS,
-    'every seat taken',
+    'every seat taken and the workstations with the agents at work',
   );
   const failures: string[] = [];
   const joined = state.characters.filter((c) => joining.includes(c.id));
   const atWorkstations = joined.filter((c) => c.pose === WORKSTATION_POSE).length;
-  if (atWorkstations !== workstations - ids.length) {
+  const free = workstations - ids.length;
+  if (atWorkstations !== free + yielding.length) {
     failures.push(
-      `${atWorkstations} of the agents joining took a workstation, ${workstations - ids.length} were free`,
+      `${atWorkstations} of the agents joining took a workstation, ${free} were free and ${yielding.length} held by agents not active`,
     );
   }
   const walkable = walkableTiles(run.layout, run.manifest);
   for (const character of joined) {
-    failures.push(...trailFailures(character, run.scene, walkable));
+    // One that took over a workstation walked there from where it first settled, not from the door.
+    if (!yieldedSeats.has(character.seat))
+      failures.push(...trailFailures(character, run.scene, walkable));
     failures.push(...settledFailures(character, 'typing'));
+  }
+  for (const { id } of yielding) {
+    const character = state.characters.find((c) => c.id === id)!;
+    if (character.pose === WORKSTATION_POSE)
+      failures.push(`agent ${id}: not active, kept its workstation`);
+    failures.push(...settledFailures(character, 'resting'));
   }
   const standing = state.characters.filter((c) => c.seat === null);
   const firstSpots = run.scene.standing

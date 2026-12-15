@@ -1,16 +1,22 @@
 class_name OfficeLive3D
 extends Node
 
-## The 3D office's live state: every agent of the first floor the runtime
-## reports, drawn as a character of the room. An agent that joins is given
+## The 3D office's live state: every agent the runtime reports, of every
+## floor, drawn as a character of the room. The room is the whole office,
+## not one floor of the building the current client stacks: the server often
+## runs where no agent does (a container reaching every agent over SSH), so
+## its own floor alone would leave the room empty. An agent that joins is given
 ## a seat by AgentSeating3D, or a standing spot by the door once every seat
 ## is taken. Its character comes in at the door, walks to the tile its seat
 ## is approached from, sits down and plays what its agent does; one that
 ## leaves stands up, walks back to the door and fades out. The agents of the
 ## first snapshot were in the office before it was drawn, so they appear on
 ## their seats. An agent at work on a lounge seat or a standing spot moves
-## to a workstation as soon as one is free, and one standing takes any seat
-## that frees: no agent types anywhere but at a keyboard.
+## to a workstation as soon as one is free, else takes the workstation of an
+## agent that is done or waits for input, which moves to the seat or spot it
+## leaves: desks belong to whoever is working them, as the current client
+## hands them out. One standing takes any seat that frees: no agent types
+## anywhere but at a keyboard.
 ##
 ## | What the agent does               | At a workstation | On a lounge seat | Standing   |
 ## | --------------------------------- | ---------------- | ---------------- | ---------- |
@@ -22,7 +28,6 @@ extends Node
 ## and `walk` while it moves. A workstation's PC is on while its agent sits
 ## at it at work, as the current client turns on what an agent at work faces.
 
-const FIRST_FLOOR_MACHINE_ID := AgentRoster.LOCAL_MACHINE_ID
 const TYPE := "type"
 const READ := "read"
 const SIT := "sit"
@@ -39,7 +44,7 @@ const PHASE_CYCLE_SEC := 2.4
 const NEAR_ZOOM := 2
 
 var roster := AgentRoster.new()
-## Agent id → its placement, for every agent of the first floor drawn.
+## Agent id → its placement, for every agent drawn.
 var placements: Dictionary[int, Placement] = {}
 ## Characters of agents gone, on their way out.
 var leaving: Array[Character3D] = []
@@ -124,17 +129,17 @@ func _process(delta: float) -> void:
 
 func _sync() -> void:
 	for id: int in placements.keys():
-		var agent: AgentRoster.Agent = roster.agents.get(id)
-		if agent == null or agent.machine_id != FIRST_FLOOR_MACHINE_ID:
+		if not roster.agents.has(id):
 			_send_out(placements[id])
 	for agent in roster.agents.values():
-		if agent.machine_id == FIRST_FLOOR_MACHINE_ID and not placements.has(agent.id):
+		if not placements.has(agent.id):
 			_bring_in(agent)
 	if roster.snapshots > 0:
 		_has_drawn_snapshot = true
 	var taken := _taken_seat_ids()
-	for placement in placements.values():
+	for placement in _at_work_first():
 		_move_up(placement, taken)
+	for placement in placements.values():
 		_show_activity(placement)
 	_show_screens()
 
@@ -226,8 +231,8 @@ func _sit(placement: Placement, journey: int) -> void:
 
 
 ## Moves an agent at work off a lounge seat or a standing spot onto a free
-## workstation, and a standing agent onto any seat that frees, keeping
-## `taken` up to date.
+## workstation, else onto the workstation of an agent not active, and a
+## standing agent onto any seat that frees, keeping `taken` up to date.
 func _move_up(placement: Placement, taken: Dictionary) -> void:
 	if placement.is_moving or (placement.seat != null and placement.seat.is_workstation()):
 		return
@@ -237,25 +242,79 @@ func _move_up(placement: Placement, taken: Dictionary) -> void:
 		seat = _seating.pick_seat(agent.seat_id, _areas_of(agent), taken)
 	elif _is_at_work(agent):
 		seat = _seating.pick_workstation(_areas_of(agent), taken)
+	if _is_at_work(agent) and (seat == null or not seat.is_workstation()):
+		var idle := _idle_at_workstation()
+		if idle != null:
+			_take_workstation(placement, idle, seat, taken)
+			return
 	if seat == null:
 		return
-	var from := placement.seat.approach if placement.seat != null else placement.spot
+	var from := _destination(placement)
 	var was_seated := placement.seat != null
 	if was_seated:
 		taken.erase(placement.seat.id)
 	taken[seat.id] = true
 	placement.seat = seat
+	_relocate(placement, from, was_seated)
+
+
+## Hands the workstation of `idle` to `placement`, whose agent is at work.
+## `idle` moves to `free_seat` when there is one, else to the seat or spot
+## `placement` leaves.
+func _take_workstation(placement: Placement, idle: Placement, free_seat: OfficeRoom3D.Seat, taken: Dictionary) -> void:
+	var workstation := idle.seat
+	var from := _destination(placement)
+	var was_seated := placement.seat != null
+	if free_seat != null:
+		taken[free_seat.id] = true
+		idle.seat = free_seat
+	else:
+		idle.seat = placement.seat
+		idle.spot = placement.spot
+	placement.seat = workstation
+	_relocate(idle, workstation.approach, true)
+	_relocate(placement, from, was_seated)
+
+
+## Walks `placement`'s character from `from`, standing up there first when
+## it sat, to its seat or spot.
+func _relocate(placement: Placement, from: Vector2i, was_seated: bool) -> void:
+	var route := _walkways.route(from, _destination(placement))
 	if not was_seated:
-		_set_off(placement, _walkways.route(from, seat.approach))
+		_set_off(placement, route)
 		return
 	placement.journey += 1
 	placement.is_moving = true
 	var journey := placement.journey
 	var walk_over := func() -> void:
 		if placement.journey == journey:
-			_set_off(placement, _walkways.route(from, seat.approach))
+			_set_off(placement, route)
 	placement.character.stood.connect(walk_over, CONNECT_ONE_SHOT)
 	placement.character.stand_up(from)
+
+
+## A placement seated at a workstation whose agent is done or waits for input, or null.
+func _idle_at_workstation() -> Placement:
+	for placement in placements.values():
+		if placement.is_moving or placement.seat == null or not placement.seat.is_workstation():
+			continue
+		if not roster.agents[placement.agent_id].is_active:
+			return placement
+	return null
+
+
+## Every placement, those of agents at work first, so they reach the
+## workstations before an agent that needs none takes one.
+func _at_work_first() -> Array[Placement]:
+	var at_work: Array[Placement] = []
+	var others: Array[Placement] = []
+	for placement in placements.values():
+		if _is_at_work(roster.agents[placement.agent_id]):
+			at_work.append(placement)
+		else:
+			others.append(placement)
+	at_work.append_array(others)
+	return at_work
 
 
 ## Takes `placement` out of the office: its character stands up if seated,

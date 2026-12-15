@@ -68,6 +68,8 @@ export interface LiveCharacter3D {
   feet: [number, number];
   head: [number, number];
   active: boolean | null;
+  /** What its agent waits on the human for: `NONE`, `PERMISSION_REQUEST` or `WAITING_FOR_INPUT`. */
+  wait: string | null;
   bubble: { sprite: string; rect: Rect } | null;
   badge: { sprite: string; rect: Rect } | null;
 }
@@ -186,6 +188,24 @@ export function trailFailures(
 function destinationOf(character: LiveCharacter3D, scene: OfficeScene3D): [number, number] | null {
   if (character.spot) return character.spot;
   return scene.seats.find((seat) => seat.id === character.seat)?.approach ?? null;
+}
+
+/** Desks belong to whoever is working them: once the office settles, no
+ * agent at work sits on a lounge seat or stands while an agent that is done
+ * or waits for input holds a workstation. */
+export function deskFailures(state: LiveState3D): string[] {
+  const settled = state.characters.filter((character) => !character.moving);
+  const idleAtDesks = settled.filter(
+    (character) => character.pose === WORKSTATION_POSE && character.active === false,
+  );
+  const workingElsewhere = settled.filter(
+    (character) =>
+      character.pose !== WORKSTATION_POSE && character.active === true && character.wait === 'NONE',
+  );
+  if (idleAtDesks.length === 0 || workingElsewhere.length === 0) return [];
+  return [
+    `agents ${workingElsewhere.map((c) => c.id).join(', ')} work away from a keyboard while agents ${idleAtDesks.map((c) => c.id).join(', ')}, not active, hold workstations`,
+  ];
 }
 
 /** Every seat posed by what stands before it: a workstation only where a
