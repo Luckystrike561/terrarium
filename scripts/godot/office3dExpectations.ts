@@ -11,6 +11,7 @@ import { layoutToSeats } from '../../webview-ui/src/office/layout/layoutSerializ
 import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
 import { Direction } from '../../webview-ui/src/office/types.js';
 import { SeatRules } from './liveExpectations.js';
+import type { DepthBypasses } from './office3dOcclusion.js';
 
 /** A placed item as a room's marker carries it (`OfficeRoom3D.placements`). */
 export interface Placement3D {
@@ -74,6 +75,8 @@ export interface OfficeScene3D {
   characterTriangles: number;
   farCharacterTriangles: number;
   frameBounds: FrameBounds;
+  /** What could decide what covers what other than the depth buffer, at the first frame. */
+  depthBypasses: DepthBypasses;
 }
 
 /** `scale_check3d.gd`'s VIEW_HOOK. */

@@ -157,6 +157,7 @@ func _publish_scene(library: FurnitureLibrary3D, worker: Node3D, walkways: Offic
 		"characterTriangles": SceneStats3D.mesh_triangles(bodies[Character3D.Detail.NEAR].mesh as ArrayMesh),
 		"farCharacterTriangles": SceneStats3D.mesh_triangles(bodies[Character3D.Detail.FAR].mesh as ArrayMesh),
 		"frameBounds": SceneStats3D.frame_bounds(_camera, SceneStats3D.corners(_room)),
+		"depthBypasses": SceneStats3D.depth_bypasses(self),
 	}
 	JavaScriptBridge.eval("window.%s = %s" % [SCENE_HOOK, JSON.stringify(scene)])
 

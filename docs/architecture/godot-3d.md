@@ -18,7 +18,7 @@ The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken
 
 `TERRARIUM_GODOT_SCENE` (`GODOT_SCENE_ENV` in `server/src/constants.ts`) is read once at startup by `parseGodotScene` in `cli.ts`. Unset, empty or `office` serves the export exactly as `npm run godot:export` wrote it. `office3d` makes the server send the export's page, under `/godot/` and at `/` when `TERRARIUM_CLIENT=godot`, with `"args":["--","--scene=office3d"]` in its `GODOT_CONFIG` instead of the empty list the export leaves there, Brotli or gzip as the request accepts. The page is read per request, like the export's other files, and every other file is served as before. Any other value stops the CLI with an error naming it, and a page with no empty argument list to fill stops the server at startup. The switch is independent of `TERRARIUM_CLIENT`: it says which scene the Godot export runs, not which client `/` serves.
 
-The arguments go after `--` because Godot's release web build refuses a scene path on its command line (it is compiled without path overrides). The export's main scene is `scenes/launch.tscn`: `launch.gd` reads the user arguments, finds `--scene=<name>` among `office` (the 2D office, the default), `office3d`, `grid_proof3d`, `scale_check3d` and `catalogue3d`, and changes to that scene on its first frame. An unknown name logs an error and runs the 2D office. The server only ever names `office3d`. The other three are what `npm run godot:office3d` checks.
+The arguments go after `--` because Godot's release web build refuses a scene path on its command line (it is compiled without path overrides). The export's main scene is `scenes/launch.tscn`: `launch.gd` reads the user arguments, finds `--scene=<name>` among `office` (the 2D office, the default), `office3d`, `grid_proof3d`, `scale_check3d`, `catalogue3d` and `occlusion_check3d`, and changes to that scene on its first frame. An unknown name logs an error and runs the 2D office. The server only ever names `office3d`. The other four are what `npm run godot:office3d` checks.
 
 ## Layout
 
@@ -29,6 +29,7 @@ godot/
   scenes/scale_check3d.tscn     A desk, a monitor, a chair and a worker, measured
   scenes/catalogue3d.tscn       Every furniture item of the manifest
   scenes/grid_proof3d.tscn      The projection proof's 3 × 3 checker
+  scenes/occlusion_check3d.tscn A worker beside, on and around the furniture, each case drawn as the office draws it and in flat colours
   scripts/office3d.gd           Lights the office, places it, opens /ws once it is on screen, hands the agents to the live office
   scripts/office_room_3d.gd     A room Blender generated: its shell, every item and laptop its markers place, its seats, door and walkways
   scripts/furniture_library_3d.gd  The 38 furniture models and the laptop, read once, copied wherever a room places one
@@ -43,7 +44,7 @@ godot/
   scripts/gltf_model.gd         Fetches the models in the web export, reads a .glb at run time, gives it flat Lambert materials
   scripts/scene_capture_3d.gd   Saves a desktop run's render (`--capture=<png>`)
   scripts/scene_stats_3d.gd     Triangles, mesh bounds and frame bounds, for the check
-  scripts/scale_check3d.gd, catalogue3d.gd, grid_proof3d.gd
+  scripts/scale_check3d.gd, catalogue3d.gd, grid_proof3d.gd, occlusion_check3d.gd
   models/furniture.glb, character.glb, room.glb, scale.glb, catalogue.glb   Exported by Blender, never imported (`.gdignore`), served beside the export
 scripts/iso-art/blender/
   build.py                      Builds every model, bakes its occlusion, proves the sitters' contacts, exports the .glb
@@ -343,6 +344,38 @@ A character changes clip by cross-fading over 0.2 s, and starts its loops a gold
 - **Every seat posed.** Every seat a workstation exactly when a drawn-up chair faces a desk-height top with a PC facing it or a laptop on it, its keyboard that PC's or that laptop's, and every other seat a lounge seat with nothing to type on.
 
 Then every agent leaves and the office is empty again. No seat is held twice, none in the CTO's office, and a workstation's PC is on exactly while its agent sits at it at work, at every step.
+
+## Occlusion
+
+What covers what in the 3D office is decided by the depth buffer, pixel by pixel: no draw order, sort key or render priority is authored anywhere in it, and the renderer sorts nothing but the glass. Its furniture has real volume, built by archetype from the manifest, a seat item's back rising from the manifest's `occlusionSplitZ` ([Furniture from the manifest](#furniture-from-the-manifest)), so a chair's back stands in front of a worker sitting in it while its seat is behind them, which a draw order computed from footprints cannot say. Every surface but the glass is opaque and writes depth:
+
+- **The glass.** The partitions' panes and streaks are translucent, by design. They are drawn after everything opaque, tested against its depth, and write none themselves, so whatever stands behind a pane shows through it and whatever stands in front hides it. They are the only surfaces drawn blended, and the only ones the renderer sorts, back to front.
+- **A fading character.** A character fading in or out at the door stays opaque: `Character3D` draws each body with a copy of its outfit's material cut by noise (alpha scissor), so every fragment is drawn whole or not at all and the body keeps writing depth. A translucent body would show its far limbs through its near ones, and the renderer would sort it against the glass. The noise is a white 64 × 64 texture whose alpha is random (seeded), read in the body's own space by triplanar mapping, so it moves with the body, and a fragment whose noise is under 1 - opacity is cut. Godot 4.7.2's Compatibility renderer ignores `TRANSPARENCY_ALPHA_HASH`, the stock way to do this (its scene shader declares the hash scale but never cuts a fragment), so the cut is built from alpha scissor, which it honours.
+
+`npm run godot:office3d` checks the office as it loads: before any agent comes in, `SceneStats3D.depth_bypasses` lists every mesh with a sorting offset or sorted other than by its bounds' centre, and every surface with a render priority, without the depth test or writing no depth while opaque, and every surface drawn blended. The office must list none of the first and only `partition_glass` and `partition_highlights` of the second. Its empty frame, drawn at the window's pixels with 4× MSAA as the office always is, must also be the same, byte for byte, on all three page loads of the run (the office's and the two frame-time browsers').
+
+### The occlusion check
+
+The occlusion check scene (`occlusion_check3d`) stands a worker beside, on and around the furniture of the library, through `OfficeCamera3D` at zoom 3, and draws each case three times: as the office draws it, the worker alone in white, and the worker with the furniture in four flat, unlit colours that tell, for every pixel the furniture covers, whether it is the item's seat or anything lower, or what rises above the seat (its back and arms), and whether that part is nearer the camera than the worker's root or farther. `office3dOcclusion.ts` reads from those pixels alone which of the worker's pixels each part hides, and holds every case to what the depth buffer must show. It loads the scene twice.
+
+| Case                                                                                                                       | Cases | Must show                                                                                                    | Measured                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------- | ----: | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Standing diagonally behind each seat of every item with a back (task, executive and wooden chair, sofa), every orientation |    20 | The item's back hides part of the worker                                                                     | **27 px** at the least                                                          |
+| Standing diagonally in front of each of those seats                                                                        |    20 | Nothing hides the worker                                                                                     | **0 px**                                                                        |
+| Either                                                                                                                     |    40 | Nothing of the item farther from the camera than the worker hides it                                         | **0 px**                                                                        |
+| Seated, playing `sit`, facing away from the camera on an item with a back                                                  |    10 | The back hides part of the sitter                                                                            | **241 px** at the least                                                         |
+| Seated facing the camera, on every seat item (the chairs, the sofa, both benches, the stool)                               |    19 | Nothing of the item behind the sitter's root hides it                                                        | **0 px**                                                                        |
+| Walking around a desk with a PC on it, from diagonally behind the PC to in front of the desk, a tenth of a tile a step     |    61 | Hidden at the start, whole at the end, and no step flipping more than a quarter of the most it hides at once | 588 px hidden at the start, **0** from step 24 on, **0 px** flipped in any step |
+| Half dissolved in front of a task chair                                                                                    |     1 | Part of it kept                                                                                              | **60.1 %** of its pixels                                                        |
+| Every flat render of every case                                                                                            |   132 | Only the flat colours: nothing blended, no fringe around any edge                                            | **0 px** in another colour                                                      |
+| The walk's first step, the view moved by (5, 3) px                                                                         |     1 | Every render moved by (5, 3) px, but for a pixel in 100 000 handed across a triangle's edge                  | **1 px** of 680 085                                                             |
+| The second page load                                                                                                       |   132 | Every render the same, byte for byte                                                                         | **identical**                                                                   |
+
+A sitter facing the camera is hidden only by parts of its seat nearer the camera than its root: the near armrest of a task chair hides 17 px of it, the sofa's 45 px. A fading worker keeps a little more of its pixels than its opacity, because a pixel shows it when any of the fragments it draws there survives, and its flat renders hold only the flat colours, where a translucent worker would have blended them. In the walk the worker disappears behind the PC and the desk and comes out at the desk's end without a single pixel changing hands between two steps: what it gains or loses on screen is only what its silhouette sweeps. The view moved by whole pixels moves the flat renders exactly and the shaded one but for one pixel on the worker's shirt, where moving the camera rounds a vertex by its float's last bit and hands the pixel to the face beside it.
+
+![The occlusion check's cases: standing behind and in front of a task chair, seated facing away and toward the camera, seated facing away on a sofa, half dissolved (top), and seven steps of the walk around the desk (bottom), each as the office draws it over its classification: the worker where it shows in white, hidden by a back or arms in magenta, by a seat, a desk or anything lower in orange, the furniture in grey](img/office3d-occlusion.png)
+
+A worker on a seat is placed by the seat's root and its seated pose, never by a sprite's anchor, so it cannot float above its chair: the `room` stage proves its thighs sunk 8 mm into every seat's cushion on every frame ([The office from the layout](#the-office-from-the-layout)).
 
 ## Pipeline
 

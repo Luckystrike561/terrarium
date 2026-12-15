@@ -22,7 +22,10 @@
  * `office3dLive.ts`. It must be drawn at the canvas's own pixels with
  * antialiased edges, as direction B's reference render is, not at the
  * 640 × 360 frame scaled up. The office full of agents, one hovered, is saved as
- * docs/architecture/img/office3d.png.
+ * docs/architecture/img/office3d.png. Before any agent comes in, the office
+ * must hold nothing that decides what covers what other than the depth
+ * buffer, its glass aside, and its empty frame must be the same, byte for
+ * byte, as the frame-time browser's.
  *
  * Frame time: in a browser of its own that draws as fast as it can, the
  * office's frames are timed empty and with twenty agents seated at the
@@ -33,6 +36,12 @@
  * Scale check and catalogue: the scale check's measured heights must fall in
  * the office's ergonomic ranges, and the catalogue must draw every item of
  * the manifest inside the frame. Both are saved beside the office.
+ *
+ * Occlusion: the occlusion check scene, loaded twice, draws a worker beside,
+ * on and around the furniture through the office's camera, and
+ * `office3dOcclusion.ts` holds each case to what the depth buffer must show,
+ * the second load to the first, byte for byte, and the view moved by whole
+ * pixels to the image moved by them. Saved as office3d-occlusion.png.
  *
  * Any console error or warning fails the run. Needs `npm run build` and
  * `npm run godot:export` first.
@@ -80,6 +89,12 @@ import {
   seatAgents,
 } from './office3dLive.js';
 import { LOUNGE_POSE, seatPoseFailures, WORKSTATION_POSE } from './office3dLiveExpectations.js';
+import {
+  bypassFailures,
+  checkOcclusion,
+  type OcclusionCase,
+  type OcclusionView,
+} from './office3dOcclusion.js';
 import { loadReferenceOffice } from './officeReference.js';
 import { TransportProxy } from './transportProxy.js';
 
@@ -92,12 +107,17 @@ const PROOF_IMAGE = path.join(IMAGE_DIR, 'office3d-grid-proof.png');
 const OFFICE_IMAGE = path.join(IMAGE_DIR, 'office3d.png');
 const SCALE_IMAGE = path.join(IMAGE_DIR, 'office3d-scale.png');
 const CATALOGUE_IMAGE = path.join(IMAGE_DIR, 'office3d-catalogue.png');
+const OCCLUSION_IMAGE = path.join(IMAGE_DIR, 'office3d-occlusion.png');
 const ROUTE = '/godot/';
 const PROOF_HOOK = '__terrariumGridProof';
 const OFFICE_HOOK = '__terrariumOffice3d';
 const SCENE_HOOK = '__terrariumOffice3dScene';
 const SCALE_HOOK = '__terrariumScaleCheck3d';
 const CATALOGUE_HOOK = '__terrariumCatalogue3d';
+const OCCLUSION_HOOK = '__terrariumOcclusionCheck3d';
+const OCCLUSION_CASES_HOOK = '__terrariumOcclusionCases3d';
+/** The occlusion scene draws each of its hundred and more cases three times. */
+const OCCLUSION_TIMEOUT_MS = 180_000;
 const READY_MARK = 'terrarium:office3d-ready';
 /** The server's snapshot of its agents, sent to a page that joins: agents the check sent before it would be replaced. */
 const SNAPSHOT_MESSAGE = 'existingAgents';
@@ -396,7 +416,7 @@ async function runOffice(
   browser: Browser,
   url: string,
   manifest: OfficeManifest,
-): Promise<{ summary: object; failures: string[] }> {
+): Promise<{ summary: object; failures: string[]; emptyOffice: Buffer }> {
   const proxy = new TransportProxy();
   const { page, consoleProblems, payloadBytes } = await openExport(browser, url, null, {
     throttled: true,
@@ -412,6 +432,7 @@ async function runOffice(
   const fitted = await waitForHook<OfficeView>(page, OFFICE_HOOK);
   await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
   const { layout } = await loadReferenceOffice(DIST_ROOT, null);
+  const emptyOffice = (await captureFrame(page)).png;
   const shotFailures: string[] = [];
   const run: LiveRun = {
     page,
@@ -442,6 +463,7 @@ async function runOffice(
     ...seatPoseFailures(scene, layout, manifest).map((f) => `office3d: ${f}`),
     ...libraryFailures(scene.libraryItems, manifest).map((f) => `office3d: ${f}`),
     ...framingFailures('office3d', scene.frameBounds, GODOT_FRAME, FRAME_MARGIN_PX),
+    ...bypassFailures('office3d', scene.depthBypasses, true),
     ...live.map((f) => `office3d: ${f}`),
   ];
   if (readyMs >= MAX_FIRST_FRAME_MS)
@@ -475,8 +497,10 @@ async function runOffice(
       characterTriangles: { near: scene.characterTriangles, far: scene.farCharacterTriangles },
       [`trianglesWithAgents${AGENTS_ON_SCREEN}`]: seated.triangles,
       modelLoadMs: scene.modelLoadMs,
+      depthBypasses: scene.depthBypasses,
     },
     failures,
+    emptyOffice,
   };
 }
 
@@ -484,14 +508,14 @@ async function runOffice(
  * The frame time over the empty office and with AGENTS_ON_SCREEN agents
  * seated, at the fitted zoom, in a browser of its own that draws as fast as
  * it can: with the LOD, held to the frame budget, or with `launchArguments`
- * turning it off, reported only.
+ * turning it off, reported only. The empty office's frame is captured first.
  */
 async function runFrameTime(
   url: string,
   manifest: OfficeManifest,
   label: string,
   launchArguments: string[] | null,
-): Promise<{ summary: object; failures: string[] }> {
+): Promise<{ summary: object; failures: string[]; emptyOffice: Buffer }> {
   const browser = await chromium.launch({ args: [...CHROMIUM_ARGS, ...UNCAPPED_ARGS] });
   try {
     const proxy = new TransportProxy();
@@ -511,6 +535,7 @@ async function runFrameTime(
       stretch: STRETCH,
       screenshot: async () => {},
     };
+    const emptyOffice = (await captureFrame(page)).png;
     const empty = await measureFrames(page);
     const seated = await seatAgents(run);
     const withAgents = await measureFrames(page);
@@ -524,6 +549,7 @@ async function runFrameTime(
     return {
       summary: { empty, [`agents${AGENTS_ON_SCREEN}`]: withAgents, triangles: seated.triangles },
       failures: failures.map((failure) => `${label}: ${failure}`),
+      emptyOffice,
     };
   } finally {
     await browser.close();
@@ -578,6 +604,58 @@ async function runCatalogue(
   };
 }
 
+async function loadOcclusionCheck(
+  browser: Browser,
+  url: string,
+): Promise<{ view: OcclusionView; cases: OcclusionCase[]; consoleProblems: string[] }> {
+  const { page, consoleProblems } = await openExport(browser, url, [
+    '--',
+    '--scene=occlusion_check3d',
+  ]);
+  const view = await waitForHook<OcclusionView>(page, OCCLUSION_HOOK, OCCLUSION_TIMEOUT_MS);
+  const cases = (await page.evaluate(
+    (hook) => (globalThis as unknown as PageGlobals)[hook],
+    OCCLUSION_CASES_HOOK,
+  )) as OcclusionCase[];
+  await page.close();
+  return { view, cases, consoleProblems };
+}
+
+/** The occlusion check scene, loaded twice: the second load must draw every case as the first did. */
+async function runOcclusion(
+  browser: Browser,
+  url: string,
+): Promise<{ summary: object; failures: string[] }> {
+  const first = await loadOcclusionCheck(browser, url);
+  const second = await loadOcclusionCheck(browser, url);
+  const report = checkOcclusion(first.view, first.cases, second.cases);
+  fs.writeFileSync(OCCLUSION_IMAGE, PNG.sync.write(report.panels));
+  return {
+    summary: report.summary,
+    failures: [
+      ...[...first.consoleProblems, ...second.consoleProblems].map(
+        (problem) => `console ${problem}`,
+      ),
+      ...report.failures,
+    ].map((failure) => `occlusion: ${failure}`),
+  };
+}
+
+/** The empty office the same, byte for byte, on every page load that drew it. */
+function repeatedOfficeFailures(first: Buffer, others: Buffer[]): string[] {
+  const a = PNG.sync.read(first);
+  return others.flatMap((other, index) => {
+    const b = PNG.sync.read(other);
+    let differing = 0;
+    for (let i = 0; i < a.data.length; i += 4) {
+      if ([0, 1, 2].some((k) => a.data[i + k] !== b.data[i + k])) differing++;
+    }
+    return differing > 0
+      ? [`office3d: ${differing} pixels of the empty office differ on load ${index + 2}`]
+      : [];
+  });
+}
+
 async function main(): Promise<void> {
   for (const required of [CLI, MANIFEST, path.join(DIST_ROOT, 'godot', 'index.html')]) {
     if (!fs.existsSync(required))
@@ -605,6 +683,7 @@ async function main(): Promise<void> {
     ]);
     const scale = await runScaleCheck(browser, url);
     const catalogue = await runCatalogue(browser, url, manifest);
+    const occlusion = await runOcclusion(browser, url);
     console.log(
       JSON.stringify(
         {
@@ -613,13 +692,14 @@ async function main(): Promise<void> {
           frameTimeMs: { lod: frameTime.summary, withoutLod: frameTimeWithoutLod.summary },
           scale: scale.summary,
           catalogue: catalogue.summary,
+          occlusion: occlusion.summary,
         },
         null,
         2,
       ),
     );
-    const written = [PROOF_IMAGE, OFFICE_IMAGE, SCALE_IMAGE, CATALOGUE_IMAGE].map((image) =>
-      path.relative(REPO_ROOT, image),
+    const written = [PROOF_IMAGE, OFFICE_IMAGE, SCALE_IMAGE, CATALOGUE_IMAGE, OCCLUSION_IMAGE].map(
+      (image) => path.relative(REPO_ROOT, image),
     );
     console.log(`[godot:office3d] wrote ${written.join(', ')}`);
     const failures = [
@@ -629,6 +709,11 @@ async function main(): Promise<void> {
       ...frameTimeWithoutLod.failures,
       ...scale.failures,
       ...catalogue.failures,
+      ...occlusion.failures,
+      ...repeatedOfficeFailures(office.emptyOffice, [
+        frameTime.emptyOffice,
+        frameTimeWithoutLod.emptyOffice,
+      ]),
     ];
     for (const failure of failures) console.error(`[godot:office3d] FAIL ${failure}`);
     if (failures.length > 0) process.exitCode = 1;
