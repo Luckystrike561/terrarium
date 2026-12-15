@@ -10,7 +10,9 @@ extends Node3D
 ## turns at TURN_DEG_PER_SEC instead of snapping, and the clips cross-fade
 ## over BLEND_SEC with the clip under way left where it is, so a new facing
 ## never makes the model pop. The tile is the last one reached. It can fade
-## in and out, as it comes in at the door and leaves through it.
+## in and out, as it comes in at the door and leaves through it, dissolving
+## rather than turning translucent: each fragment is drawn whole or not at
+## all, so a fading character still writes depth and nothing is sorted.
 ##
 ## Characters in one outfit share its meshes, every part of the figure in
 ## one surface, so an outfit costs no geometry and a character one draw. The
@@ -44,6 +46,18 @@ const BLEND_SEC := 0.2
 const SIT_SEC := 0.6
 ## How long fading in or out at the door takes.
 const FADE_SEC := 0.4
+## The noise a fading body is cut by: texels on a side, one tile wide, read
+## in the body's own space, and the seed that makes it the same on every run.
+const DISSOLVE_TEXELS := 64
+const DISSOLVE_SEED := 49
+## Triplanar blending this sharp reads each fragment's noise from one side
+## of the cube but where the body turns diagonally.
+const DISSOLVE_SHARPNESS := 32.0
+## The most a noise texel holds, under 1 so that no fragment is kept at opacity 0.
+const DISSOLVE_ALPHA_MAX := 254.0 / 255.0
+
+## White, its alpha noise: every fading body's cut, made once.
+static var _dissolve_noise: ImageTexture
 
 var tile: Vector2i
 var posture := Posture.STANDING
@@ -55,6 +69,11 @@ var detail := Detail.NEAR:
 		detail = value
 		_near_body.visible = value == Detail.NEAR
 		_far_body.visible = value == Detail.FAR
+## How much of it is drawn, from 0 (none) to 1 (whole): below 1 it dissolves.
+var opacity := 1.0:
+	set(value):
+		opacity = value
+		_apply_opacity()
 var _route: Array[Vector2i] = []
 var _player: AnimationPlayer
 var _body: Node3D
@@ -72,10 +91,9 @@ var _move_from := Vector3.ZERO
 var _move_to := Vector3.ZERO
 var _move_elapsed_sec := 0.0
 var _stand_tile := Vector2i.ZERO
-var _opacity := 1.0
 var _opacity_target := 1.0
-## Body → this character's translucent copy of its outfit's material, made the first time it fades.
-var _translucent: Dictionary[MeshInstance3D, StandardMaterial3D] = {}
+## Body → this character's dissolving copy of its outfit's material, made the first time it fades.
+var _dissolving: Dictionary[MeshInstance3D, StandardMaterial3D] = {}
 
 
 ## Standing on the centre of `start`, facing +row, starting its looping clips `phase_sec` in.
@@ -213,7 +231,7 @@ func head_top() -> Vector3:
 func dress(outfit: Dictionary) -> void:
 	_near_body.mesh = outfit[Detail.NEAR]
 	_far_body.mesh = outfit[Detail.FAR]
-	_translucent.clear()
+	_dissolving.clear()
 	_apply_opacity()
 
 
@@ -290,9 +308,8 @@ func step_under_way() -> Vector2i:
 
 ## Fades from invisible to whole, then emits `faded`.
 func fade_in() -> void:
-	_opacity = 0.0
 	_opacity_target = 1.0
-	_apply_opacity()
+	opacity = 0.0
 
 
 ## Fades from whole to invisible, then emits `faded`.
@@ -317,10 +334,9 @@ func _process(delta: float) -> void:
 		Posture.SITTING_DOWN, Posture.STANDING_UP:
 			_settle(delta)
 	_body.rotation.y = rotate_toward(_body.rotation.y, _facing_rad, deg_to_rad(TURN_DEG_PER_SEC) * delta)
-	if _opacity != _opacity_target:
-		_opacity = move_toward(_opacity, _opacity_target, delta / FADE_SEC)
-		_apply_opacity()
-		if _opacity == _opacity_target:
+	if opacity != _opacity_target:
+		opacity = move_toward(opacity, _opacity_target, delta / FADE_SEC)
+		if opacity == _opacity_target:
 			faded.emit()
 
 
@@ -364,15 +380,41 @@ func _step(distance: float) -> void:
 			arrived.emit()
 
 
-## Draws each body in its outfit's material, or, while fading, in a
-## translucent copy of it at `_opacity`.
+## Draws each body in its outfit's material, or, while fading, in a copy of
+## it cut by noise: a fragment whose noise is under 1 - `opacity` is not
+## drawn, the rest are drawn whole. A translucent body would write no depth,
+## so its far limbs would show through its near ones and the renderer would
+## sort it against the glass instead. The noise is white, so the colours of
+## the fragments kept are the outfit's own.
 func _apply_opacity() -> void:
 	for body in [_near_body, _far_body]:
-		if _opacity >= 1.0:
+		if opacity >= 1.0:
 			body.set_surface_override_material(0, null)
 			continue
-		if not _translucent.has(body):
-			_translucent[body] = body.mesh.surface_get_material(0).duplicate() as StandardMaterial3D
-			_translucent[body].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_translucent[body].albedo_color.a = _opacity
-		body.set_surface_override_material(0, _translucent[body])
+		if not _dissolving.has(body):
+			_dissolving[body] = _dissolving_copy(body.mesh.surface_get_material(0) as StandardMaterial3D)
+		_dissolving[body].alpha_scissor_threshold = 1.0 - opacity
+		body.set_surface_override_material(0, _dissolving[body])
+
+
+static func _dissolving_copy(material: StandardMaterial3D) -> StandardMaterial3D:
+	var copy := material.duplicate() as StandardMaterial3D
+	copy.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	copy.albedo_texture = _dissolve_texture()
+	copy.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	copy.uv1_triplanar = true
+	copy.uv1_triplanar_sharpness = DISSOLVE_SHARPNESS
+	return copy
+
+
+static func _dissolve_texture() -> ImageTexture:
+	if _dissolve_noise != null:
+		return _dissolve_noise
+	var random := RandomNumberGenerator.new()
+	random.seed = DISSOLVE_SEED
+	var image := Image.create_empty(DISSOLVE_TEXELS, DISSOLVE_TEXELS, false, Image.FORMAT_RGBA8)
+	for y in DISSOLVE_TEXELS:
+		for x in DISSOLVE_TEXELS:
+			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, random.randf() * DISSOLVE_ALPHA_MAX))
+	_dissolve_noise = ImageTexture.create_from_image(image)
+	return _dissolve_noise
