@@ -5,10 +5,10 @@
  * 2D one.
  *
  * Proof: the export's grid proof scene renders a 3 × 3 checker through the 3D
- * office's camera at zoom 1 and 3, at the 30° elevation it uses and at
- * 26.565° for contrast. Every Godot frame pixel must be a uniform 2 × 2 block
- * on screen, and at 30° every pixel's tile must be the one the office's 32 × 16
- * projection puts there.
+ * office's camera at every zoom it offers, at the 30° elevation it uses and
+ * at 26.565° for contrast. Every Godot frame pixel must be a uniform 2 × 2
+ * block on screen, and at 30° every pixel's tile must be the one the office's
+ * 32 × 16 projection puts there.
  *
  * Office: the real server launches the export into the 3D office
  * (TERRARIUM_GODOT_SCENE=office3d), on the LAN godot:check states its budget
@@ -123,7 +123,7 @@ const READY_MARK = 'terrarium:office3d-ready';
 const SNAPSHOT_MESSAGE = 'existingAgents';
 /** The elevation the camera uses, and the diamond's edge slope it is often mistaken for. */
 const ELEVATIONS_DEG = [30, 26.565];
-const ZOOMS = [1, 3];
+const ZOOMS = [1, 2, 3, 4];
 /** The Godot project's fixed frame, shown at twice its size so integer scaling fills the canvas. */
 const GODOT_FRAME = { width: 640, height: 360 };
 const STRETCH = 2;

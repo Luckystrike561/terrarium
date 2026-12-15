@@ -112,16 +112,20 @@ Frames land on the display's 6.9 ms vsync, so the change costs one more vsync in
 
 ## Projection proof
 
-`npm run godot:office3d` (after `npm run build` and `npm run godot:export`) opens the export in Chromium with its launch arguments replaced by `--scene=grid_proof3d --zoom=<z> --elevation=<e>`. The proof scene lays a 3 × 3 checker of unit tiles, unlit, and aims `OfficeCamera3D` so the top vertex of tile (0, 0) sits on a pixel corner with the checker centred. For each of the 640 × 360 frame pixels the script requires one uniform 2 × 2 block on the 1280 × 720 canvas, classifies it as background, light or dark tile from the render, and from the office's own projection at the pixel's centre (no centre lies on a diamond edge: the edges cross pixel columns at quarter-pixel heights). Any mismatch at 30° fails the run.
+`npm run godot:office3d` (after `npm run build` and `npm run godot:export`) opens the export in Chromium with its launch arguments replaced by `--scene=grid_proof3d --zoom=<z> --elevation=<e>`, once for every zoom the camera offers. The proof scene lays a 3 × 3 checker of unit tiles, unlit, and aims `OfficeCamera3D` so the top vertex of tile (0, 0) sits on a pixel corner with the checker centred. For each of the 640 × 360 frame pixels the script requires one uniform 2 × 2 block on the 1280 × 720 canvas, classifies it as background, light or dark tile from the render, and from the office's own projection at the pixel's centre (no centre lies on a diamond edge: the edges cross pixel columns at quarter-pixel heights). Any mismatch at 30° fails the run, so no zoom puts a tile off its grid.
 
-| Elevation | Zoom | Tile      | Pixels compared | Mismatched |
-| --------- | ---- | --------- | --------------: | ---------: |
-| 30°       | 1    | 32 × 16   |         230 400 |      **0** |
-| 30°       | 3    | 96 × 48   |         230 400 |      **0** |
-| 26.565°   | 1    | 32 × 14.3 |         230 400 |        874 |
-| 26.565°   | 3    | 96 × 42.9 |         230 400 |      7 816 |
+| Elevation | Zoom | Tile       | Pixels compared | Mismatched |
+| --------- | ---- | ---------- | --------------: | ---------: |
+| 30°       | 1    | 32 × 16    |         230 400 |      **0** |
+| 30°       | 2    | 64 × 32    |         230 400 |      **0** |
+| 30°       | 3    | 96 × 48    |         230 400 |      **0** |
+| 30°       | 4    | 128 × 64   |         230 400 |      **0** |
+| 26.565°   | 1    | 32 × 14.3  |         230 400 |        874 |
+| 26.565°   | 2    | 64 × 28.6  |         230 400 |      3 466 |
+| 26.565°   | 3    | 96 × 42.9  |         230 400 |      7 816 |
+| 26.565°   | 4    | 128 × 57.2 |         230 400 |     13 874 |
 
-![The checker at 30° (top) and 26.565° (bottom), zoom 1 (left) and 3 (right), mismatched pixels in magenta, the 32 × 16 grid in red](img/office3d-grid-proof.png)
+![The checker at 30° (top) and 26.565° (bottom), zoom 1 to 4 (left to right), mismatched pixels in magenta, the 32 × 16 grid in red](img/office3d-grid-proof.png)
 
 The renders are the web export's own, in GL Compatibility on WebGL2, through the same camera code the office uses.
 
