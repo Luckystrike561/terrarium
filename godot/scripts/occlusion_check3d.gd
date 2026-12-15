@@ -108,6 +108,12 @@ var _count := 0
 @onready var _camera: OfficeCamera3D = $Camera
 
 
+## The character template every worker is copied from stays out of the tree, so it is freed here.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _template != null:
+		_template.free()
+
+
 func _ready() -> void:
 	OfficeLight3D.add_to(self)
 	if not await GltfModel.fetch(self, [FURNITURE_MODEL, CHARACTER_MODEL]):
