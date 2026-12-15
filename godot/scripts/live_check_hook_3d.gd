@@ -72,6 +72,7 @@ func _characters() -> Array:
 			"feet": _point(_camera.frame_point(character.global_position)),
 			"head": _point(_camera.frame_point(character.head_top())),
 			"active": agent.is_active if agent != null else null,
+			"wait": AgentRoster.Wait.keys()[agent.wait] if agent != null else null,
 			"bubble": _overlay(OfficeOverlays.bubble_of(agent) if agent != null else "", _overlays.bubble_rects.get(id)),
 			"badge": _overlay(OfficeOverlays.badge_of(agent) if agent != null else "", _overlays.badge_rects.get(id)),
 		})

@@ -3,7 +3,7 @@ extends Node3D
 ## The 3D office in direction B, live: the room Blender generated from the
 ## office manifest and the default layout, every furniture item that layout
 ## places at its cell, in its orientation and state, the entrance door on its
-## wall, and every agent of the first floor the server reports over /ws drawn
+## wall, and every agent the server reports over /ws, of every floor, drawn
 ## as a character (OfficeLive3D), with its badge, bubble and label and the
 ## quota jars over it (OfficeOverlays3D). Lit by OfficeLight3D. The /ws
 ## transport opens once the office is on screen, so the handshake never holds

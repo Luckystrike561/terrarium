@@ -37,7 +37,7 @@ The proof, `contact_proof.py`, runs in the `room` stage and stops the build when
 
 Gaps are printed to the micrometre, and the build fails past 0.02 mm. The seven seats on a rug (the CTO's chair, its two visitors' and the four lounge sofa seats) stand with their furniture on the rug's top, 14 mm up, and their soles are measured against it. A resting hand's contact is the figure's own, the same on every seat, so the `character` stage measures it: the lowest point of each resting hand 0.0 mm above its thigh's top on every frame of `sit` and `sit_raise_hand`.
 
-The workers are one character mesh, 1 896 triangles on 16 bones with seven clips ([godot-3d.md](godot-3d.md#the-character)), one per live agent of the server's own floor, dressed in one of eight outfits, each outfit one mesh with its colours in the vertices: the office holds 1 896 unique character triangles and draws 1 896 per agent, 37 920 with twenty.
+The workers are one character mesh, 1 896 triangles on 16 bones with seven clips ([godot-3d.md](godot-3d.md#the-character)), one per live agent of every floor, dressed in one of eight outfits, each outfit one mesh with its colours in the vertices: the office holds 1 896 unique character triangles and draws 1 896 per agent, 37 920 with twenty.
 
 ## Items
 
