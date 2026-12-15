@@ -156,6 +156,13 @@ function sameRgb(a: PNG, i: number, b: PNG, j: number): boolean {
   );
 }
 
+/** Pixels whose colour differs between two renders of the same size. */
+export function differingPixels(a: PNG, b: PNG): number {
+  let differing = 0;
+  for (let i = 0; i < a.data.length; i += 4) if (!sameRgb(a, i, b, i)) differing++;
+  return differing;
+}
+
 function coverageOf(entry: OcclusionCase, colors: OcclusionColors): Coverage {
   const alone = decodeRender(entry.alone);
   const flat = decodeRender(entry.flat);
@@ -316,10 +323,10 @@ function repeatFailures(first: OcclusionCase[], second: OcclusionCase[]): string
   first.forEach((entry, index) => {
     for (const render of RENDERS) {
       if (entry[render] === second[index][render]) continue;
-      const a = decodeRender(entry[render]);
-      const b = decodeRender(second[index][render]);
-      let differing = 0;
-      for (let i = 0; i < a.data.length; i += 4) if (!sameRgb(a, i, b, i)) differing++;
+      const differing = differingPixels(
+        decodeRender(entry[render]),
+        decodeRender(second[index][render]),
+      );
       failures.push(
         `repeat: ${caseLabel(entry)} ${render}: ${differing} pixels differ on the second load`,
       );
@@ -372,8 +379,23 @@ export function checkOcclusion(
   const shift =
     walk.length > 0 && shifted ? shiftMismatches(walk[0].entry, shifted.entry, view.shiftPx) : null;
   const repeat = repeatFailures(cases, repeated);
+  const standing = ofKind('standing');
+  const seated = ofKind('seated');
+  const behind = standing.filter(({ entry }) => entry.isFarther);
+  const inFront = standing.filter(({ entry }) => !entry.isFarther);
+  const facingAway = seated.filter(({ entry }) => !entry.facesCamera && entry.hasBack);
+  const facingCamera = seated.filter(({ entry }) => entry.facesCamera);
+  const groups: [string, CaseCoverage[]][] = [
+    ['standing behind a seat', behind],
+    ['standing in front of a seat', inFront],
+    ['seated facing away on an item with a back', facingAway],
+    ['seated facing the camera', facingCamera],
+  ];
+  const panelCases = PANEL_CASES.map((panel) => find(...panel));
+  const panelSteps = PANEL_WALK_STEPS.map((step) => walk[step]);
   const failures = [
     ...(cases.length === view.cases ? [] : [`${view.cases} cases drawn, ${cases.length} read`]),
+    ...groups.filter(([, group]) => group.length === 0).map(([name]) => `no worker ${name} drawn`),
     ...covered.flatMap(caseFailures),
     ...(walk.length > 0 ? walkFailures(walk, flips) : ['no desk walk drawn']),
     ...(shift === null ? ['no shifted view drawn'] : []),
@@ -385,13 +407,13 @@ export function checkOcclusion(
       : ['no fading worker drawn beside it whole']),
     ...repeat,
     ...bypassFailures('the check scene', view.depthBypasses, false),
+    ...PANEL_CASES.filter((_, index) => panelCases[index] === undefined).map(
+      (panel) => `no ${panel.join(' ')} case drawn for the docs`,
+    ),
+    ...PANEL_WALK_STEPS.filter((_, index) => panelSteps[index] === undefined).map(
+      (step) => `no walk step ${step} drawn for the docs`,
+    ),
   ];
-  const standing = ofKind('standing');
-  const seated = ofKind('seated');
-  const behind = standing.filter(({ entry }) => entry.isFarther);
-  const inFront = standing.filter(({ entry }) => !entry.isFarther);
-  const facingAway = seated.filter(({ entry }) => !entry.facesCamera && entry.hasBack);
-  const facingCamera = seated.filter(({ entry }) => entry.facesCamera);
   const summary = {
     cases: cases.length,
     standingBehind: { cases: behind.length, fewestHiddenByBack: fewest(behind, (c) => c.byBack) },
@@ -416,10 +438,9 @@ export function checkOcclusion(
     strayPixels: covered.reduce((total, { coverage }) => total + coverage.stray, 0),
     repeatedIdentically: repeat.length === 0,
   };
-  const rows = [
-    PANEL_CASES.map(([kind, item, orientation, place]) => find(kind, item, orientation, place)),
-    PANEL_WALK_STEPS.map((step) => walk[step]),
-  ].map((row) => row.filter((entry): entry is CaseCoverage => entry !== undefined));
+  const rows = [panelCases, panelSteps].map((row) =>
+    row.filter((entry): entry is CaseCoverage => entry !== undefined),
+  );
   return { summary, failures, panels: occlusionPanels(rows, view.colors) };
 }
 

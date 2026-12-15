@@ -92,6 +92,7 @@ import { LOUNGE_POSE, seatPoseFailures, WORKSTATION_POSE } from './office3dLiveE
 import {
   bypassFailures,
   checkOcclusion,
+  differingPixels,
   type OcclusionCase,
   type OcclusionView,
 } from './office3dOcclusion.js';
@@ -613,10 +614,10 @@ async function loadOcclusionCheck(
     '--scene=occlusion_check3d',
   ]);
   const view = await waitForHook<OcclusionView>(page, OCCLUSION_HOOK, OCCLUSION_TIMEOUT_MS);
-  const cases = (await page.evaluate(
+  const cases = ((await page.evaluate(
     (hook) => (globalThis as unknown as PageGlobals)[hook],
     OCCLUSION_CASES_HOOK,
-  )) as OcclusionCase[];
+  )) ?? []) as OcclusionCase[];
   await page.close();
   return { view, cases, consoleProblems };
 }
@@ -645,11 +646,7 @@ async function runOcclusion(
 function repeatedOfficeFailures(first: Buffer, others: Buffer[]): string[] {
   const a = PNG.sync.read(first);
   return others.flatMap((other, index) => {
-    const b = PNG.sync.read(other);
-    let differing = 0;
-    for (let i = 0; i < a.data.length; i += 4) {
-      if ([0, 1, 2].some((k) => a.data[i + k] !== b.data[i + k])) differing++;
-    }
+    const differing = differingPixels(a, PNG.sync.read(other));
     return differing > 0
       ? [`office3d: ${differing} pixels of the empty office differ on load ${index + 2}`]
       : [];
