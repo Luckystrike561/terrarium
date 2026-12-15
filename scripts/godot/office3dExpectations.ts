@@ -2,14 +2,15 @@
  * What `npm run godot:office3d` holds the 3D scenes to, worked out from the
  * same sources the 2D clients read: the office's furniture against the
  * bundled default layout and the office manifest, its seats against the
- * current client's own `layoutToSeats`, its framing against the frame, the
- * scale check's measurements against the office's ergonomic scale, and the
- * catalogue against every item of the manifest.
+ * current client's own `layoutToSeats` and CTO's office, its framing against
+ * the frame, the scale check's measurements against the office's ergonomic
+ * scale, and the catalogue against every item of the manifest.
  */
 import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
 import { layoutToSeats } from '../../webview-ui/src/office/layout/layoutSerializer.js';
 import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
 import { Direction } from '../../webview-ui/src/office/types.js';
+import { SeatRules } from './liveExpectations.js';
 
 /** A placed item as a room's marker carries it (`OfficeRoom3D.placements`). */
 export interface Placement3D {
@@ -30,15 +31,19 @@ export interface Seat3D {
   col: number;
   row: number;
   facing: string;
-  /** `desk` or `lap`: where the sitter's keyboard is. */
+  /** `desk` or `lounge`: a keyboard before it, or nothing to type on. */
   pose: string;
-  /** The clip the sitter plays. */
-  clip: string;
+  /** The uid of the PC its sitter types on, "" for a laptop or for nothing. */
+  keyboard: string;
+  area: string;
+  /** In the CTO's office: never given to an agent. */
+  reserved: boolean;
+  /** The tile it is sat down on from, null when the door reaches none. */
+  approach: [number, number] | null;
   /** Height of the sitter's root: the floor under the seat, or a rug's top. */
   rootHeight: number;
   yawDeg: number;
-  seated: boolean;
-  /** Whether a laptop was placed for the sitter, which types on a PC otherwise. */
+  /** Whether a laptop was placed for the sitter. */
   laptop: boolean;
 }
 
@@ -53,14 +58,21 @@ export interface FrameBounds {
 export interface OfficeScene3D {
   placements: PlacedModel3D[];
   seats: Seat3D[];
-  sitters: number;
+  /** The wall tile the entrance door stands on and the floor tile before it. */
+  door: { wall: [number, number]; entry: [number, number] };
+  /** Where agents past the seat count stand, nearest the door first. */
+  standing: Array<[number, number]>;
   libraryItems: string[];
   /** Item id to the height of its seat surface, in metres, as the library's models carry it. */
   librarySeatHeights: Record<string, number>;
+  /** Item id to how far its seat stands drawn up toward what it faces, in metres. */
+  librarySeatPulls: Record<string, number>;
   modelLoadMs: Record<string, number>;
+  /** Every triangle the empty office draws. */
   triangles: number;
   /** Triangles of one character: every worker draws the same mesh. */
   characterTriangles: number;
+  farCharacterTriangles: number;
   frameBounds: FrameBounds;
 }
 
@@ -91,8 +103,6 @@ export const SCALE_RANGES: Record<ScaleMeasure, [min: number, max: number]> = {
   seatM: [0.42, 0.48],
   monitorTopM: [1.3, 1.5],
 };
-/** The typing clip of each seated pose, as Blender keyed them. */
-export const POSE_CLIPS: Record<string, string> = { desk: 'type', lap: 'type_lap' };
 /** A sitter's root is on the floor or on a rug at most this high. */
 const MAX_ROOT_HEIGHT_M = 0.02;
 /** Rounding the meshes' float positions carry past their millimetre. */
@@ -167,7 +177,9 @@ export function placementFailures(
 }
 
 /** The current client's seats exactly, each on an item the library gives a
- * seat height, turned to its facing, with a sitter on its seat point. */
+ * seat height, turned to its facing, its sitter's root on the floor or a
+ * rug, reserved exactly when the current client keeps it for the CTO, and
+ * approached from a tile the door reaches unless reserved. */
 export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string[] {
   const failures: string[] = [];
   const key = (id: string, col: number, row: number, facing: string) =>
@@ -182,17 +194,13 @@ export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string
   const extra = [...actual].filter((seat) => !expected.has(seat));
   if (missing.length > 0) failures.push(`seats the office lacks: ${missing.join(' ')}`);
   if (extra.length > 0) failures.push(`seats the current client lacks: ${extra.join(' ')}`);
-  const empty = scene.seats.filter((seat) => !seat.seated).map((seat) => seat.id);
-  if (empty.length > 0) failures.push(`seats with no sitter on them: ${empty.join(' ')}`);
-  if (scene.sitters !== scene.seats.length) {
-    failures.push(`${scene.sitters} sitters for ${scene.seats.length} seats`);
-  }
   const [min, max] = SCALE_RANGES.seatM;
   for (const [item, seatHeight] of Object.entries(scene.librarySeatHeights)) {
     if (seatHeight < min || seatHeight > max) {
       failures.push(`${item}'s seat at ${seatHeight} m, outside ${min} to ${max} m`);
     }
   }
+  const agentSeats = new Set(new SeatRules(layout).agentSeats().map((seat) => seat.uid));
   const itemOf = new Map(scene.placements.map((placement) => [placement.uid, placement.item]));
   for (const seat of scene.seats) {
     const item = itemOf.get(seat.id.split(':')[0]) ?? '';
@@ -203,23 +211,16 @@ export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string
     if (yawGapDeg(seat.yawDeg, facingYawDeg(seat.facing)) > YAW_TOLERANCE_DEG) {
       failures.push(`seat ${seat.id}: turned ${seat.yawDeg.toFixed(1)}°, facing ${seat.facing}`);
     }
-  }
-  return failures;
-}
-
-/** Every sitter typing in the clip of its pose, its root on the floor, a lap sitter on a laptop. */
-export function sitterFailures(scene: OfficeScene3D): string[] {
-  const failures: string[] = [];
-  for (const seat of scene.seats) {
-    const clip = POSE_CLIPS[seat.pose];
-    if (clip === undefined) failures.push(`${seat.id}: no seated pose ${seat.pose}`);
-    else if (seat.clip !== clip)
-      failures.push(`${seat.id}: plays ${seat.clip}, its ${seat.pose} pose types in ${clip}`);
-    if (seat.pose === 'lap' && !seat.laptop)
-      failures.push(`${seat.id}: types on its lap with no laptop`);
     if (seat.rootHeight < -MEASURE_TOLERANCE_M || seat.rootHeight > MAX_ROOT_HEIGHT_M) {
-      failures.push(`${seat.id}: root ${seat.rootHeight.toFixed(3)} m above the floor`);
+      failures.push(`seat ${seat.id}: root ${seat.rootHeight.toFixed(3)} m above the floor`);
     }
+    if (seat.reserved === agentSeats.has(seat.id)) {
+      failures.push(
+        `seat ${seat.id}: ${seat.reserved ? 'reserved, but the current client gives it to agents' : 'given to agents, but the current client keeps it for the CTO'}`,
+      );
+    }
+    if (!seat.reserved && seat.approach === null)
+      failures.push(`seat ${seat.id}: the door reaches no tile beside it`);
   }
   return failures;
 }

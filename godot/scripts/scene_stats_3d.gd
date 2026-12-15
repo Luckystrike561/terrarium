@@ -9,12 +9,19 @@ extends RefCounted
 static func triangles(root: Node) -> int:
 	var count := 0
 	for mesh_instance: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
-		var mesh := mesh_instance.mesh as ArrayMesh
-		if mesh == null or not mesh_instance.is_visible_in_tree():
-			continue
-		for surface in mesh.get_surface_count():
-			var indices := mesh.surface_get_array_index_len(surface)
-			count += (indices if indices > 0 else mesh.surface_get_array_len(surface)) / 3
+		if mesh_instance.is_visible_in_tree():
+			count += mesh_triangles(mesh_instance.mesh as ArrayMesh)
+	return count
+
+
+## Triangles of `mesh`, none for no mesh.
+static func mesh_triangles(mesh: ArrayMesh) -> int:
+	if mesh == null:
+		return 0
+	var count := 0
+	for surface in mesh.get_surface_count():
+		var indices := mesh.surface_get_array_index_len(surface)
+		count += (indices if indices > 0 else mesh.surface_get_array_len(surface)) / 3
 	return count
 
 

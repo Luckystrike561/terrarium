@@ -110,6 +110,16 @@ def turn_about_x(armature: bpy.types.Object, name: str, degrees: float) -> None:
     update(armature)
 
 
+def turn_about_x_then_z(armature: bpy.types.Object, name: str, pitch_deg: float, yaw_deg: float) -> None:
+    """Turns a bone as `turn_about_x` does, then about the armature's up axis
+    through its head: positive turns its tail toward the character's left."""
+    bone = armature.pose.bones[name]
+    rest = bone.bone.matrix_local.to_3x3()
+    turn = Matrix.Rotation(math.radians(yaw_deg), 3, "Z") @ Matrix.Rotation(math.radians(pitch_deg), 3, "X")
+    bone.matrix = Matrix.Translation(bone.head) @ (turn @ rest).to_4x4()
+    update(armature)
+
+
 def move(armature: bpy.types.Object, name: str, offset: Vector) -> None:
     """Moves a bone by `offset` in armature space from its rest place, unturned."""
     bone = armature.pose.bones[name]

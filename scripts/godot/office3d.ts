@@ -14,13 +14,19 @@
  * (TERRARIUM_GODOT_SCENE=office3d), on the LAN godot:check states its budget
  * for. Its first frame and every byte it fetched are measured against the
  * pixel client's numbers, it must place every item of the bundled default
- * layout at its cell, orientation and state, seat a worker on every one of
- * the current client's seats typing in the clip of its pose (at a PC or a
- * laptop on the table, or a laptop on the lap) with its root on the floor,
- * hold one model per manifest item and frame the whole room with a margin,
- * and its walker must walk and idle in all eight facings without its facing
- * ever turning faster than it turns. The fitted view is saved as
+ * layout at its cell, orientation and state, have every one of the current
+ * client's seats posed by what stands before it (a workstation only where a
+ * drawn-up chair faces a desk-height top with a keyboard on it), hold one
+ * model per manifest item and frame the whole room with a margin. Then its
+ * /ws runs through the check's proxy and the live agents are taken through
+ * `office3dLive.ts`. The office full of agents, one hovered, is saved as
  * docs/architecture/img/office3d.png.
+ *
+ * Frame time: in a browser of its own that draws as fast as it can, the
+ * office's frames are timed empty and with twenty agents seated at the
+ * fitted view, which may add at most a third to the empty office's median
+ * frame, and once more with the LOD off, every character drawn with its
+ * near body, which is what the LOD saves.
  *
  * Scale check and catalogue: the scale check's measured heights must fall in
  * the office's ergonomic ranges, and the catalogue must draw every item of
@@ -56,13 +62,24 @@ import {
   libraryFailures,
   type OfficeScene3D,
   placementFailures,
-  POSE_CLIPS,
   type ScaleCheck3D,
   scaleFailures,
   seatFailures,
-  sitterFailures,
 } from './office3dExpectations.js';
+import {
+  AGENTS_ON_SCREEN,
+  changeActivities,
+  checkOverlays,
+  emptyTheOffice,
+  fillTheOffice,
+  leaveAWorkstation,
+  type LiveRun,
+  measureFrames,
+  seatAgents,
+} from './office3dLive.js';
+import { LOUNGE_POSE, seatPoseFailures, WORKSTATION_POSE } from './office3dLiveExpectations.js';
 import { loadReferenceOffice } from './officeReference.js';
+import { TransportProxy } from './transportProxy.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DIST_ROOT = path.join(REPO_ROOT, 'dist');
@@ -80,6 +97,8 @@ const SCENE_HOOK = '__terrariumOffice3dScene';
 const SCALE_HOOK = '__terrariumScaleCheck3d';
 const CATALOGUE_HOOK = '__terrariumCatalogue3d';
 const READY_MARK = 'terrarium:office3d-ready';
+/** The server's snapshot of its agents, sent to a page that joins: agents the check sent before it would be replaced. */
+const SNAPSHOT_MESSAGE = 'existingAgents';
 /** The elevation the camera uses, and the diamond's edge slope it is often mistaken for. */
 const ELEVATIONS_DEG = [30, 26.565];
 const ZOOMS = [1, 3];
@@ -90,7 +109,16 @@ const BROWSER_VIEWPORT = {
   width: GODOT_FRAME.width * STRETCH,
   height: GODOT_FRAME.height * STRETCH,
 };
-const CHROMIUM_ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+/**
+ * A page whose launch arguments the check rewrites is fulfilled by
+ * Playwright, and Chromium's local network access checks then refuse its
+ * /ws to the server on 127.0.0.1.
+ */
+const CHROMIUM_ARGS = [
+  '--use-angle=swiftshader',
+  '--enable-unsafe-swiftshader',
+  '--disable-features=LocalNetworkAccessChecks',
+];
 /** The proof scene's clear colour and checker colours. */
 const PROOF_COLORS: ProofColors = {
   background: [20, 22, 28],
@@ -99,13 +127,12 @@ const PROOF_COLORS: ProofColors = {
 };
 const SERVER_START_TIMEOUT_MS = 15_000;
 const HOOK_TIMEOUT_MS = 30_000;
-/** How long the office runs before its screenshot, so the walker is under way. */
-const SCREENSHOT_DELAY_MS = 2600;
-/** Eight legs and eight one-second pauses, with room to spare. */
-const OCTAGON_TIMEOUT_MS = 60_000;
-const FACINGS = 8;
-/** The walker's TURN_DEG_PER_SEC, and rounding on top: a faster turn between two frames is a facing that popped. */
-const MAX_TURN_DEG_PER_SEC = 540 + 1;
+/** Draws every character with its near body at every zoom: the 3D office without its LOD. */
+const NO_LOD_ARGUMENT = '--no-lod';
+/** Chromium drawing as fast as it can, so a frame's interval is what it cost rather than a multiple of the display's. */
+const UNCAPPED_ARGS = ['--disable-gpu-vsync', '--disable-frame-rate-limit'];
+/** The frame budget: how much twenty seated agents may add to the empty office's median frame. */
+const MAX_AGENTS_FRAME_SHARE = 1 / 3;
 /** The least the room may leave between itself and each edge of the frame. */
 const FRAME_MARGIN_PX = 4;
 /** The driver warning a canvas capture can trigger: this script's own readback, not the page. */
@@ -136,11 +163,6 @@ interface OfficeView {
   zoom: number;
   originX: number;
   originY: number;
-  walkerX: number;
-  walkerY: number;
-  facingsWalked: number;
-  facingsIdled: number;
-  maxTurnDegPerSec: number;
 }
 
 interface OpenedExport {
@@ -184,15 +206,22 @@ async function startServer(port: number, home: string): Promise<ChildProcess> {
   );
 }
 
+interface OpenOptions {
+  /** On godot:check's LAN. */
+  throttled?: boolean;
+  /** Runs on the page before it navigates, as routing its /ws must. */
+  prepare?: (page: Page) => Promise<void>;
+}
+
 /**
  * Opens the export, its launch arguments replaced by `launchArguments` when
- * given, on godot:check's LAN when `throttled`.
+ * given.
  */
 async function openExport(
   browser: Browser,
   url: string,
   launchArguments: string[] | null,
-  throttled = false,
+  { throttled = false, prepare }: OpenOptions = {},
 ): Promise<OpenedExport> {
   const page = await browser.newPage({ viewport: BROWSER_VIEWPORT });
   const consoleProblems: string[] = [];
@@ -227,6 +256,7 @@ async function openExport(
       await route.fulfill({ response, body });
     });
   }
+  await prepare?.(page);
   await page.goto(url);
   const payloadBytes = async () => {
     let total = 0;
@@ -348,7 +378,11 @@ async function runOffice(
   url: string,
   manifest: OfficeManifest,
 ): Promise<{ summary: object; failures: string[] }> {
-  const { page, consoleProblems, payloadBytes } = await openExport(browser, url, null, true);
+  const proxy = new TransportProxy();
+  const { page, consoleProblems, payloadBytes } = await openExport(browser, url, null, {
+    throttled: true,
+    prepare: (opened) => proxy.attach(opened),
+  });
   const readyMs = await page
     .waitForFunction((mark) => performance.getEntriesByName(mark)[0]?.startTime, READY_MARK, {
       timeout: HOOK_TIMEOUT_MS,
@@ -357,47 +391,47 @@ async function runOffice(
   const payload = await payloadBytes();
   const scene = await waitForHook<OfficeScene3D>(page, SCENE_HOOK);
   const fitted = await waitForHook<OfficeView>(page, OFFICE_HOOK);
-  await page.waitForTimeout(SCREENSHOT_DELAY_MS);
-  const { frame, blurredPixels, png } = await captureFrame(page);
-  fs.writeFileSync(OFFICE_IMAGE, png);
-  await page.mouse.move((fitted.walkerX * STRETCH) | 0, (fitted.walkerY * STRETCH) | 0);
-  await page.mouse.wheel(0, -100);
-  await page.waitForTimeout(500);
-  const zoomed = await waitForHook<OfficeView>(page, OFFICE_HOOK);
-  const octagon = await page
-    .waitForFunction(
-      ({ hook, facings }) => {
-        const view = (globalThis as unknown as PageGlobals)[hook] as OfficeView | undefined;
-        return view && view.facingsWalked >= facings && view.facingsIdled >= facings ? view : null;
-      },
-      { hook: OFFICE_HOOK, facings: FACINGS },
-      { timeout: OCTAGON_TIMEOUT_MS },
-    )
-    .then((handle) => handle.jsonValue() as Promise<OfficeView>);
-  await page.close();
+  await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
   const { layout } = await loadReferenceOffice(DIST_ROOT, null);
+  const shotFailures: string[] = [];
+  const run: LiveRun = {
+    page,
+    proxy,
+    scene,
+    layout,
+    manifest,
+    frame: GODOT_FRAME,
+    stretch: STRETCH,
+    screenshot: async () => {
+      const { frame, blurredPixels, png } = await captureFrame(page);
+      fs.writeFileSync(OFFICE_IMAGE, png);
+      shotFailures.push(...frameFailures('office3d', frame, blurredPixels));
+    },
+  };
+  const seated = await seatAgents(run);
+  const live = [...seated.failures, ...(await changeActivities(run, seated.ids))];
+  const overflow = await fillTheOffice(run, seated.ids);
+  const leave = await leaveAWorkstation(run, overflow.ids);
+  live.push(...overflow.failures, ...leave.failures, ...(await checkOverlays(run)));
+  live.push(...(await emptyTheOffice(run, leave.ids)));
+  await page.close();
   const failures = [
     ...consoleProblems.map((problem) => `office3d: console ${problem}`),
-    ...frameFailures('office3d', frame, blurredPixels),
+    ...shotFailures,
     ...placementFailures(scene.placements, layout, manifest).map((f) => `office3d: ${f}`),
     ...seatFailures(scene, layout).map((f) => `office3d: ${f}`),
-    ...sitterFailures(scene).map((f) => `office3d: ${f}`),
+    ...seatPoseFailures(scene, layout, manifest).map((f) => `office3d: ${f}`),
     ...libraryFailures(scene.libraryItems, manifest).map((f) => `office3d: ${f}`),
     ...framingFailures('office3d', scene.frameBounds, GODOT_FRAME, FRAME_MARGIN_PX),
+    ...live.map((f) => `office3d: ${f}`),
   ];
-  if (zoomed.zoom !== fitted.zoom + 1)
-    failures.push(`office3d: the wheel zoomed ${fitted.zoom} to ${zoomed.zoom}`);
-  if (octagon.maxTurnDegPerSec > MAX_TURN_DEG_PER_SEC) {
-    failures.push(
-      `office3d: the walker turned at ${Math.round(octagon.maxTurnDegPerSec)}°/s, a pop past the ${MAX_TURN_DEG_PER_SEC}°/s it turns at`,
-    );
-  }
   if (readyMs >= MAX_FIRST_FRAME_MS)
     failures.push(
       `office3d: first frame at ${Math.round(readyMs)} ms, budget ${MAX_FIRST_FRAME_MS} ms`,
     );
   if (payload >= MAX_PAYLOAD_BYTES)
     failures.push(`office3d: payload ${payload} bytes, budget ${MAX_PAYLOAD_BYTES}`);
+  const agentSeats = scene.seats.filter((seat) => !seat.reserved && seat.approach !== null);
   return {
     summary: {
       firstFrameMs: Math.round(readyMs),
@@ -408,23 +442,73 @@ async function runOffice(
       placements: scene.placements.length,
       distinctItems: new Set(scene.placements.map((placement) => placement.item)).size,
       seats: scene.seats.length,
-      seated: scene.seats.filter((seat) => seat.seated).length,
-      poses: Object.fromEntries(
-        Object.keys(POSE_CLIPS).map((pose) => [
+      agentSeats: Object.fromEntries(
+        [WORKSTATION_POSE, LOUNGE_POSE].map((pose) => [
           pose,
-          scene.seats.filter((seat) => seat.pose === pose).length,
+          agentSeats.filter((seat) => seat.pose === pose).length,
         ]),
       ),
+      reservedSeats: scene.seats.filter((seat) => seat.reserved).map((seat) => seat.id),
       laptops: scene.seats.filter((seat) => seat.laptop).length,
+      door: scene.door,
+      standingSpots: scene.standing.length,
       triangles: scene.triangles,
-      characterTriangles: scene.characterTriangles,
+      characterTriangles: { near: scene.characterTriangles, far: scene.farCharacterTriangles },
+      [`trianglesWithAgents${AGENTS_ON_SCREEN}`]: seated.triangles,
       modelLoadMs: scene.modelLoadMs,
-      facingsWalked: octagon.facingsWalked,
-      facingsIdled: octagon.facingsIdled,
-      maxTurnDegPerSec: Math.round(octagon.maxTurnDegPerSec),
     },
     failures,
   };
+}
+
+/**
+ * The frame time over the empty office and with AGENTS_ON_SCREEN agents
+ * seated, at the fitted zoom, in a browser of its own that draws as fast as
+ * it can: with the LOD, held to the frame budget, or with `launchArguments`
+ * turning it off, reported only.
+ */
+async function runFrameTime(
+  url: string,
+  manifest: OfficeManifest,
+  label: string,
+  launchArguments: string[] | null,
+): Promise<{ summary: object; failures: string[] }> {
+  const browser = await chromium.launch({ args: [...CHROMIUM_ARGS, ...UNCAPPED_ARGS] });
+  try {
+    const proxy = new TransportProxy();
+    const { page, consoleProblems } = await openExport(browser, url, launchArguments, {
+      prepare: (opened) => proxy.attach(opened),
+    });
+    const scene = await waitForHook<OfficeScene3D>(page, SCENE_HOOK);
+    await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
+    const { layout } = await loadReferenceOffice(DIST_ROOT, null);
+    const run: LiveRun = {
+      page,
+      proxy,
+      scene,
+      layout,
+      manifest,
+      frame: GODOT_FRAME,
+      stretch: STRETCH,
+      screenshot: async () => {},
+    };
+    const empty = await measureFrames(page);
+    const seated = await seatAgents(run);
+    const withAgents = await measureFrames(page);
+    const failures = [...consoleProblems, ...seated.failures];
+    const budgetMs = empty.medianMs * (1 + MAX_AGENTS_FRAME_SHARE);
+    if (launchArguments === null && withAgents.medianMs > budgetMs) {
+      failures.push(
+        `${AGENTS_ON_SCREEN} agents take the median frame to ${withAgents.medianMs} ms, over ${budgetMs.toFixed(1)} ms, a third over the empty office's ${empty.medianMs} ms`,
+      );
+    }
+    return {
+      summary: { empty, [`agents${AGENTS_ON_SCREEN}`]: withAgents, triangles: seated.triangles },
+      failures: failures.map((failure) => `${label}: ${failure}`),
+    };
+  } finally {
+    await browser.close();
+  }
 }
 
 async function runScaleCheck(
@@ -494,6 +578,12 @@ async function main(): Promise<void> {
     fs.mkdirSync(IMAGE_DIR, { recursive: true });
     const proof = await runProof(browser, url);
     const office = await runOffice(browser, url, manifest);
+    const frameTime = await runFrameTime(url, manifest, 'frame time', null);
+    const frameTimeWithoutLod = await runFrameTime(url, manifest, 'frame time without LOD', [
+      '--',
+      '--scene=office3d',
+      NO_LOD_ARGUMENT,
+    ]);
     const scale = await runScaleCheck(browser, url);
     const catalogue = await runCatalogue(browser, url, manifest);
     console.log(
@@ -501,6 +591,7 @@ async function main(): Promise<void> {
         {
           proof: proof.results,
           office3d: office.summary,
+          frameTimeMs: { lod: frameTime.summary, withoutLod: frameTimeWithoutLod.summary },
           scale: scale.summary,
           catalogue: catalogue.summary,
         },
@@ -515,6 +606,8 @@ async function main(): Promise<void> {
     const failures = [
       ...proof.failures,
       ...office.failures,
+      ...frameTime.failures,
+      ...frameTimeWithoutLod.failures,
       ...scale.failures,
       ...catalogue.failures,
     ];

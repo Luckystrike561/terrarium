@@ -2,18 +2,29 @@ class_name Character3D
 extends Node3D
 
 ## One character of the 3D office: the rigged direction B figure, standing,
-## walking or seated typing. Walking, it goes from tile centre to tile
-## centre, one step to any of the eight neighbouring tiles at a time, turned
-## toward each step. The facing turns at TURN_DEG_PER_SEC instead of
-## snapping, and the clips cross-fade over BLEND_SEC with the clip under way
-## left where it is, so a new facing never makes the model pop. The tile is
-## the last one reached.
+## walking, sitting down, seated or standing up. Walking, it goes from tile
+## centre to tile centre, one step to any of the eight neighbouring tiles at
+## a time, turned toward each step. Sitting down, its root slides from where
+## it stands onto the seat's root while the clip cross-fades into the seated
+## one, and standing up does the reverse, so it never jumps. The facing
+## turns at TURN_DEG_PER_SEC instead of snapping, and the clips cross-fade
+## over BLEND_SEC with the clip under way left where it is, so a new facing
+## never makes the model pop. The tile is the last one reached. It can fade
+## in and out, as it comes in at the door and leaves through it.
 ##
-## Every character draws the same mesh: an outfit recolours the materials
-## of the figure's shirt, hair and skin on this character only, which costs
-## no geometry.
+## Characters in one outfit share its meshes, every part of the figure in
+## one surface, so an outfit costs no geometry and a character one draw. The
+## figure has two bodies on its one skeleton: the near one as modelled, and
+## a far one with a quarter of its triangles for the game camera's zoom 1,
+## where the near one's chamfers and round joints are under a pixel.
 
 signal arrived
+signal seated
+signal stood
+signal faded
+
+enum Posture { STANDING, WALKING, SITTING_DOWN, SEATED, STANDING_UP }
+enum Detail { NEAR, FAR }
 
 const WALK := "walk"
 const IDLE := "idle"
@@ -24,29 +35,69 @@ const IDLE := "idle"
 const WALK_UNITS_KEY := "walk_units_per_cycle"
 const WALK_CYCLE_KEY := "walk_cycle_s"
 const OUTFITS_KEY := "outfits"
+const HEAD_BONE := "head"
+## Blender names the far body after the near one, with this added.
+const FAR_BODY_SUFFIX := "_far"
 const TURN_DEG_PER_SEC := 540.0
 const BLEND_SEC := 0.2
+## How long sitting down and standing up take.
+const SIT_SEC := 0.6
+## How long fading in or out at the door takes.
+const FADE_SEC := 0.4
 
 var tile: Vector2i
+var posture := Posture.STANDING
+## Every tile it reached, oldest first.
+var trail: Array[Vector2i] = []
+## Which body it is drawn with.
+var detail := Detail.NEAR:
+	set(value):
+		detail = value
+		_near_body.visible = value == Detail.NEAR
+		_far_body.visible = value == Detail.FAR
 var _route: Array[Vector2i] = []
 var _player: AnimationPlayer
 var _body: Node3D
+var _near_body: MeshInstance3D
+var _far_body: MeshInstance3D
+var _skeleton: Skeleton3D
+var _head_bone := -1
+## From the head bone's origin up to the top of the hair, standing.
+var _head_top_rise := 0.0
 var _facing_rad := 0.0
 var _walk_units_per_sec := 1.0
+## How far into a looping clip this character starts it, so a room of them does not move in step.
+var _phase_sec := 0.0
+var _move_from := Vector3.ZERO
+var _move_to := Vector3.ZERO
+var _move_elapsed_sec := 0.0
+var _stand_tile := Vector2i.ZERO
+var _opacity := 1.0
+var _opacity_target := 1.0
+## Body → this character's translucent copy of its outfit's material, made the first time it fades.
+var _translucent: Dictionary[MeshInstance3D, StandardMaterial3D] = {}
 
 
-## Standing on the centre of `start`, facing +row.
-func _init(model: Node3D, start: Vector2i) -> void:
+## Standing on the centre of `start`, facing +row, starting its looping clips `phase_sec` in.
+func _init(model: Node3D, start: Vector2i, phase_sec := 0.0) -> void:
 	_body = model
 	add_child(model)
+	_phase_sec = phase_sec
 	var extras := extras_of(model)
 	_walk_units_per_sec = float(extras.get(WALK_UNITS_KEY, 1.0)) / float(extras.get(WALK_CYCLE_KEY, 1.0))
 	_player = model.find_children("*", "AnimationPlayer", true, false)[0]
 	for clip in _player.get_animation_list():
 		_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	var bodies := bodies_of(model)
+	_near_body = bodies[Detail.NEAR]
+	_far_body = bodies[Detail.FAR]
+	detail = Detail.NEAR
+	_skeleton = model.find_children("*", "Skeleton3D", true, false)[0]
+	_head_bone = _skeleton.find_bone(HEAD_BONE)
+	_head_top_rise = _near_body.get_aabb().end.y - _skeleton.get_bone_global_rest(_head_bone).origin.y
 	tile = start
 	position = tile_centre(start)
-	_player.play(IDLE)
+	play(IDLE, 0.0)
 
 
 ## The figure's glTF extras: its armature's custom properties.
@@ -56,6 +107,14 @@ static func extras_of(model: Node) -> Dictionary:
 		if extras.has(OUTFITS_KEY):
 			return extras
 	return {}
+
+
+## The figure's near and far bodies.
+static func bodies_of(model: Node3D) -> Dictionary[Detail, MeshInstance3D]:
+	var bodies: Dictionary[Detail, MeshInstance3D] = {}
+	for body: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		bodies[Detail.FAR if body.name.ends_with(FAR_BODY_SUFFIX) else Detail.NEAR] = body
+	return bodies
 
 
 ## The floor point at a tile's centre.
@@ -68,89 +127,215 @@ static func facing_of(step: Vector2i) -> float:
 	return atan2(step.x, step.y)
 
 
+## Each outfit of the figure as a mesh per body, by detail, every part of
+## a body in one surface coloured in its vertices: the part's colour (the
+## outfit's for the shirt, hair and skin) times the occlusion baked there. A
+## character is then one draw rather than one per part, which twenty of them
+## on screen need: the light falls on them exactly as on the figure's own
+## materials.
+static func outfits_of(model: Node3D) -> Array[Dictionary]:
+	var bodies := bodies_of(model)
+	var outfits: Array = extras_of(model).get(OUTFITS_KEY, [])
+	var worn: Array = outfits[0] if not outfits.is_empty() else []
+	var dressed: Array[Dictionary] = []
+	for outfit: Array in (outfits if not outfits.is_empty() else [[]]):
+		var colors := {}
+		for part in outfit.size():
+			colors[worn[part]] = Color(outfit[part])
+		var meshes: Dictionary[Detail, ArrayMesh] = {}
+		for body_detail: Detail in bodies:
+			meshes[body_detail] = _merged(bodies[body_detail].mesh as ArrayMesh, colors)
+		dressed.append(meshes)
+	return dressed
+
+
+## `mesh`'s surfaces as one, each surface's colour, or its material's name's
+## colour in `colors`, multiplied into its vertex colours.
+static func _merged(mesh: ArrayMesh, colors: Dictionary) -> ArrayMesh:
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var shades := PackedColorArray()
+	var bones := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	var indices := PackedInt32Array()
+	for surface in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(surface)
+		var material := mesh.surface_get_material(surface) as StandardMaterial3D
+		var color: Color = colors.get(material.resource_name, material.albedo_color).srgb_to_linear()
+		var first := vertices.size()
+		vertices.append_array(arrays[Mesh.ARRAY_VERTEX])
+		normals.append_array(arrays[Mesh.ARRAY_NORMAL])
+		bones.append_array(arrays[Mesh.ARRAY_BONES])
+		weights.append_array(arrays[Mesh.ARRAY_WEIGHTS])
+		for occlusion: Color in arrays[Mesh.ARRAY_COLOR]:
+			shades.append(Color(occlusion.r * color.r, occlusion.g * color.g, occlusion.b * color.b).linear_to_srgb())
+		for index: int in arrays[Mesh.ARRAY_INDEX]:
+			indices.append(first + index)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = shades
+	arrays[Mesh.ARRAY_BONES] = bones
+	arrays[Mesh.ARRAY_WEIGHTS] = weights
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var merged := ArrayMesh.new()
+	merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+	merged.surface_set_material(0, _vertex_coloured())
+	return merged
+
+
+## GltfModel's flat Lambert material with the colour all in the vertices,
+## kept in sRGB there so the dark parts keep their shades in 8 bits.
+static func _vertex_coloured() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
+	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	material.metallic = 0.0
+	material.roughness = 1.0
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	return material
+
+
 ## The way the body faces now, mid-turn included.
 func facing_yaw() -> float:
 	return _body.rotation.y
 
 
-## The materials of each of the figure's outfits: for every outfit, the
-## figure's shirt, hair and skin materials, by name, recoloured into it.
-static func outfits_of(model: Node3D) -> Array[Dictionary]:
-	var outfits: Array = extras_of(model).get(OUTFITS_KEY, [])
-	var named := {}
-	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
-		for surface in mesh.mesh.get_surface_count():
-			var material := mesh.mesh.surface_get_material(surface) as StandardMaterial3D
-			if material != null:
-				named[material.resource_name] = material
-	var dressed: Array[Dictionary] = []
-	if outfits.is_empty():
-		return dressed
-	var worn: Array = outfits[0]
-	for outfit: Array in outfits:
-		var materials := {}
-		for part in worn.size():
-			var original: StandardMaterial3D = named.get(worn[part])
-			if original == null:
-				continue
-			var recoloured := original.duplicate() as StandardMaterial3D
-			recoloured.albedo_color = Color(outfit[part])
-			materials[worn[part]] = recoloured
-		dressed.append(materials)
-	return dressed
+## The top of the hair in world space, wherever the clip has put the head.
+func head_top() -> Vector3:
+	var head := _skeleton.global_transform * _skeleton.get_bone_global_pose(_head_bone).origin
+	return head + Vector3.UP * _head_top_rise
 
 
-## Dresses the character in an outfit from `outfits_of`: each named material replaced on this character only.
+## Dresses the character in an outfit from `outfits_of`.
 func dress(outfit: Dictionary) -> void:
-	for mesh: MeshInstance3D in _body.find_children("*", "MeshInstance3D", true, false):
-		for surface in mesh.mesh.get_surface_count():
-			var material := mesh.mesh.surface_get_material(surface)
-			if material != null and outfit.has(material.resource_name):
-				mesh.set_surface_override_material(surface, outfit[material.resource_name])
+	_near_body.mesh = outfit[Detail.NEAR]
+	_far_body.mesh = outfit[Detail.FAR]
+	_translucent.clear()
+	_apply_opacity()
 
 
-## Seats the character for good: its root on the seat's root on the floor,
-## facing the seat's way, playing `clip` from `time_sec`. A seated character
-## never turns or walks again.
-func sit(seat: Transform3D, clip: String, time_sec: float) -> void:
-	_route.clear()
-	position = seat.origin
-	_facing_rad = seat.basis.get_euler().y
-	_body.rotation.y = _facing_rad
-	_player.play(clip)
-	_player.seek(time_sec, true)
-	set_process(false)
-
-
-## Stops the clip where it is, so a capture is the same on every run.
-func freeze() -> void:
-	_player.pause()
-
-
-## Walks a route of tiles, each next to the one before, the first next to `tile`.
-func walk(route: Array[Vector2i]) -> void:
-	var previous := tile
-	for next in route:
-		assert(next != previous and (next - previous).abs().x <= 1 and (next - previous).abs().y <= 1, "a route steps to a neighbouring tile")
-		previous = next
-	_route = route.duplicate()
-	if not _route.is_empty():
-		_facing_rad = facing_of(_route[0] - tile)
-		_player.play(WALK, BLEND_SEC)
-
-
-func is_walking() -> bool:
-	return not _route.is_empty()
+## Plays `clip`, cross-faded over `blend_sec` from the one under way, unless
+## it is already playing. Without a blend the skeleton takes the clip's pose at once.
+func play(clip: String, blend_sec := BLEND_SEC) -> void:
+	if _player.current_animation == clip:
+		return
+	_player.play(clip, blend_sec)
+	_player.seek(fmod(_phase_sec, _player.get_animation(clip).length), is_zero_approx(blend_sec))
 
 
 func current_clip() -> String:
 	return _player.current_animation
 
 
+## Puts the character on its seat at once: its root on the seat's root, facing the seat's way, playing `clip`.
+func seat_at(seat: Transform3D, clip: String) -> void:
+	_route.clear()
+	position = seat.origin
+	_facing_rad = seat.basis.get_euler().y
+	_body.rotation.y = _facing_rad
+	posture = Posture.SEATED
+	play(clip, 0.0)
+
+
+## Sits down from where it stands onto `seat`, playing `clip` once seated, then emits `seated`.
+func sit_down(seat: Transform3D, clip: String) -> void:
+	_route.clear()
+	_slide(seat.origin)
+	_facing_rad = seat.basis.get_euler().y
+	posture = Posture.SITTING_DOWN
+	play(clip, SIT_SEC)
+
+
+## Stands up from its seat onto the centre of `to`, then emits `stood`.
+func stand_up(to: Vector2i) -> void:
+	_slide(tile_centre(to))
+	_stand_tile = to
+	posture = Posture.STANDING_UP
+	play(IDLE, SIT_SEC)
+
+
+## Walks a route of tiles, each next to the one before, the first next to `tile`, then emits `arrived`.
+func walk(route: Array[Vector2i]) -> void:
+	var previous := tile
+	for next in route:
+		assert(next != previous and (next - previous).abs().x <= 1 and (next - previous).abs().y <= 1, "a route steps to a neighbouring tile")
+		previous = next
+	_route = route.duplicate()
+	if _route.is_empty():
+		posture = Posture.STANDING
+		arrived.emit.call_deferred()
+		return
+	posture = Posture.WALKING
+	_facing_rad = facing_of(_route[0] - tile)
+	play(WALK)
+
+
+## Stands where it is, facing `yaw`.
+func face(yaw: float) -> void:
+	_facing_rad = yaw
+
+
+func is_walking() -> bool:
+	return posture == Posture.WALKING
+
+
+## Fades from invisible to whole, then emits `faded`.
+func fade_in() -> void:
+	_opacity = 0.0
+	_opacity_target = 1.0
+	_apply_opacity()
+
+
+## Fades from whole to invisible, then emits `faded`.
+func fade_out() -> void:
+	_opacity_target = 0.0
+
+
+## Holds the clip at the time it started from, any cross-fade ended, so a capture is the same on every run.
+func freeze() -> void:
+	var clip := _player.current_animation
+	_player.stop()
+	_player.play(clip, 0.0)
+	_player.seek(fmod(_phase_sec, _player.current_animation_length), true)
+	_player.pause()
+	set_process(false)
+
+
 func _process(delta: float) -> void:
-	if is_walking():
-		_step(delta * _walk_units_per_sec)
+	match posture:
+		Posture.WALKING:
+			_step(delta * _walk_units_per_sec)
+		Posture.SITTING_DOWN, Posture.STANDING_UP:
+			_settle(delta)
 	_body.rotation.y = rotate_toward(_body.rotation.y, _facing_rad, deg_to_rad(TURN_DEG_PER_SEC) * delta)
+	if _opacity != _opacity_target:
+		_opacity = move_toward(_opacity, _opacity_target, delta / FADE_SEC)
+		_apply_opacity()
+		if _opacity == _opacity_target:
+			faded.emit()
+
+
+func _slide(to: Vector3) -> void:
+	_move_from = position
+	_move_to = to
+	_move_elapsed_sec = 0.0
+
+
+func _settle(delta: float) -> void:
+	_move_elapsed_sec = minf(_move_elapsed_sec + delta, SIT_SEC)
+	position = _move_from.lerp(_move_to, smoothstep(0.0, SIT_SEC, _move_elapsed_sec))
+	if _move_elapsed_sec < SIT_SEC:
+		return
+	if posture == Posture.SITTING_DOWN:
+		posture = Posture.SEATED
+		seated.emit()
+	else:
+		posture = Posture.STANDING
+		tile = _stand_tile
+		stood.emit()
 
 
 func _step(distance: float) -> void:
@@ -165,7 +350,23 @@ func _step(distance: float) -> void:
 		position = target
 		distance -= left
 		tile = next
+		trail.append(next)
 		_route.pop_front()
-	if not is_walking():
-		_player.play(IDLE, BLEND_SEC)
-		arrived.emit()
+		if _route.is_empty():
+			posture = Posture.STANDING
+			play(IDLE)
+			arrived.emit()
+
+
+## Draws each body in its outfit's material, or, while fading, in a
+## translucent copy of it at `_opacity`.
+func _apply_opacity() -> void:
+	for body in [_near_body, _far_body]:
+		if _opacity >= 1.0:
+			body.set_surface_override_material(0, null)
+			continue
+		if not _translucent.has(body):
+			_translucent[body] = body.mesh.surface_get_material(0).duplicate() as StandardMaterial3D
+			_translucent[body].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_translucent[body].albedo_color.a = _opacity
+		body.set_surface_override_material(0, _translucent[body])

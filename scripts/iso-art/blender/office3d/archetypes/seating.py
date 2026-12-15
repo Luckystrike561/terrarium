@@ -6,7 +6,7 @@ wooden chair) stands SEAT_PULL toward the desk it faces, its seat's front
 edge SEAT_GAP short of the desk's: the seat rule puts the seat at its
 tile's centre, and a chair there would leave its sitter 0.37 m short of
 the keyboard. The sofa, the benches and the stool keep their seats on
-their tiles' centres, where their sitters type on a laptop on their lap."""
+their tiles' centres, where their sitters rest with nothing to type on."""
 
 import math
 

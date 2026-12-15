@@ -1,8 +1,9 @@
 """The B figure's `walk` and `idle` actions, keyed on every frame from
 periodic functions of the cycle's phase like the office worker's, scaled
 to the figure's own leg length so its stride and hip drop stay true at any
-head ratio. Its `type` action is solved against the keyboard
-(`seated_pose`)."""
+head ratio, and `raise_hand`, the idle with the right arm raised and its
+hand swaying. Its seated actions are solved against the keyboard
+(`seated_pose`) and the thighs (`seated_rest`)."""
 
 import math
 from collections.abc import Callable
@@ -25,6 +26,14 @@ WALK_LEAN_DEG = 3.0
 WALK_TWIST_DEG = 5.0
 IDLE_BREATH_M = 0.008
 IDLE_NOD_DEG = 1.5
+RAISE_CYCLE_SECONDS = 1.2
+RAISED_SIDE = "R"
+RAISE_SWING_DEG = 165.0
+"""The raised arm swings forward and up this far from hanging: over the head, a little in front."""
+RAISE_OUT_DEG = 14.0
+RAISE_WAVE_DEG = 10.0
+"""The raised arm sways out and back in this far either way."""
+RAISE_ELBOW_DEG = 12.0
 
 X_AXIS = Vector((1, 0, 0))
 Y_AXIS = Vector((0, 1, 0))
@@ -49,6 +58,16 @@ def bake_walk_and_idle(armature: bpy.types.Object, body: Proportions) -> list[bp
     armature.animation_data.action = None
     reset_pose(armature)
     return actions
+
+
+def bake_raised_hand(armature: bpy.types.Object) -> bpy.types.Action:
+    """`raise_hand`: the idle breathing with the right arm raised, swaying out and in."""
+    bpy.context.scene.render.fps = FRAMES_PER_SECOND
+    armature.animation_data_create()
+    action = _bake(armature, "raise_hand", RAISE_CYCLE_SECONDS, _raised_hand_pose)
+    armature.animation_data.action = None
+    reset_pose(armature)
+    return action
 
 
 def _walk_pose(phase: float, leg: float) -> Pose:
@@ -78,6 +97,14 @@ def _idle_pose(phase: float) -> Pose:
     for side, sign in SIDES.items():
         pose[f"upper_arm.{side}"] = (_out(sign, ARM_SPREAD_DEG + 2 * breath), Vector())
         pose[f"forearm.{side}"] = (_forward(6.0), Vector())
+    return pose
+
+
+def _raised_hand_pose(phase: float) -> Pose:
+    pose = _idle_pose(phase)
+    sign = SIDES[RAISED_SIDE]
+    pose[f"upper_arm.{RAISED_SIDE}"] = (_out(sign, RAISE_OUT_DEG + RAISE_WAVE_DEG * math.sin(phase)) @ _forward(RAISE_SWING_DEG), Vector())
+    pose[f"forearm.{RAISED_SIDE}"] = (_forward(RAISE_ELBOW_DEG), Vector())
     return pose
 
 

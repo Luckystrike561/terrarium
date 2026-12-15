@@ -1,12 +1,12 @@
-"""Who sits where in the office, how and on what they type: one sitter on
-every seat of the plan, its root on the floor (or the rug) under the seat
-point, pulled toward the desk a drawn-up chair faces (`ergonomics.SEAT_PULL`).
+"""Who sits where in the office and how: one sitter on every seat of the
+plan, its root on the floor (or the rug) under the seat point, pulled
+toward the desk a drawn-up chair faces (`ergonomics.SEAT_PULL`).
 
-A drawn-up chair facing a desk-height top that stands on the same floor
-types there (`desk`): on the PC on the tile it faces when that PC faces it,
-else on a LAPTOP placed for it. Every other seat (a sofa, a stool, a chair
-facing nothing of desk height) types on a LAP_LAPTOP resting on the
-sitter's thighs (`lap`)."""
+A drawn-up chair facing a desk-height top that stands on the same floor is
+a workstation (`desk`): its sitter types on the PC on the tile it faces
+when that PC faces it, else on a LAPTOP placed for it. Every other seat (a
+sofa, a stool, a chair facing nothing of desk height) is a lounge seat
+(`lounge`): nothing to type on, so its sitter rests and never types."""
 
 import math
 from dataclasses import dataclass
@@ -17,11 +17,13 @@ from .archetypes import ARCHETYPES, seat_pull_m
 from .archetypes.electronics import build_monitor
 from .ergonomics import DESK_TOP
 from .placements import DESK_CATEGORY, FACING_STEPS, ORIENTATION_FACINGS, OfficePlan, PlacedItem, Seat
-from .props import DESK_POSE, LAP_POSE, POSE_PROPS
+from .props import DESK_LAPTOP
 from .units import height_m
 
 HEIGHT_TOLERANCE = 1e-6
 OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
+DESK_POSE = "desk"
+LOUNGE_POSE = "lounge"
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,9 +33,13 @@ class Sitter:
     root: Vector
     """On the floor under the seat point, pulled toward the desk a drawn-up chair faces."""
     keyboard_uid: str | None
-    """The PC typed on, None when the sitter types on its prop."""
+    """The PC typed on, None when the sitter types on its laptop or has nothing to type on."""
     prop: str | None
-    """The laptop placed at the root for this sitter, None when a PC serves."""
+    """The laptop placed at the root for this sitter, None when a PC serves or nothing does."""
+
+    @property
+    def is_workstation(self) -> bool:
+        return self.pose == DESK_POSE
 
     @property
     def matrix(self) -> Matrix:
@@ -55,8 +61,8 @@ def _sitter(seat: Seat, seated_on: PlacedItem, items: list[PlacedItem]) -> Sitte
         monitor = _monitor_facing(faced, seat.facing, items)
         if monitor is not None:
             return Sitter(seat, DESK_POSE, root, monitor.uid, None)
-        return Sitter(seat, DESK_POSE, root, None, POSE_PROPS[DESK_POSE])
-    return Sitter(seat, LAP_POSE, root, None, POSE_PROPS[LAP_POSE])
+        return Sitter(seat, DESK_POSE, root, None, DESK_LAPTOP)
+    return Sitter(seat, LOUNGE_POSE, root, None, None)
 
 
 def _desk_at(tile: tuple[int, int], floor_z: float, items: list[PlacedItem]) -> bool:
