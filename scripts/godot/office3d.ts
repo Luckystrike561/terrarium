@@ -141,6 +141,7 @@ const SERVER_POLL_MS = 250;
 const SNAPSHOT_MESSAGE = 'existingAgents';
 /** The elevation the camera uses, and the diamond's edge slope it is often mistaken for. */
 const ELEVATIONS_DEG = [30, 26.565];
+/** Every zoom `OfficeCamera3D` offers: the proof fails on one it leaves out. */
 const ZOOMS = [1, 2, 3, 4];
 /** The Godot project's fixed frame, shown at twice its size so integer scaling fills the canvas. */
 const GODOT_FRAME = { width: 640, height: 360 };
@@ -438,6 +439,7 @@ async function runProof(
   const results: ProofResult[] = [];
   const failures: string[] = [];
   const rows: PNG[][] = [];
+  const unproved = new Set<number>();
   for (const elevationDeg of ELEVATIONS_DEG) {
     const row: PNG[] = [];
     for (const zoom of ZOOMS) {
@@ -449,6 +451,11 @@ async function runProof(
       ];
       const { page, consoleProblems } = await openExport(browser, url, launch);
       const view = await waitForHook<ProofView>(page, PROOF_HOOK);
+      for (let offered = view.zoomMin; offered <= view.zoomMax; offered++) {
+        if (!ZOOMS.includes(offered)) unproved.add(offered);
+      }
+      if (view.zoom !== zoom)
+        failures.push(`proof ${elevationDeg}° ${zoom}×: the camera drew zoom ${view.zoom}`);
       const { frame, blurredPixels } = await captureFrame(page);
       const mismatched = mismatchedPixels(frame, view, PROOF_COLORS);
       row.push(proofPanel(frame, view, mismatched));
@@ -476,6 +483,9 @@ async function runProof(
     rows.push(row);
   }
   fs.writeFileSync(PROOF_IMAGE, PNG.sync.write(panelGrid(rows)));
+  failures.push(
+    ...[...unproved].map((zoom) => `proof: the camera offers zoom ${zoom}, which is not proved`),
+  );
   return { results, failures };
 }
 
