@@ -1,6 +1,6 @@
 # Direction B
 
-Direction B is the clean cartoon office the operator chose: low-poly hard surface, pastel, flat matte colour, subtle chamfers, soft contact occlusion, a cutaway room read whole from the game camera. It is the art of the 3D office the web export draws (the `office3d` scene, [godot-3d.md](godot-3d.md)): every furniture item of the office manifest generated in B from its manifest entry, the bundled default layout assembled with a sitter on each of its 33 seats, hands on the keys and soles on the floor, proved at full-office scale. This page records the whole office, its items, its budget and its LOD rules, and before them the zone built to try B, the numbers that put a seated worker's hands on the keyboard, and the cast test. The M2 data layer (the office manifest, the default layout, the seat rule) is reused unchanged.
+Direction B is the clean cartoon office the operator chose: low-poly hard surface, pastel, flat matte colour, subtle chamfers, soft contact occlusion, a cutaway room read whole from the game camera. It is the art of the 3D office the web export draws (the `office3d` scene, [godot-3d.md](godot-3d.md)): every furniture item of the office manifest generated in B from its manifest entry, the bundled default layout assembled with every one of its 33 seats posed for what stands before it, hands on the keys or on the thighs and soles on the floor, proved at full-office scale, and the operator's live agents seated there. This page records the whole office, its items, its budget and its LOD rules, and before them the zone built to try B, the numbers that put a seated worker's hands on the keyboard, and the cast test. The M2 data layer (the office manifest, the default layout, the seat rule) is reused unchanged.
 
 ![The whole office at the game camera's fitted zoom 1, drawn at 1920 x 1080](../media/art-direction/style-b-office.png)
 
@@ -12,103 +12,117 @@ The web export draws the same office at the same density in a 1920 × 1080 page,
 
 The default layout (22 × 16 tiles, revision 3) places 92 items of 32 distinct manifest items and gives 33 seats. Every one of the manifest's 38 items is built (the catalogue scene shows the six the layout leaves out), each by its archetype from its own manifest entry: footprint, height through the height line, seat height, variants and their states, category. No item is placed by hand: the room's markers put each model where the layout puts it, so a changed manifest or layout is a new build of `build.py`, not an edit.
 
-The room is a diorama: the layout's two solid walls stand as thin mint walls with a lavender baseboard, cut away on the other two sides, with no ceiling, and the slab's warm-brown edge shows under the open sides. The layout's other wall tiles become full-height glass partitions in charcoal frames, every gap of floor in a partition's line an open doorway (the default layout's three are each two tiles wide, too wide for a door leaf). Each group of carpet tiles is a rug, a cream field in a teal border (the lounge and the CTO's office), and the teal accent's second home is the kitchen counter's front edge. The camera fits the room at zoom 1 with 29.6 px to spare on the left and right of the 640 × 360 frame and 12.6 and 13.1 px above and below, nothing cropped. The overlap check finds 0 overlapping parts among the walls, baseboards, partition frames, panes and rugs, so no partition crosses another or a wall. The walker's octagon of free floor still fits between the desks.
+The room is a diorama: the layout's two solid walls stand as thin mint walls with a lavender baseboard, cut away on the other two sides, with no ceiling, and the slab's warm-brown edge shows under the open sides. The layout's other wall tiles become full-height glass partitions in charcoal frames, every gap of floor in a partition's line an open doorway (the default layout's three are each two tiles wide, too wide for a door leaf). The entrance, where agents come in and leave, is a closed oak door in a charcoal casing on the left wall, the baseboard broken for it. Each group of carpet tiles is a rug, a cream field in a teal border (the lounge and the CTO's office), and the teal accent's second home is the kitchen counter's front edge. The camera fits the room at zoom 1 with 29.6 px to spare on the left and right of the 640 × 360 frame and 12.6 and 13.1 px above and below, nothing cropped. The overlap check finds 0 overlapping parts among the walls, baseboards, partition frames, panes and rugs, so no partition crosses another or a wall.
 
-Props, all built into the items or placed by rule: a sheet of paper and a mouse beside every PC's keyboard, paper on the coffee tables, three mugs of coffee, binders and books on the wall shelves, eleven potted plants, a planter and a hanging plant, the wall clock, the whiteboard, the kanban board, the wall screen's bar chart and the paintings, a laptop for each of the 20 sitters no PC serves, and the PC of each of the other 13 turned on, as the current client turns on what an agent at work faces.
+Props, all built into the items or placed by rule: a sheet of paper and a mouse beside every PC's keyboard, paper on the coffee tables, three mugs of coffee, binders and books on the wall shelves, eleven potted plants, a planter and a hanging plant, the wall clock, the whiteboard, the kanban board, the wall screen's bar chart and the paintings, and a laptop on the table of each of the 12 workstations no PC serves. Each PC shows the state its placement gives it, and turns on while an agent sits at it at work, as the current client turns on what an agent at work faces.
 
 ## Seated on every seat
 
-`sitters.py` gives every seat a sitter and decides where its keyboard is. A drawn-up chair (task, executive and wooden chairs, whose seats stand `SEAT_PULL` toward what they face) facing a desk-height top on the same floor types there, the `desk` pose: on the PC on the tile it faces when that PC faces it, else on a laptop placed in its own frame, its key field where a PC's keyboard would be and as high. Every other seat types on a laptop resting on its thighs, the `lap` pose: the sofas and the stools, whose seats keep their tiles' centres, and anything facing nothing of desk height (the kitchen counter's 0.956 m, the coffee tables' 0.508 m). The character carries one typing clip per pose, each solved by `seated_pose.py` against its keyboard exactly as the zone's.
+`sitters.py` decides each seat's pose and keyboard. A drawn-up chair (task, executive and wooden chairs, whose seats stand `SEAT_PULL` toward what they face) facing a desk-height top on the same floor is a **workstation**, the `desk` pose: its keyboard is the PC's on the tile it faces when that PC faces it, else a laptop placed on the table in its own frame, its key field where a PC's keyboard would be and as high. Every other seat is a **lounge** seat, with nothing to type on: the sofas and the stools, whose seats keep their tiles' centres, and anything facing nothing of desk height (the kitchen counter's 0.956 m, the coffee tables' 0.508 m). A workstation plays the keyboard clips, `type` and `read`, solved by `seated_pose.py` against its keyboard exactly as the zone's, and the rest clips, `sit` and `sit_raise_hand`, which `seated_rest.py` solves against the figure's own thighs on the same legs. A lounge seat plays only the rest clips, so no character ever types on a sofa or a stool, or at a desk without a keyboard.
 
-| Pose   | Seats | Where                                                                                             | Key tops | Lean, elbows, knees |
-| ------ | ----: | ------------------------------------------------------------------------------------------------- | -------: | ------------------- |
-| `desk` |    25 | 13 at a PC (12 desks and the CTO's), 12 at a laptop (meeting and café tables, the CTO's visitors) |  0.754 m | 6°, 107.4°, 100°    |
-| `lap`  |     8 | 6 on the sofas, 2 on the stools at the kitchen counter                                            |  0.633 m | 6°, 85.6°, 100°     |
+| Pose     | Seats | Where                                                                                             | Clips                                   | Key tops | Lean, elbows, knees                              |
+| -------- | ----: | ------------------------------------------------------------------------------------------------- | --------------------------------------- | -------: | ------------------------------------------------ |
+| `desk`   |    25 | 13 at a PC (12 desks and the CTO's), 12 at a laptop (meeting and café tables, the CTO's visitors) | `type`, `read`, `sit`, `sit_raise_hand` |  0.754 m | typing 6°, 107.4°, 100°, resting 0°, 93.9°, 100° |
+| `lounge` |     8 | 6 on the sofas (2 of them in the CTO's office), 2 on the stools at the kitchen counter            | `sit`, `sit_raise_hand`                 |     none | 0°, 93.9°, 100°                                  |
 
-The proof, `contact_proof.py`, runs in the `room` stage and stops the build when it fails. It appends the character from `sources/character.blend`, samples each typing clip on all 49 frames on the skinned mesh, moves the samples into every seat's frame, and reads each sitter's keyboard from the meshes the room places (the up-facing faces of the key field's colour on its PC or laptop: their highest point is the key tops, their extent the field):
+The lounge seats are `office-84` and `office-85` (the stools), `office-86`, `office-86:1`, `office-88` and `office-88:1` (the lounge's sofas) and `office-56` and `office-56:1` (the CTO's sofa, reserved like the rest of the CTO's office).
 
-| Measured at full-office scale, every sitter, both hands, all 49 frames | Desk (25) |  Lap (8) |
-| ---------------------------------------------------------------------- | --------: | -------: |
-| Lowest point of each hand above the key tops                           |  0.000 mm | 0.000 mm |
-| Middle of each hand's contact patch inside the key field               |       yes |      yes |
-| Lowest point of each sole above the floor under the seat               |  0.000 mm | 0.000 mm |
+The proof, `contact_proof.py`, runs in the `room` stage and stops the build when it fails. It appends the character from `sources/character.blend`, samples every seated clip on all its frames (49 for the 1.2 s clips, 97 for the 2.4 s ones) on the skinned mesh, moves the samples into the frame of every seat that plays the clip, and reads each workstation's keyboard from the meshes the room places (the up-facing faces of the key field's colour on its PC or laptop: their highest point is the key tops, their extent the field). 116 seat and clip pairs:
 
-Gaps are printed to the micrometre, and the build fails past 0.02 mm. The seven seats on a rug (the CTO's chair, its two visitors' and the four lounge sofa seats) stand with their furniture on the rug's top, 14 mm up, and their soles are measured against it. The laptop on the lap rests 0.058 mm above the thighs' highest point under its base, measured on the posed mesh, level: its far edge, over the knees, stands about 2 cm above them.
+| Measured at full-office scale, every seat, every clip it plays, every frame | Desk (25 seats, 4 clips) | Lounge (8 seats, 2 clips) |
+| --------------------------------------------------------------------------- | -----------------------: | ------------------------: |
+| Lowest point of each hand above the key tops, `type` and `read`             |                 0.000 mm |                         - |
+| Middle of each hand's contact patch inside the key field                    |                      yes |                         - |
+| Lowest point of each sole above the floor under the seat                    |                 0.000 mm |                  0.000 mm |
 
-The workers are one character mesh, 1 896 triangles on 16 bones with `idle`, `walk`, `type` and `type_lap`, copied for each of the 34 (33 sitters and the walker) and dressed in one of eight outfits, its shirt, hair and skin materials recoloured on that copy only: the office holds 1 896 unique character triangles and draws 64 464.
+Gaps are printed to the micrometre, and the build fails past 0.02 mm. The seven seats on a rug (the CTO's chair, its two visitors' and the four lounge sofa seats) stand with their furniture on the rug's top, 14 mm up, and their soles are measured against it. A resting hand's contact is the figure's own, the same on every seat, so the `character` stage measures it: the lowest point of each resting hand 0.0 mm above its thigh's top on every frame of `sit` and `sit_raise_hand`.
+
+The workers are one character mesh, 1 896 triangles on 16 bones with seven clips ([godot-3d.md](godot-3d.md#the-character)), one per live agent of the server's own floor, dressed in one of eight outfits, each outfit one mesh with its colours in the vertices: the office holds 1 896 unique character triangles and draws 1 896 per agent, 37 920 with twenty.
 
 ## Items
 
 Triangles of each model, every state part counted (a PC holds both its lit and its dark screen, 12 triangles each), and how many the default layout places.
 
-| Item                | Archetype            | Category    | Cells | Triangles | In the office | Drawn there |
-| ------------------- | -------------------- | ----------- | ----: | --------: | ------------: | ----------: |
-| `DESK`              | desk                 | desks       | 2 × 1 |       848 |             6 |       5 088 |
-| `SMALL_TABLE`       | round table          | desks       | 1 × 1 |       208 |             2 |         416 |
-| `MEETING_TABLE`     | table                | desks       | 3 × 2 |       556 |             1 |         556 |
-| `COFFEE_TABLE`      | table                | desks       | 2 × 1 |       244 |             2 |         488 |
-| `EXEC_DESK`         | executive desk       | desks       | 3 × 2 |     1 332 |             1 |       1 332 |
-| `PC`                | monitor and keyboard | electronics | 1 × 1 |       236 |            13 |       3 068 |
-| `CUSHIONED_CHAIR`   | task chair           | chairs      | 1 × 1 |       552 |            12 |       6 624 |
-| `WOODEN_CHAIR`      | wooden chair         | chairs      | 1 × 1 |       224 |            12 |       2 688 |
-| `SOFA`              | sofa                 | chairs      | 2 × 1 |       536 |             3 |       1 608 |
-| `CUSHIONED_BENCH`   | upholstered bench    | chairs      | 2 × 1 |       140 |             0 |           0 |
-| `WOODEN_BENCH`      | wooden bench         | chairs      | 2 × 1 |       156 |             0 |           0 |
-| `EXEC_CHAIR`        | executive chair      | chairs      | 1 × 1 |       552 |             1 |         552 |
-| `STOOL`             | stool                | chairs      | 1 × 1 |       268 |             2 |         536 |
-| `PLANT`             | office grass         | decor       | 1 × 1 |       320 |             4 |       1 280 |
-| `PLANT_2`           | snake plant          | decor       | 1 × 1 |       140 |             3 |         420 |
-| `LARGE_PLANT`       | tree                 | decor       | 1 × 1 |       176 |             4 |         704 |
-| `CACTUS`            | cactus               | decor       | 1 × 1 |       148 |             0 |           0 |
-| `POT`               | vase                 | decor       | 1 × 1 |       108 |             0 |           0 |
-| `BIN`               | bin                  | misc        | 1 × 1 |        88 |             1 |          88 |
-| `COFFEE`            | mug                  | misc        | 1 × 1 |       144 |             3 |         432 |
-| `COFFEE_MACHINE`    | coffee machine       | electronics | 1 × 1 |       324 |             1 |         324 |
-| `KITCHEN_COUNTER`   | counter              | desks       | 2 × 1 |       512 |             3 |       1 536 |
-| `FRIDGE`            | fridge               | misc        | 1 × 1 |       200 |             1 |         200 |
-| `WATER_COOLER`      | water cooler         | misc        | 1 × 1 |       300 |             2 |         600 |
-| `FLOOR_LAMP`        | floor lamp           | misc        | 1 × 1 |       144 |             2 |         288 |
-| `RUG_PLANT`         | planter              | misc        | 2 × 1 |       348 |             1 |         348 |
-| `BOOKSHELF`         | bookshelf            | wall        | 2 × 1 |     1 216 |             0 |           0 |
-| `DOUBLE_BOOKSHELF`  | bookshelf            | wall        | 2 × 1 |     1 444 |             0 |           0 |
-| `CLOCK`             | clock                | wall        | 1 × 1 |       144 |             1 |         144 |
-| `SMALL_PAINTING`    | painting             | wall        | 1 × 1 |        92 |             1 |          92 |
-| `SMALL_PAINTING_2`  | painting             | wall        | 1 × 1 |        92 |             1 |          92 |
-| `LARGE_PAINTING`    | painting             | wall        | 2 × 1 |       104 |             1 |         104 |
-| `WHITEBOARD`        | whiteboard           | wall        | 2 × 1 |       140 |             1 |         140 |
-| `KANBAN_BOARD`      | kanban board         | wall        | 3 × 1 |       284 |             1 |         284 |
-| `HANGING_PLANT`     | hanging plant        | wall        | 1 × 1 |       216 |             1 |         216 |
-| `WALL_TV`           | wall screen          | electronics | 2 × 1 |       140 |             1 |         140 |
-| `CTO_SIGN`          | sign                 | wall        | 1 × 1 |        92 |             1 |          92 |
-| `WALL_SHELF`        | wall shelf           | wall        | 1 × 1 |       188 |             3 |         564 |
-| `LAPTOP` (prop)     | laptop               |             |       |       112 |            12 |       1 344 |
-| `LAP_LAPTOP` (prop) | laptop               |             |       |       112 |             8 |         896 |
+| Item               | Archetype            | Category    | Cells | Triangles | In the office | Drawn there |
+| ------------------ | -------------------- | ----------- | ----: | --------: | ------------: | ----------: |
+| `DESK`             | desk                 | desks       | 2 × 1 |       848 |             6 |       5 088 |
+| `SMALL_TABLE`      | round table          | desks       | 1 × 1 |       208 |             2 |         416 |
+| `MEETING_TABLE`    | table                | desks       | 3 × 2 |       556 |             1 |         556 |
+| `COFFEE_TABLE`     | table                | desks       | 2 × 1 |       244 |             2 |         488 |
+| `EXEC_DESK`        | executive desk       | desks       | 3 × 2 |     1 332 |             1 |       1 332 |
+| `PC`               | monitor and keyboard | electronics | 1 × 1 |       236 |            13 |       3 068 |
+| `CUSHIONED_CHAIR`  | task chair           | chairs      | 1 × 1 |       552 |            12 |       6 624 |
+| `WOODEN_CHAIR`     | wooden chair         | chairs      | 1 × 1 |       224 |            12 |       2 688 |
+| `SOFA`             | sofa                 | chairs      | 2 × 1 |       536 |             3 |       1 608 |
+| `CUSHIONED_BENCH`  | upholstered bench    | chairs      | 2 × 1 |       140 |             0 |           0 |
+| `WOODEN_BENCH`     | wooden bench         | chairs      | 2 × 1 |       156 |             0 |           0 |
+| `EXEC_CHAIR`       | executive chair      | chairs      | 1 × 1 |       552 |             1 |         552 |
+| `STOOL`            | stool                | chairs      | 1 × 1 |       268 |             2 |         536 |
+| `PLANT`            | office grass         | decor       | 1 × 1 |       320 |             4 |       1 280 |
+| `PLANT_2`          | snake plant          | decor       | 1 × 1 |       140 |             3 |         420 |
+| `LARGE_PLANT`      | tree                 | decor       | 1 × 1 |       176 |             4 |         704 |
+| `CACTUS`           | cactus               | decor       | 1 × 1 |       148 |             0 |           0 |
+| `POT`              | vase                 | decor       | 1 × 1 |       108 |             0 |           0 |
+| `BIN`              | bin                  | misc        | 1 × 1 |        88 |             1 |          88 |
+| `COFFEE`           | mug                  | misc        | 1 × 1 |       144 |             3 |         432 |
+| `COFFEE_MACHINE`   | coffee machine       | electronics | 1 × 1 |       324 |             1 |         324 |
+| `KITCHEN_COUNTER`  | counter              | desks       | 2 × 1 |       512 |             3 |       1 536 |
+| `FRIDGE`           | fridge               | misc        | 1 × 1 |       200 |             1 |         200 |
+| `WATER_COOLER`     | water cooler         | misc        | 1 × 1 |       300 |             2 |         600 |
+| `FLOOR_LAMP`       | floor lamp           | misc        | 1 × 1 |       144 |             2 |         288 |
+| `RUG_PLANT`        | planter              | misc        | 2 × 1 |       348 |             1 |         348 |
+| `BOOKSHELF`        | bookshelf            | wall        | 2 × 1 |     1 216 |             0 |           0 |
+| `DOUBLE_BOOKSHELF` | bookshelf            | wall        | 2 × 1 |     1 444 |             0 |           0 |
+| `CLOCK`            | clock                | wall        | 1 × 1 |       144 |             1 |         144 |
+| `SMALL_PAINTING`   | painting             | wall        | 1 × 1 |        92 |             1 |          92 |
+| `SMALL_PAINTING_2` | painting             | wall        | 1 × 1 |        92 |             1 |          92 |
+| `LARGE_PAINTING`   | painting             | wall        | 2 × 1 |       104 |             1 |         104 |
+| `WHITEBOARD`       | whiteboard           | wall        | 2 × 1 |       140 |             1 |         140 |
+| `KANBAN_BOARD`     | kanban board         | wall        | 3 × 1 |       284 |             1 |         284 |
+| `HANGING_PLANT`    | hanging plant        | wall        | 1 × 1 |       216 |             1 |         216 |
+| `WALL_TV`          | wall screen          | electronics | 2 × 1 |       140 |             1 |         140 |
+| `CTO_SIGN`         | sign                 | wall        | 1 × 1 |        92 |             1 |          92 |
+| `WALL_SHELF`       | wall shelf           | wall        | 1 × 1 |       188 |             3 |         564 |
+| `LAPTOP` (prop)    | laptop               |             |       |       112 |            12 |       1 344 |
 
-The 38 items hold 12 956 unique triangles and the two laptops 224. The "Drawn there" column, every state part counted, sums to 33 284. As placed, each showing only its placement's state, items and laptops draw 33 104: 180 fewer, the parts of the states not shown, such as each PC's dark screen.
+The 38 items hold 12 956 unique triangles and the laptop 112. The "Drawn there" column, every state part counted, sums to 32 388. As placed, each showing only its placement's state, items and laptops draw 32 208: 180 fewer, the parts of the states not shown, such as each PC's dark screen.
 
 ## Triangles, payload and first frame
 
-| Model                                | Triangles |      `.glb` |    Brotli | Before the reduction           |
-| ------------------------------------ | --------: | ----------: | --------: | ------------------------------ |
-| `furniture.glb`: 38 items, 2 laptops |    13 180 |   976 376 B |  87 899 B | 14 036, 1 030 900 B, 93 863 B  |
-| `room.glb`: the shell and markers    |    22 290 | 1 185 688 B | 112 379 B | 33 608, 1 676 592 B, 161 823 B |
-| `character.glb`                      |     1 896 |   360 156 B |  37 729 B | unchanged                      |
-| `scale.glb`                          |       716 |    39 912 B |   5 143 B | 942, 50 072 B, 6 262 B         |
-| `catalogue.glb`                      |    11 202 |   547 436 B |  52 310 B | 13 766, 661 704 B, 62 240 B    |
+| Model                               | Triangles |      `.glb` |    Brotli | Before the reduction           |
+| ----------------------------------- | --------: | ----------: | --------: | ------------------------------ |
+| `furniture.glb`: 38 items, a laptop |    13 068 |   967 076 B |  86 308 B | 14 036, 1 030 900 B, 93 863 B  |
+| `room.glb`: the shell and markers   |    22 634 | 1 211 136 B | 116 162 B | 33 608, 1 676 592 B, 161 823 B |
+| `character.glb`: seven clips        |     1 896 |   483 068 B |  44 442 B | unchanged                      |
+| `scale.glb`                         |       716 |    39 740 B |   5 045 B | 942, 50 072 B, 6 262 B         |
+| `catalogue.glb`                     |    11 202 |   545 552 B |  52 029 B | 13 766, 661 704 B, 62 240 B    |
 
-The shell's 22 290 are the floor's 11 768, the walls' 3 836, the partitions' 2 984 frame and 1 188 glass, the rugs' 1 920 and the slab's 594. The office draws 119 858 triangles (135 176 before the reduction): the shell, 33 104 of furniture and laptops, and 64 464 of workers.
+The shell's 22 634 are the floor's 11 768, the walls' 4 180 (the door, its casing and handle, and the baseboard broken for it among them), the partitions' 2 984 frame and 1 188 glass, the rugs' 1 920 and the slab's 594. The empty office draws 54 842 triangles: the shell and 32 208 of furniture and laptops. Each live agent adds 536 at the fitted view, its far body, and 1 896 from zoom 2 on: twenty add 10 720 at the fitted view, and a full office of 28 seated and two standing 16 080. Before the live agents the office drew 119 858, 64 464 of them the 34 hard-coded workers. The furniture lost the laptop on a lap (112 unique, 896 drawn), and the room gained the door (344). The character's four new clips (`raise_hand`, `read`, `sit`, `sit_raise_hand`), less `type_lap`, and its far body take its `.glb` from 360 156 B to 555 716 B, 10 595 B more Brotli.
 
-The web export no longer packs the models into `index.pck`: `npm run godot:export` copies them beside it (`dist/godot/models/`, precompressed like the rest), and the 3D scenes fetch the ones they read. The 2D default never downloads them. Measured with the 3D scene's check (`npm run godot:office3d`, on godot:check's 100 Mbit/s LAN with a 2 ms round trip, three runs on a quiet machine):
+The web export no longer packs the models into `index.pck`: `npm run godot:export` copies them beside it (`dist/godot/models/`, precompressed like the rest), and the 3D scenes fetch the ones they read. The 2D default never downloads them. Measured with the 3D scene's check (`npm run godot:office3d`, on godot:check's 100 Mbit/s LAN with a 2 ms round trip, three runs each, B's on a quiet machine, the live office's on one running other work at a load average of 8 to 14):
 
-|                     | Budget      |    Pixel client | M2's 3D office | B, before the reduction | **B**                                    |
-| ------------------- | ----------- | --------------: | -------------: | ----------------------: | ---------------------------------------- |
-| Compressed payload  | under 25 MB |         8.52 MB |        8.01 MB |                 7.62 MB | **7.56 MB**                              |
-| Of it the 3D models |             |                 |    in the pack |                  293 KB | **238 KB**                               |
-| First frame         | under 4 s   | 3.70 s (median) |   3.0 to 3.6 s |                  3.29 s | **3.19, 3.24 and 3.23 s, median 3.23 s** |
+|                     | Budget      |    Pixel client | M2's 3D office | B, before the reduction |                                    B | **B with live agents**                   |
+| ------------------- | ----------- | --------------: | -------------: | ----------------------: | -----------------------------------: | ---------------------------------------- |
+| Compressed payload  | under 25 MB |         8.52 MB |        8.01 MB |                 7.62 MB |                              7.56 MB | **7.60 MB**                              |
+| Of it the 3D models |             |                 |    in the pack |                  293 KB |                               238 KB | **251 KB**                               |
+| First frame         | under 4 s   | 3.70 s (median) |   3.0 to 3.6 s |                  3.29 s | 3.19, 3.24 and 3.23 s, median 3.23 s | **3.44, 3.26 and 3.33 s, median 3.33 s** |
 
-**The payload is 0.21 MB over the 7.35 MB the pixel client was documented at, all of it the three models**, on top of the engine and the pack both clients download (7.32 MB, 7.10 MB of it the engine's `index.wasm`). Measured today the pixel client downloads more, 8.52 MB, since it also fetches a 1.08 MB pixel font and its sheets. The reduction below took 55 KB of Brotli and 15 318 drawn triangles off. Below 7.35 MB lies only dropping the models, so it stops there. The first frame keeps at least 0.75 s of the budget. 0.42 to 0.46 s of it is the models' fetch, which starts once the engine runs.
+**The payload is 0.21 MB over the 7.35 MB the pixel client was documented at, all of it the three models**, on top of the engine and the pack both clients download (7.32 MB, 7.10 MB of it the engine's `index.wasm`). Measured today the pixel client downloads more, 8.52 MB, since it also fetches a 1.08 MB pixel font and its sheets. The reduction below took 55 KB of Brotli and 15 318 drawn triangles off. Below 7.35 MB lies only dropping the models, so it stops there. The first frame keeps at least 0.75 s of the budget. 0.42 to 0.46 s of it is the models' fetch, which starts once the engine runs. The live agents add about 41 KB more: 13 KB of models and 29 KB of scripts in the pack, which the 2D office downloads too.
 
 The pack the 2D office downloads before its first frame went from 2 188 920 B (833 616 B Brotli) on this branch's base to 167 188 B (145 269 B), against 1 680 328 B (309 168 B) for master's export with the furnished M2 models. Every one of the pack's 2D files is byte for byte master's: 86 of its 100 entries are identical, and the other 14 are the 3D scenes' scripts and the two caches that list every script class. The 3D scripts stay in the pack (35 561 B, 31 928 B Brotli), but the 2D office never loads them. Three runs of `npm run godot:check` on a quiet machine (load average under 2) measured 8.68 MB and 4 180, 3 666 and 3 678 ms for master's export, and 8.52 MB and 3 555, 3 670 and 3 971 ms for this one: the models cost the 2D start 0.16 MB, about 13 ms on the check's LAN, well inside the spread between runs.
+
+### Frame time
+
+`npm run godot:office3d` times the office's frames at the fitted view in Chromium drawing as fast as it can (SwiftShader, vsync and the frame rate limit off, so a frame's interval is what it cost), empty and with twenty agents seated, and fails when the twenty add more than a third to the empty office's median frame. Three runs, the machine running other work (load average 8 to 14):
+
+| Fitted view                     | Empty office, median | Twenty agents seated, median | Added | Twenty agents, p95 | Triangles drawn |
+| ------------------------------- | -------------------: | ---------------------------: | ----: | -----------------: | --------------: |
+| Near body at every zoom, no LOD |  39.1, 36.2, 39.8 ms |          57.6, 57.0, 56.9 ms |  46 % |        67 to 68 ms |          92 762 |
+| Far body below zoom 2, the LOD  |  40.1, 38.2, 40.1 ms |          45.3, 47.6, 45.5 ms |  13 % |        50 to 66 ms |          65 562 |
+
+Those runs drew the 640 × 360 frame scaled up. Drawn at the 1280 × 720 canvas's pixels with 4× MSAA ([godot-3d.md](godot-3d.md#render-resolution)), one run at a load average of 5 to 13 measured 197.8 ms empty and 241.4 ms with twenty agents without the LOD (22 % more), 190.3 and 212.8 ms with it (12 %): rasterising takes most of the frame there, so the agents' vertices weigh less in it.
+
+Added is the median of the twenty agents' medians over the empty office's. Measured before the LOD was chosen, one run each, twenty agents seated with the near body: a material per part (six draws a worker) added 22 ms and one surface per outfit 14 to 17 ms, posing the skeletons every frame against never cost about 8 ms of that, and hiding the twenty characters while they kept animating cost nothing measurable. So the cost is SwiftShader's work per vertex, once skinning and once drawing, which a body with a quarter of the vertices cuts.
 
 ## LOD rules
 
@@ -116,16 +130,17 @@ The pack the 2D office downloads before its first frame went from 2 188 920 B (8
 2. **Cut only where occlusion varies.** The floor's planks are cut every 30 cm within 35 cm of whatever stands on the floor, a wall or a partition, and left one quad each elsewhere. Rugs are cut every 50 cm, walls every 25 cm in 9 bands on their room face only, tops in cells of about 40 cm.
 3. **No cuts along a rod.** A part no thicker than 5 cm across both other axes (a post, a rail) is never cut along its length (`meshes.THIN_PART`).
 4. **Build only what the camera sees.** No back faces of walls, no slab bottom or far sides.
-5. **One mesh per model, copied.** Every placement of an item and every worker shares its model's mesh: unique triangles stay at 13 180 for the furniture and 1 896 for the cast however many the layout places, and an outfit is a recoloured material, not a mesh.
-6. **No zoom LOD.** A lower-detail cast past zoom 2 would cut the drawn triangles (the 34 workers are 64 464 of 119 858 at zoom 1) but add a second mesh to the payload, the budget the office is over, while the first frame is inside its own. Per-category atlasing has no texture to pack: every material is one flat colour.
+5. **One mesh per model, copied, one draw per worker.** Every placement of an item shares its model's mesh: unique triangles stay at 13 068 for the furniture however many the layout places. Each outfit is a mesh per body, built once from the figure's with its colours in the vertices and shared by every worker who wears it, so a worker is one draw.
+6. **A far body below zoom 2.** At the fitted view a worker stands about 34 px tall in the 640 × 360 frame and a centimetre is a fifth of a frame pixel, three fifths of a window pixel in a 1920 × 1080 window, so the near body's small chamfers and round joints draw next to nothing there but cost their vertices twice. The far body (536 triangles against 1 896) leaves out the chamfers under 3 cm, keeps the head's, the hair's and the chest's in one segment, and makes the joints plain icosahedrons, every part at its near extent. It adds 3 882 B of Brotli to `character.glb` and takes twenty agents from 46 % to 13 % over the empty office's frame. From zoom 2 on, the near body is drawn. Per-category atlasing has no texture to pack: every material is one flat colour.
+7. **Pose every frame.** Posing seated workers at 15 Hz, staggered, saved 2 to 4 ms with the near body and nothing measurable with the far one, so the animation is not rated down.
 
 ## Where the office still differs from the reference
 
 - **Wall height and camera.** As for the zone: 1.99 m walls from the manifest against the reference's 2.7 m, a true 2:1 isometric camera against its shallower, turned one.
-- **Doors.** The reference's partitions have closed oak doors in charcoal frames, a mullion about every 60 cm and a transom. The office's openings are two tiles wide and open, its posts a metre apart, with no transom: 1.99 m walls leave no room above a door.
+- **Doors.** The reference's partitions have closed oak doors in charcoal frames, a mullion about every 60 cm and a transom. The office's one door is the entrance on its solid wall, closed oak in a charcoal casing, with no transom: 1.99 m walls leave no room above a door. Its partition openings are two tiles wide and open, its posts a metre apart.
 - **Floor.** Dark walnut planks without grain, and the contact occlusion, baked into the planks' vertices, streaks along them beside tall items (the counter, the sofas) rather than fading round them.
 - **Props.** No printers, filing cabinets or ceiling fixtures, no manifest item stands for them. The trees are a trunk under a clump of low-poly leaves, read at zoom 1 as lollipops.
-- **People.** The reference has none. Every seat's worker types: the office shows no idle or lounging worker, and the laptop on a lap stays level rather than tilting with the thighs.
+- **People.** The reference has none. The office shows the operator's agents: at their desks typing, reading or resting, raising a hand, on the sofas and stools, standing by the door when every seat is taken. Characters who come in or leave fade at the closed door rather than opening it.
 
 ## The zone
 
@@ -138,30 +153,32 @@ The zone is a corner of open-plan office on the office's own grid, 9 × 7 tiles 
 ```bash
 blender -b --factory-startup -P scripts/iso-art/blender/build.py                      # the office's models (godot/models/)
 blender -b --factory-startup -P scripts/iso-art/blender/build_style_b.py              # zone, desk set, cast
-godot --path godot -- --scene=office3d                                                # the office, live
-godot --path godot res://style_b/office_view.tscn -- --capture=docs/media/art-direction/style-b-office.png
+godot --path godot -- --scene=office3d                                                # the office, its agents from `npm run dev`'s server
+godot --path godot res://style_b/office_view.tscn -- --capture=$PWD/docs/media/art-direction/style-b-office.png
 godot --path godot res://style_b/zone.tscn                                            # the zone, live
 godot --path godot res://style_b/zone.tscn -- --view=hands                            # the 3x close-up
 godot --path godot res://style_b/zone.tscn -- --cast=quaternius_man                   # another cast
 godot --path godot res://style_b/cast_sheet.tscn                                      # the cast sheet
-godot --path godot res://style_b/zone.tscn -- --capture=docs/media/art-direction/style-b-zone.png
+godot --path godot res://style_b/zone.tscn -- --capture=$PWD/docs/media/art-direction/style-b-zone.png
 ```
 
-`--capture=<png>` freezes every clip at a fixed time, saves the 1920 × 1080 render and quits. The scenes are desktop runs of the same project, renderer (GL Compatibility) and camera code as the web export. `godot/style_b/.gdignore` keeps Godot from scanning the folder, so nothing in it is imported or exported: its scripts load each other by path and its models through `GltfModel`, which needs no import. `office_view.tscn` hosts the office scene itself in a 1920 × 1080 render target, so its camera fits the office at zoom 3 of that target, the game's zoom 1 drawn at three times its frame.
+`--capture=<png>` freezes every clip at a fixed time, saves the 1920 × 1080 render and quits. The scenes are desktop runs of the same project, renderer (GL Compatibility) and camera code as the web export. `godot/style_b/.gdignore` keeps Godot from scanning the folder, so nothing in it is imported or exported: its scripts load each other by path and its models through `GltfModel`, which needs no import. `office_view.tscn` hosts the office scene itself in a 1920 × 1080 render target, so its camera fits the office at zoom 3 of that target, the game's zoom 1 drawn at three times its frame. Captured, the office opens no `/ws`: it seats a roster of its own, an agent on every agent seat in turn typing, reading, done or waiting for a permission, its seat picks seeded, so the capture is the same on every run.
 
-| File                                       | What                                                                                   |
-| ------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `scripts/iso-art/blender/build.py`         | The office: `furniture`, `character`, `room`, `scale`, `catalogue` (godot-3d.md)       |
-| `scripts/iso-art/blender/build_style_b.py` | Stages `zone`, `desk_set`, `cast`, and one JSON line of measurements                   |
-| `office3d/palette.py`                      | Every colour B uses                                                                    |
-| `office3d/ergonomics.py`                   | The desk, seat, keyboard and laptop numbers, shared by the models and the poses        |
-| `office3d/archetypes/`, `props.py`         | Every item by its archetype, the laptops                                               |
-| `office3d/shell.py`                        | The cutaway shell of any rectangular layout: floor, slab, walls, partitions, rugs      |
-| `office3d/sitters.py`, `contact_proof.py`  | Each seat's sitter, pose and keyboard, and the proof of its contacts                   |
-| `office3d/figure.py`, `figure_motion.py`   | B's own figure at any head ratio, its outfits, its `walk` and `idle`                   |
-| `office3d/rig.py`, `seated_pose.py`        | Bone aiming, two-bone limbs, the seated poses and their typing loops                   |
-| `style_b/zone.py`, `quaternius.py`         | The zone's layout and seats, the pinned Quaternius characters, imported and recoloured |
-| `godot/style_b/`                           | `zone.tscn`, `cast_sheet.tscn`, `office_view.tscn`, their scripts and the zone models  |
+| File                                       | What                                                                                                 |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `scripts/iso-art/blender/build.py`         | The office: `furniture`, `character`, `room`, `scale`, `catalogue` (godot-3d.md)                     |
+| `scripts/iso-art/blender/build_style_b.py` | Stages `zone`, `desk_set`, `cast`, and one JSON line of measurements                                 |
+| `office3d/palette.py`                      | Every colour B uses                                                                                  |
+| `office3d/ergonomics.py`                   | The desk, seat, keyboard and laptop numbers, shared by the models and the poses                      |
+| `office3d/archetypes/`, `props.py`         | Every item by its archetype, the laptop                                                              |
+| `office3d/shell.py`                        | The cutaway shell of any rectangular layout: floor, slab, walls, partitions, rugs, the entrance door |
+| `office3d/sitters.py`, `contact_proof.py`  | Each seat's pose and keyboard, and the proof of its contacts in every clip it plays                  |
+| `office3d/walkways.py`                     | The walkable floor, the door, each seat's approach, the reserved seats, the standing spots           |
+| `office3d/figure.py`, `figure_motion.py`   | B's own figure at any head ratio, its outfits, its `walk`, `idle` and `raise_hand`                   |
+| `office3d/rig.py`, `seated_pose.py`        | Bone aiming, two-bone limbs, the seated poses and their typing and reading loops                     |
+| `office3d/seated_rest.py`, `clips.py`      | The resting pose on the thighs and its loops, and which seat plays which clip                        |
+| `style_b/zone.py`, `quaternius.py`         | The zone's layout and seats, the pinned Quaternius characters, imported and recoloured               |
+| `godot/style_b/`                           | `zone.tscn`, `cast_sheet.tscn`, `office_view.tscn`, their scripts and the zone models                |
 
 Two builds write byte-identical `.glb` files (checked by SHA-256 over two consecutive runs). `build_style_b.py` takes about 13 s, 11 of them the cast, and `build.py` about 9 s.
 

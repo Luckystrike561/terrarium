@@ -1,6 +1,7 @@
-"""A saved office layout: its tile grid, tile colours, carpets and furniture,
-read as the current client reads `layout.json`. Only the current revision is
-read: the client's migrations of older layouts are not ported."""
+"""A saved office layout: its tile grid, tile colours, carpets, area labels
+and furniture, read as the current client reads `layout.json`. Only the
+current revision is read: the client's migrations of older layouts are not
+ported."""
 
 import json
 from dataclasses import dataclass
@@ -50,6 +51,8 @@ class OfficeLayout:
     furniture: list[PlacedFurniture]
     void_tile: int
     wall_tile: int
+    areas: tuple[str | None, ...] = ()
+    """Per tile, as far as the layout labels tiles: an area label, or None."""
 
     def at(self, col: int, row: int) -> int:
         return self.tiles[row * self.cols + col]
@@ -81,6 +84,12 @@ class OfficeLayout:
     def carpet(self, col: int, row: int) -> CarpetTile | None:
         return self.carpets[row * self.cols + col] if self.contains(col, row) else None
 
+    def area(self, col: int, row: int) -> str:
+        """The area label of a tile, "" for a tile in no area."""
+        index = row * self.cols + col
+        label = self.areas[index] if self.contains(col, row) and index < len(self.areas) else None
+        return label if isinstance(label, str) else ""
+
 
 def load_layout(path: Path, void_tile: int, wall_tile: int) -> OfficeLayout:
     document = json.loads(path.read_text())
@@ -105,6 +114,7 @@ def load_layout(path: Path, void_tile: int, wall_tile: int) -> OfficeLayout:
         furniture=[PlacedFurniture(item["uid"], item["type"], item["col"], item["row"]) for item in document["furniture"]],
         void_tile=void_tile,
         wall_tile=wall_tile,
+        areas=tuple(document.get("areaTiles") or ()),
     )
 
 

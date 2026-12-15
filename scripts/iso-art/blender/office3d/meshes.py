@@ -90,11 +90,12 @@ class MeshBuilder:
         placement: Placement = Placement(),
         scale: Vec3 = (1.0, 1.0, 1.0),
         bone: str | None = None,
+        subdivisions: int = 1,
     ) -> None:
-        """A once-subdivided icosphere centred on the placement's location,
-        scaled along x, y and z: foliage, a lamp bulb, a cushion's puff, a joint."""
+        """An icosphere, once subdivided unless told otherwise, centred on the placement's
+        location, scaled along x, y and z: foliage, a lamp bulb, a cushion's puff, a joint."""
         part = bmesh.new()
-        bmesh.ops.create_icosphere(part, subdivisions=1, radius=radius)
+        bmesh.ops.create_icosphere(part, subdivisions=subdivisions, radius=radius)
         bmesh.ops.scale(part, vec=Vector(scale), verts=part.verts)
         self._append(part, color, placement, bone)
 

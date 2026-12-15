@@ -1,19 +1,16 @@
 """Props no manifest item stands for, placed by rule rather than by hand:
-a laptop for every sitter who has no PC to type on. Each is built in the
-seat's frame (`ergonomics`), so the office places it at the seat it
-belongs to and its keys land under that sitter's solved hands.
-
-- LAPTOP: on the desk or table a drawn-up chair faces, its key field where
-  a PC's keyboard would be, its keys as high.
-- LAP_LAPTOP: on the thighs of a sitter with nothing of desk height before
-  the seat (a sofa, a stool), its base on their highest point under it.
+a LAPTOP for every sitter at a desk-height top who has no PC to type on,
+on the desk or table it faces, its key field where a PC's keyboard would
+be, its keys as high. It is built in the seat's frame (`ergonomics`), so
+the office places it at the seat it belongs to and its keys land under
+that sitter's solved hands.
 """
 
 import math
 from collections.abc import Callable
 
 from .archetypes.shapes import FINE_CHAMFER
-from .ergonomics import DESK_TOP, LAP_BASE_BOTTOM, LAPTOP_KEY_FIELD, LAPTOP_PALM_REST, LAPTOP_SIZE, KeyboardTarget, keyboard_target, lap_keyboard_target
+from .ergonomics import DESK_TOP, LAPTOP_KEY_FIELD, LAPTOP_PALM_REST, LAPTOP_SIZE, KeyboardTarget, keyboard_target
 from .meshes import MeshBuilder, Placement
 from .palette import PANEL, PANEL_LIGHT, SCREEN_ON
 
@@ -23,14 +20,7 @@ LID_OPEN_DEG = 15.0
 """The lid leans back this far past upright."""
 SCREEN_INSET = 0.015
 
-DESK_POSE = "desk"
-LAP_POSE = "lap"
-POSE_TARGETS: dict[str, Callable[[], KeyboardTarget]] = {DESK_POSE: keyboard_target, LAP_POSE: lap_keyboard_target}
-"""Where the hands go in each seated pose."""
-POSE_CLIPS = {DESK_POSE: "type", LAP_POSE: "type_lap"}
-"""The character's typing clip for each pose."""
-POSE_PROPS = {DESK_POSE: "LAPTOP", LAP_POSE: "LAP_LAPTOP"}
-"""The laptop a sitter in each pose types on when nothing else gives them a keyboard."""
+DESK_LAPTOP = "LAPTOP"
 
 
 def build_laptop(builder: MeshBuilder, target: KeyboardTarget, base_bottom: float) -> None:
@@ -57,8 +47,4 @@ def build_desk_laptop(builder: MeshBuilder) -> None:
     build_laptop(builder, keyboard_target(), DESK_TOP)
 
 
-def build_lap_laptop(builder: MeshBuilder) -> None:
-    build_laptop(builder, lap_keyboard_target(), LAP_BASE_BOTTOM)
-
-
-PROPS: dict[str, Callable[[MeshBuilder], None]] = {"LAPTOP": build_desk_laptop, "LAP_LAPTOP": build_lap_laptop}
+PROPS: dict[str, Callable[[MeshBuilder], None]] = {DESK_LAPTOP: build_desk_laptop}

@@ -8,9 +8,9 @@ the floor, the sitter faces -Y, +X is the sitter's left. A chair at a desk
 stands SEAT_PULL toward it, and the office puts a sitter's root at the
 origin of its seat's frame.
 
-Two keyboards are typed on: the one on a desk, a PC's or a laptop's at the
-same place, and a laptop resting on the sitter's thighs where nothing of
-desk height stands before the seat.
+One keyboard is typed on: the one on a desk, a PC's or a laptop's at the
+same place. A seat with nothing of desk height before it has no keyboard,
+and its sitter rests (`seated_rest`) rather than types.
 """
 
 from dataclasses import dataclass
@@ -52,11 +52,6 @@ LAPTOP_SIZE = (0.30, 0.22, KEYBOARD_SIZE[2])
 LAPTOP_PALM_REST = 0.08
 """The base's near edge stands this far in front of its key field."""
 LAPTOP_KEY_FIELD = (0.27, 0.12)
-LAP_KEY_FIELD_FRONT_Y = -0.16
-"""On a lap, the key field's near edge: the base reaches from just before the belly to the knees."""
-LAP_BASE_BOTTOM = 0.6108
-"""A laptop on the lap rests on the thighs' highest point under it, measured
-on the seated figure when the character is built."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +59,7 @@ class KeyboardTarget:
     """Where the hands go, in the seat's frame."""
 
     near_edge_y: float
-    """The front edge of what the keyboard stands on: the desk's, or the laptop's on a lap."""
+    """The front edge of the desk the keyboard stands on."""
     keyboard_front_y: float
     home_row_y: float
     key_top_z: float
@@ -80,16 +75,5 @@ def keyboard_target() -> KeyboardTarget:
         keyboard_front_y=keyboard_front_y,
         home_row_y=keyboard_front_y - HOME_ROW_FROM_FRONT,
         key_top_z=DESK_TOP + KEYBOARD_SIZE[2],
-        half_span=HOME_ROW_HALF_SPAN,
-    )
-
-
-def lap_keyboard_target() -> KeyboardTarget:
-    """A laptop resting on the thighs."""
-    return KeyboardTarget(
-        near_edge_y=LAP_KEY_FIELD_FRONT_Y + LAPTOP_PALM_REST,
-        keyboard_front_y=LAP_KEY_FIELD_FRONT_Y,
-        home_row_y=LAP_KEY_FIELD_FRONT_Y - HOME_ROW_FROM_FRONT,
-        key_top_z=LAP_BASE_BOTTOM + LAPTOP_SIZE[2],
         half_span=HOME_ROW_HALF_SPAN,
     )

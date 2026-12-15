@@ -23,9 +23,14 @@ pose is built joint by joint:
 
 The keyboard never moves: only the body does. `measure_contact` reads the
 skinned mesh, the same vertices the export draws, which is the proof.
+
+The pose types (`bake_typing_loop`) and reads (`bake_reading_loop`): the
+reading sitter keeps both hands resting on the home row and scans the
+screen with its head.
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import bpy
@@ -33,7 +38,7 @@ import numpy as np
 from mathutils import Vector
 
 from .ergonomics import KEYBOARD_SIZE, SEAT_DEPTH, SEAT_HEIGHT, KeyboardTarget
-from .rig import SIDES, ArmChain, LegChain, RigMap, aim, curl_fingers, move, posed_head, reset_pose, rest_head, rest_tail, solve_two_bone, turn_about_x
+from .rig import SIDES, ArmChain, LegChain, RigMap, aim, curl_fingers, move, posed_head, reset_pose, rest_head, rest_tail, solve_two_bone, turn_about_x, turn_about_x_then_z
 
 HIP_BACK_Y = 0.03
 """Hip joints sit this far behind the seat point, a little back of the cushion's middle."""
@@ -74,6 +79,11 @@ TAP_PITCH_DEG = 10.0
 rising while the fingertips stay on the keys."""
 TAP_DRIFT = 0.006
 NOD_DEG = 1.5
+READ_CYCLE_SECONDS = 2.4
+READ_SCAN_DEG = 7.0
+"""The reading head turns this far either way across the screen."""
+READ_NOD_DEG = 2.0
+"""And nods this far down and up it, twice a cycle."""
 
 
 @dataclass
@@ -204,6 +214,7 @@ def _settle_hands_on_keys(
     offsets: dict[str, Vector] | None = None,
     pitches: dict[str, float] | None = None,
     nod_deg: float = 0.0,
+    head_yaw_deg: float = 0.0,
 ) -> dict[str, HandContact]:
     """Moves each wrist up or down, `offsets` included, until the lowest point
     of the skinned hand is on the key tops, and returns the last contact.
@@ -211,7 +222,7 @@ def _settle_hands_on_keys(
     hand rigidly and a correction or two lands it."""
     wrists = {side: offsets[side].copy() if offsets else Vector() for side in SIDES}
     for _ in range(CONTACT_CORRECTIONS):
-        apply_seated_pose(armature, rig, pose, nod_deg, wrists, pitches)
+        apply_seated_pose(armature, rig, pose, nod_deg, wrists, pitches, head_yaw_deg)
         contacts = {side: measure_contact(groups, rig, side, target) for side in SIDES}
         if all(abs(contact.gap_m) <= CONTACT_TOLERANCE for contact in contacts.values()):
             break
@@ -247,23 +258,29 @@ def apply_seated_pose(
     nod_deg: float = 0.0,
     offsets: dict[str, Vector] | None = None,
     pitches: dict[str, float] | None = None,
+    head_yaw_deg: float = 0.0,
 ) -> None:
     """Poses the armature: `offsets` move the wrists from their solved
-    targets and `pitches` set each hand's fingertip pitch, REST_PITCH_DEG by default."""
+    targets, `pitches` set each hand's fingertip pitch, REST_PITCH_DEG by
+    default, and `head_yaw_deg` turns the head toward the sitter's left."""
     reset_pose(armature)
     move(armature, rig.pelvis, pose.pelvis_offset)
     turn_about_x(armature, rig.lean, pose.lean_deg)
-    turn_about_x(armature, rig.head, pose.lean_deg * (1 - HEAD_SHARE_OF_LEAN) + nod_deg)
+    head_pitch_deg = pose.lean_deg * (1 - HEAD_SHARE_OF_LEAN) + nod_deg
+    if head_yaw_deg:
+        turn_about_x_then_z(armature, rig.head, head_pitch_deg, head_yaw_deg)
+    else:
+        turn_about_x(armature, rig.head, head_pitch_deg)
     pose.hip_joint_z = sum(posed_head(armature, leg.thigh).z for leg in rig.legs.values()) / len(rig.legs)
     for side, leg in rig.legs.items():
         _place_leg(armature, side, leg, pose)
     for side, arm in rig.arms.items():
         target = pose.wrist_targets[side] + (offsets[side] if offsets else Vector())
         pitch = pitches[side] if pitches else REST_PITCH_DEG
-        _place_arm(armature, side, arm, target, _pitched(pose.hand_direction[side], pitch), pose)
+        _place_arm(armature, side, arm, target, pitched(pose.hand_direction[side], pitch), pose)
 
 
-def _pitched(direction: Vector, degrees: float) -> Vector:
+def pitched(direction: Vector, degrees: float) -> Vector:
     """A level direction tipped `degrees` toward the floor."""
     pitch = math.radians(degrees)
     level = Vector((direction.x, direction.y, 0.0)).normalized()
@@ -340,24 +357,6 @@ def standing_sole_gap_mm(armature: bpy.types.Object, groups: VertexGroups, rig: 
     return {"rest": millimetres(rest), "idle": [millimetres(min(frames)), millimetres(max(frames))]}
 
 
-def surface_top(triangles: np.ndarray, x_range: tuple[float, float], y_range: tuple[float, float], step: float) -> float:
-    """The highest point of the triangles (n x 3 x 3) over a grid of points
-    `step` apart across the rectangle, where a plumb line through each first meets them."""
-    top = -math.inf
-    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
-    denominator = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
-    usable = np.abs(denominator) > 1e-12
-    for x in np.arange(x_range[0], x_range[1] + step / 2, step):
-        for y in np.arange(y_range[0], y_range[1] + step / 2, step):
-            u = ((b[:, 1] - c[:, 1]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (y - c[:, 1])) / np.where(usable, denominator, 1.0)
-            v = ((c[:, 1] - a[:, 1]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (y - c[:, 1])) / np.where(usable, denominator, 1.0)
-            inside = usable & (u >= 0) & (v >= 0) & (u + v <= 1)
-            if inside.any():
-                heights = u * a[:, 2] + v * b[:, 2] + (1 - u - v) * c[:, 2]
-                top = max(top, float(heights[inside].max()))
-    return top
-
-
 def measure_contact(groups: VertexGroups, rig: RigMap, side: str, target: KeyboardTarget) -> HandContact:
     points = groups.positions(rig.hand_bones[side])
     lowest = points[:, 2].min()
@@ -382,19 +381,39 @@ def bake_typing_loop(armature: bpy.types.Object, groups: VertexGroups, rig: RigM
     both drifting along the row, a small nod. Every frame the wrists are
     settled so the hands' lowest points are on the key tops. Keyed on every
     frame, the last equal to the first."""
+
+    def settle(phase: float) -> dict[str, HandContact]:
+        drift = {side: Vector((TAP_DRIFT * math.sin(phase), 0.0, 0.0)) for side in SIDES}
+        pitches = {side: REST_PITCH_DEG + TAP_PITCH_DEG * _press(phase, sign) for side, sign in SIDES.items()}
+        return _settle_hands_on_keys(armature, groups, rig, target, pose, drift, pitches, NOD_DEG * math.sin(phase))
+
+    return _bake_on_keys(armature, name, TYPE_CYCLE_SECONDS, settle)
+
+
+def bake_reading_loop(armature: bpy.types.Object, groups: VertexGroups, rig: RigMap, pose: SeatedPose, target: KeyboardTarget, name: str) -> TypingLoop:
+    """The reading action named `name`: the solved pose, both hands resting
+    on the home row without pressing, the head scanning across the screen
+    and down it. Every frame the wrists are settled so the hands' lowest
+    points are on the key tops, as when typing."""
+
+    def settle(phase: float) -> dict[str, HandContact]:
+        return _settle_hands_on_keys(armature, groups, rig, target, pose, nod_deg=READ_NOD_DEG * math.sin(2 * phase), head_yaw_deg=READ_SCAN_DEG * math.sin(phase))
+
+    return _bake_on_keys(armature, name, READ_CYCLE_SECONDS, settle)
+
+
+def _bake_on_keys(armature: bpy.types.Object, name: str, cycle_seconds: float, settle: Callable[[float], dict[str, HandContact]]) -> TypingLoop:
+    """Keys `settle` at the phase of every frame of one cycle, the last frame equal to the first."""
     bpy.context.scene.render.fps = FRAMES_PER_SECOND
     armature.animation_data_create()
     action = bpy.data.actions.new(name)
     action.use_fake_user = True
     armature.animation_data.action = action
-    frames = round(TYPE_CYCLE_SECONDS * FRAMES_PER_SECOND)
+    frames = round(cycle_seconds * FRAMES_PER_SECOND)
     gaps: dict[str, list[float]] = {side: [] for side in SIDES}
     always_on = True
     for frame in range(frames + 1):
-        phase = 2 * math.pi * frame / frames
-        drift = {side: Vector((TAP_DRIFT * math.sin(phase), 0.0, 0.0)) for side in SIDES}
-        pitches = {side: REST_PITCH_DEG + TAP_PITCH_DEG * _press(phase, sign) for side, sign in SIDES.items()}
-        contacts = _settle_hands_on_keys(armature, groups, rig, target, pose, drift, pitches, NOD_DEG * math.sin(phase))
+        contacts = settle(2 * math.pi * frame / frames)
         for bone in armature.pose.bones:
             bone.keyframe_insert("rotation_quaternion", frame=frame, group=bone.name)
             bone.keyframe_insert("location", frame=frame, group=bone.name)

@@ -15,6 +15,7 @@ const ITEM_KEY := "item"
 const PROP_KEY := "prop"
 const STATE_KEY := "state"
 const SEAT_KEY := "seat_m"
+const SEAT_PULL_KEY := "seat_pull_m"
 
 var _scene: Node3D
 ## Item id → its model.
@@ -64,6 +65,14 @@ func seat_heights() -> Dictionary:
 		if seat != null:
 			heights[item_id] = seat
 	return heights
+
+
+## Item id → how far its seat stands drawn up toward what it faces, in metres, for every item with a seat.
+func seat_pulls() -> Dictionary:
+	var pulls := {}
+	for item_id in seat_heights():
+		pulls[item_id] = info(item_id).get(SEAT_PULL_KEY, 0.0)
+	return pulls
 
 
 ## The item's glTF extras.

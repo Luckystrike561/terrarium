@@ -26,11 +26,13 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from . import palette
+from .archetypes.shapes import FINE_CHAMFER, SMALL_CHAMFER
 from .layout import OfficeLayout
 from .materials import Palette
 from .meshes import NO_BEVEL, Bevel, MeshBuilder, Placement, Vec3
 from .placements import CARPET_TOP, GLASS_FRAME_THICKNESS
 from .units import height_m
+from .walkways import Door
 
 WALL_THICKNESS = 0.15
 WALL_HEIGHT = height_m(40)
@@ -63,6 +65,21 @@ DOOR_THICKNESS = 0.04
 DOOR_GAP = 0.03
 DOOR_OPEN_RAD = 1.75
 """An open door turned a little past square into the room behind the glass."""
+ENTRANCE_LEAF_WIDTH = 0.9
+ENTRANCE_LEAF_HEIGHT = 1.85
+"""Under the 1.99 m wall with its casing's head on top: the manifest's walls leave no room for a taller door."""
+ENTRANCE_LEAF_DEPTH = 0.03
+ENTRANCE_CASING = 0.05
+ENTRANCE_CASING_DEPTH = 0.04
+"""The charcoal casing stands proud of the oak leaf, as a frame stands round a door set in the wall."""
+ENTRANCE_GROOVES = (0.35, 0.7)
+"""Heights of the leaf's two grooves, as shares of its height, as the zone's door has them."""
+ENTRANCE_GROOVE = (0.004, 0.012)
+"""A groove's depth proud of the leaf and its height."""
+ENTRANCE_HANDLE = (0.12, 0.03, 0.02)
+ENTRANCE_HANDLE_HEIGHT = 1.0
+ENTRANCE_HANDLE_INSET = 0.1
+"""The handle's outer end this far in from the leaf's edge."""
 
 RUG_FIELD_RISE = 0.002
 RUG_THICKNESS = CARPET_TOP - RUG_FIELD_RISE
@@ -88,6 +105,16 @@ class FloorRect:
     col_max: float
     row_min: float
     row_max: float
+
+
+@dataclass(frozen=True, slots=True)
+class WallFrame:
+    """A wall's room face, for parts set on it: `origin` on the floor, `along`
+    the wall and `inward` into the room, unit vectors in Blender coordinates."""
+
+    origin: Vector
+    along: Vector
+    inward: Vector
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,13 +190,19 @@ def floor_rect(layout: OfficeLayout) -> FloorRect:
     )
 
 
-def build_shell(layout: OfficeLayout, occluders: Sequence[tuple[float, float, float, float]], colors: Palette, door_leaves: bool = False) -> Shell:
+def build_shell(
+    layout: OfficeLayout,
+    occluders: Sequence[tuple[float, float, float, float]],
+    colors: Palette,
+    door_leaves: bool = False,
+    entrance: Door | None = None,
+) -> Shell:
     """The shell of `layout`. `occluders` are the grid rectangles (col and row
     from, col and row to) of whatever stands on the floor, near which the
     floor is cut finely; `door_leaves` stands an open door in every opening
-    of a partition."""
+    of a partition, and `entrance` a closed door on the solid wall."""
     rect = floor_rect(layout)
-    room = FloorRect(math.ceil(rect.col_min - EPSILON), rect.col_max, math.ceil(rect.row_min - EPSILON), rect.row_max)
+    room = _room_rect(rect)
     runs = partition_runs(layout)
     frames, panes, highlights = MeshBuilder(), MeshBuilder(), MeshBuilder()
     for run in runs:
@@ -178,12 +211,32 @@ def build_shell(layout: OfficeLayout, occluders: Sequence[tuple[float, float, fl
     return Shell(
         floor=_floor(room, _near_cells(rect, room, list(occluders), runs)).to_object("floor", colors),
         slab=_slab(rect).to_object("slab", colors),
-        walls=_walls(rect, room, runs).to_object("walls", colors),
+        walls=_walls(rect, room, runs, entrance_frame(layout, entrance) if entrance is not None else None).to_object("walls", colors),
         frames=frames.to_object("partition_frames", colors),
         panes=panes.to_object("partition_glass", colors),
         highlights=highlights.to_object("partition_highlights", colors),
         rugs=rugs.to_object("rugs", colors) if rugs is not None else None,
     )
+
+
+def _room_rect(rect: FloorRect) -> FloorRect:
+    """The floor's whole tiles: `rect` without the walls' thickness."""
+    return FloorRect(math.ceil(rect.col_min - EPSILON), rect.col_max, math.ceil(rect.row_min - EPSILON), rect.row_max)
+
+
+def entrance_frame(layout: OfficeLayout, door: Door) -> WallFrame:
+    """The room face of the wall the entrance door stands on, centred on its wall tile."""
+    room = _room_rect(floor_rect(layout))
+    col, row = door.wall
+    if door.inward == (0, 1):
+        return WallFrame(Vector((col + 0.5, -room.row_min, 0.0)), Vector((1.0, 0.0, 0.0)), Vector((0.0, -1.0, 0.0)))
+    return WallFrame(Vector((room.col_min, -(row + 0.5), 0.0)), Vector((0.0, -1.0, 0.0)), Vector((1.0, 0.0, 0.0)))
+
+
+def entrance_face(layout: OfficeLayout, door: Door) -> Vector:
+    """The floor point at the middle of the entrance door's leaf, where an agent comes in and goes out."""
+    frame = entrance_frame(layout, door)
+    return frame.origin + frame.inward * ENTRANCE_LEAF_DEPTH
 
 
 def _has_back_wall(layout: OfficeLayout, row_min: int, col_min: int, col_max: int) -> bool:
@@ -351,42 +404,90 @@ def _slab(rect: FloorRect) -> MeshBuilder:
     return builder
 
 
-def _walls(rect: FloorRect, room: FloorRect, runs: list[GlassRun]) -> MeshBuilder:
+def _walls(rect: FloorRect, room: FloorRect, runs: list[GlassRun], entrance: WallFrame | None) -> MeshBuilder:
     """The back wall along the room's -row edge and the side wall along its
     -col edge, whichever the layout has, the side wall reaching into the
     corner: their room faces cut for the bake, their cut tops and open ends
-    in the shade, and a baseboard on each room face, broken where a
-    partition meets it. Faces the camera never sees are not built."""
+    in the shade, a baseboard on each room face, broken where a partition
+    meets it, and the entrance door on its face. Faces the camera never sees
+    are not built."""
     builder = MeshBuilder()
     height, bands = WALL_HEIGHT, WALL_BANDS - 1
+    door_reach = ENTRANCE_LEAF_WIDTH / 2 + ENTRANCE_CASING
     if room.row_min > rect.row_min:
         face, back = -room.row_min, -rect.row_min
         builder.add_quad_grid([(room.col_min, face, 0), (rect.col_max, face, 0), (rect.col_max, face, height), (room.col_min, face, height)], palette.WALL, round((rect.col_max - room.col_min) / WALL_CELL), bands)
         builder.add_quad_grid([(rect.col_min, face, height), (rect.col_max, face, height), (rect.col_max, back, height), (rect.col_min, back, height)], palette.WALL_SHADE, 0)
         builder.add_quad_grid([(rect.col_max, face, 0), (rect.col_max, back, 0), (rect.col_max, back, height), (rect.col_max, face, height)], palette.WALL_SHADE, 0, bands)
-        partitions = [run.line for run in runs if run.along == ROWS and abs(run.start - room.row_min) < EPSILON]
+        gaps = [(line - FRAME / 2, line + FRAME / 2) for line in (run.line for run in runs if run.along == ROWS and abs(run.start - room.row_min) < EPSILON)]
+        if entrance is not None and entrance.along.x != 0:
+            gaps.append((entrance.origin.x - door_reach, entrance.origin.x + door_reach))
         start = room.col_min + (BASEBOARD_DEPTH if room.col_min > rect.col_min else 0.0)
-        for low, high in _broken(start, rect.col_max, partitions):
+        for low, high in _broken(start, rect.col_max, gaps):
             _baseboard(builder, (low, face - BASEBOARD_DEPTH), (high, face))
     if room.col_min > rect.col_min:
         face, back = room.col_min, rect.col_min
         builder.add_quad_grid([(face, -rect.row_max, 0), (face, -room.row_min, 0), (face, -room.row_min, height), (face, -rect.row_max, height)], palette.WALL, round((rect.row_max - room.row_min) / WALL_CELL), bands)
         builder.add_quad_grid([(back, -rect.row_max, height), (face, -rect.row_max, height), (face, -room.row_min, height), (back, -room.row_min, height)], palette.WALL_SHADE, 0)
         builder.add_quad_grid([(back, -rect.row_max, 0), (face, -rect.row_max, 0), (face, -rect.row_max, height), (back, -rect.row_max, height)], palette.WALL_SHADE, 0, bands)
-        partitions = [run.line for run in runs if run.along == COLS and abs(run.start - room.col_min) < EPSILON]
-        for low, high in _broken(room.row_min, rect.row_max, partitions):
+        gaps = [(line - FRAME / 2, line + FRAME / 2) for line in (run.line for run in runs if run.along == COLS and abs(run.start - room.col_min) < EPSILON)]
+        if entrance is not None and entrance.along.y != 0:
+            gaps.append((-entrance.origin.y - door_reach, -entrance.origin.y + door_reach))
+        for low, high in _broken(room.row_min, rect.row_max, gaps):
             _baseboard(builder, (face, -high), (face + BASEBOARD_DEPTH, -low))
+    if entrance is not None:
+        _entrance(builder, entrance)
     return builder
 
 
-def _broken(start: float, end: float, partitions: list[float]) -> list[tuple[float, float]]:
-    """The stretches from start to end left between the posts of the partitions meeting a wall at `partitions`."""
+def _broken(start: float, end: float, gaps: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The stretches from start to end left between `gaps`: the posts of the partitions meeting a wall, a door's casing."""
     stretches, low = [], start
-    for line in sorted(partitions):
-        stretches.append((low, line - FRAME / 2))
-        low = line + FRAME / 2
+    for gap_low, gap_high in sorted(gaps):
+        stretches.append((low, gap_low))
+        low = gap_high
     stretches.append((low, end))
     return [(a, b) for a, b in stretches if b - a > EPSILON]
+
+
+def _entrance(builder: MeshBuilder, frame: WallFrame) -> None:
+    """A closed oak leaf with two grooves and a handle, in a charcoal casing
+    standing proud of it, on the wall's room face."""
+    half = ENTRANCE_LEAF_WIDTH / 2
+    leaf, casing = ENTRANCE_LEAF_DEPTH, ENTRANCE_CASING_DEPTH
+    _on_wall(builder, frame, (-half, half), (0.0, leaf), (0.0, ENTRANCE_LEAF_HEIGHT), palette.OAK, SMALL_CHAMFER, (2, 4))
+    groove_depth, groove_height = ENTRANCE_GROOVE
+    for share in ENTRANCE_GROOVES:
+        z = ENTRANCE_LEAF_HEIGHT * share
+        _on_wall(builder, frame, (-half + 0.06, half - 0.06), (leaf, leaf + groove_depth), (z - groove_height / 2, z + groove_height / 2), palette.OAK_SHADE, NO_BEVEL)
+    handle_length, handle_depth, handle_height = ENTRANCE_HANDLE
+    handle_end = half - ENTRANCE_HANDLE_INSET
+    handle_z = (ENTRANCE_HANDLE_HEIGHT - handle_height / 2, ENTRANCE_HANDLE_HEIGHT + handle_height / 2)
+    _on_wall(builder, frame, (handle_end - handle_length, handle_end), (leaf, leaf + handle_depth), handle_z, palette.CHARCOAL, FINE_CHAMFER)
+    for low, high in ((-half - ENTRANCE_CASING, -half), (half, half + ENTRANCE_CASING)):
+        _on_wall(builder, frame, (low, high), (0.0, casing), (0.0, ENTRANCE_LEAF_HEIGHT), palette.CHARCOAL, FINE_CHAMFER)
+    head = (ENTRANCE_LEAF_HEIGHT, ENTRANCE_LEAF_HEIGHT + ENTRANCE_CASING)
+    _on_wall(builder, frame, (-half - ENTRANCE_CASING, half + ENTRANCE_CASING), (0.0, casing), head, palette.CHARCOAL, FINE_CHAMFER)
+
+
+def _on_wall(
+    builder: MeshBuilder,
+    frame: WallFrame,
+    along: tuple[float, float],
+    depth: tuple[float, float],
+    z: tuple[float, float],
+    color: str,
+    bevel: Bevel,
+    cuts: tuple[int, int] = (0, 0),
+) -> None:
+    """A box on the wall's face, from `along[0]` to `along[1]` along it,
+    `depth[0]` to `depth[1]` out into the room and `z[0]` to `z[1]` up,
+    cut `cuts` times along the wall and up for the bake."""
+    centre = frame.origin + frame.along * ((along[0] + along[1]) / 2) + frame.inward * ((depth[0] + depth[1]) / 2)
+    length, thickness = along[1] - along[0], depth[1] - depth[0]
+    on_x = frame.along.x != 0
+    size = (length, thickness, z[1] - z[0]) if on_x else (thickness, length, z[1] - z[0])
+    builder.add_box(size, color, Placement((centre.x, centre.y, (z[0] + z[1]) / 2)), bevel, cuts=(cuts[0], 0, cuts[1]) if on_x else (0, cuts[0], cuts[1]))
 
 
 def _baseboard(builder: MeshBuilder, low: tuple[float, float], high: tuple[float, float]) -> None:

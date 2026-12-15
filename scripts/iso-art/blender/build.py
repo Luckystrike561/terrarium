@@ -4,21 +4,25 @@ the Godot client.
     blender -b --factory-startup -P scripts/iso-art/blender/build.py -- [--stages furniture,character,room,scale,catalogue] [--layout PATH]
 
 `furniture` builds every item of the office manifest by its archetype and
-the laptops the seats call for, bakes their occlusion one by one, saves
-sources/furniture.blend and exports godot/models/furniture.glb.
-`character` builds the 6.5-head figure, bakes it, keys `walk` and `idle`,
-solves its seated pose against a desk keyboard (`type`) and a laptop on the
-lap (`type_lap`), saves sources/character.blend and exports
-godot/models/character.glb. `room` generates the shell from the manifest and
-a layout (the bundled default layout unless --layout names another),
-refuses a shell whose parts overlap, seats a sitter on every seat and
-proves each one's hands on its keys and soles on its floor on every frame,
-bakes the shell with every item and laptop standing in it, and exports
-godot/models/room.glb with the markers that place the furniture, the
-sitters, their laptops and the walker: the layout is its source, so it has
-no .blend. `scale` and `catalogue` do the same, unseated, for the scale
-check's and the catalogue's layouts into scale.glb and catalogue.glb.
-Prints each stage's timings, counts, sizes and proofs as one JSON line.
+the laptop a workstation with no PC calls for, bakes their occlusion one by
+one, saves sources/furniture.blend and exports godot/models/furniture.glb.
+`character` builds the 6.5-head figure, bakes it, keys `walk`, `idle` and
+`raise_hand`, solves its seated pose against a desk keyboard, typing on it
+(`type`) and reading with its hands on it (`read`), and its rest, hands on
+its thighs (`sit`) or one raised (`sit_raise_hand`), saves
+sources/character.blend and exports godot/models/character.glb. `room`
+generates the shell from the manifest and a layout (the bundled default
+layout unless --layout names another), refuses a shell whose parts overlap,
+lays out where characters walk and sets the entrance door on the wall,
+seats a sitter on every seat and proves its soles on its floor, and a
+workstation's hands on its keys, on every frame of every seated clip the
+seat plays, bakes the shell with every item and laptop standing in it, and
+exports godot/models/room.glb with the markers that place the furniture,
+the seats, their laptops, the door and the walkways: the layout is its
+source, so it has no .blend. `scale` and `catalogue` do the same, with no
+one living in them, for the scale check's and the catalogue's layouts into
+scale.glb and catalogue.glb. Prints each stage's timings, counts, sizes and
+proofs as one JSON line.
 """
 
 import argparse
@@ -37,25 +41,27 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 # Blender runs this file as a script, so the package is importable only once its directory is on the path.
+from office3d.clips import READ, SIT, SIT_RAISE_HAND, TYPE  # noqa: E402
 from office3d.contact_proof import SeatContact, prove_contacts  # noqa: E402
-from office3d.ergonomics import LAP_BASE_BOTTOM, LAPTOP_SIZE, lap_keyboard_target  # noqa: E402
-from office3d.figure import FIGURE_RIG, OFFICE_HEAD_RATIO, OFFICE_OUTFITS, build_figure, proportions  # noqa: E402
-from office3d.figure_motion import WALK_CYCLE_SECONDS, bake_walk_and_idle, walk_stride_m  # noqa: E402
+from office3d.ergonomics import keyboard_target  # noqa: E402
+from office3d.figure import FAR, FIGURE_RIG, OFFICE_HEAD_RATIO, OFFICE_OUTFITS, build_body, build_figure, proportions  # noqa: E402
+from office3d.figure_motion import WALK_CYCLE_SECONDS, bake_raised_hand, bake_walk_and_idle, walk_stride_m  # noqa: E402
 from office3d.furniture import SURFACE_PLACEMENT, WALL_PLACEMENT, LibraryItem, bake_library, build_library  # noqa: E402
 from office3d.gltf import export_glb  # noqa: E402
 from office3d.layout import OfficeLayout, load_layout  # noqa: E402
 from office3d.manifest import OfficeManifest, load_manifest  # noqa: E402
-from office3d.markers import add_plan_markers, placement_matrix  # noqa: E402
+from office3d.markers import add_plan_markers, add_seat_markers, placement_matrix  # noqa: E402
 from office3d.materials import Palette  # noqa: E402
 from office3d.meshes import MeshBuilder  # noqa: E402
 from office3d.occlusion import OcclusionBake, bake_occlusion  # noqa: E402
 from office3d.overlaps import overlapping_parts  # noqa: E402
 from office3d.placements import OfficePlan, plan_office  # noqa: E402
-from office3d.props import LAP_POSE, POSE_CLIPS, POSE_TARGETS  # noqa: E402
-from office3d.seated_pose import VertexGroups, bake_typing_loop, millimetres, solve_seated_pose, standing_sole_gap_mm, surface_top  # noqa: E402
-from office3d.shell import build_shell  # noqa: E402
+from office3d.seated_pose import CONTACT_TOLERANCE, VertexGroups, bake_reading_loop, bake_typing_loop, millimetres, solve_seated_pose, standing_sole_gap_mm  # noqa: E402
+from office3d.seated_rest import RestLoop, bake_raising_loop, bake_sitting_loop, solve_resting_pose  # noqa: E402
+from office3d.shell import build_shell, entrance_face  # noqa: E402
 from office3d.showcase import catalogue_layout, scale_check_layout  # noqa: E402
-from office3d.sitters import Sitter, plan_sitters  # noqa: E402
+from office3d.sitters import DESK_POSE, Sitter, plan_sitters  # noqa: E402
+from office3d.walkways import Walkways, plan_walkways  # noqa: E402
 
 logger = logging.getLogger("terrarium.blender")
 
@@ -73,9 +79,6 @@ FURNITURE_BAKE = OcclusionBake(distance_units=0.35, strength=0.65)
 ROOM_BAKE = FURNITURE_BAKE
 CHARACTER_BAKE = OcclusionBake(distance_units=0.15, strength=0.4)
 GROUND_SIZE_UNITS = 6.0
-LAP_REST_STEP = 0.01
-LAP_REST_TOLERANCE = 0.001
-"""A laptop on the lap may stand at most this far above the thighs' highest point under it, and never below it."""
 
 
 def default_layout_path() -> Path:
@@ -116,29 +119,20 @@ def stage_character(_manifest: OfficeManifest, _layout: Path) -> dict[str, objec
     palette = Palette()
     body = proportions(OFFICE_HEAD_RATIO)
     armature, mesh = build_figure(body, OFFICE_OUTFITS[0], palette, "character")
+    far = build_body(armature, body, OFFICE_OUTFITS[0], palette, "character", FAR)
     ground = _add_ground(palette)
-    bake_seconds = bake_occlusion([mesh], CHARACTER_BAKE)
+    bake_seconds = sum(_bake_alone(baked, [mesh, far]) for baked in (mesh, far))
     bpy.data.objects.remove(ground)
     bake_walk_and_idle(armature, body)
+    bake_raised_hand(armature)
     groups = VertexGroups([mesh])
     standing = standing_sole_gap_mm(armature, groups, FIGURE_RIG)
-    poses: dict[str, object] = {}
-    for pose_name, target_of in POSE_TARGETS.items():
-        target = target_of()
-        pose = solve_seated_pose(armature, groups, FIGURE_RIG, target)
-        lap_rest = _lap_rest_gap_mm(groups) if pose_name == LAP_POSE else None
-        loop = bake_typing_loop(armature, groups, FIGURE_RIG, pose, target, POSE_CLIPS[pose_name])
-        poses[pose_name] = {
-            "clip": POSE_CLIPS[pose_name],
-            "lean_deg": pose.lean_deg,
-            "elbow_deg": {side: round(value, 1) for side, value in pose.elbow_deg.items()},
-            "knee_deg": {side: round(value, 1) for side, value in pose.knee_deg.items()},
-            "seated_sole_gap_mm": {side: millimetres(value) for side, value in pose.sole_gap_m.items()},
-            "hand_gap_mm": {side: [min(values), max(values)] for side, values in loop.gap_mm.items()},
-            "hands_on_keyboard_whole_loop": loop.always_on_keyboard,
-            "key_top_m": round(target.key_top_z, 4),
-            **({"lap_rest_gap_mm": lap_rest} if lap_rest is not None else {}),
-        }
+    target = keyboard_target()
+    seated = solve_seated_pose(armature, groups, FIGURE_RIG, target)
+    on_keys = {clip: bake(armature, groups, FIGURE_RIG, seated, target, clip) for clip, bake in ((TYPE, bake_typing_loop), (READ, bake_reading_loop))}
+    rest = solve_resting_pose(armature, groups, FIGURE_RIG, seated)
+    resting = {clip: bake(armature, groups, FIGURE_RIG, rest, clip) for clip, bake in ((SIT, bake_sitting_loop), (SIT_RAISE_HAND, bake_raising_loop))}
+    _require_hands_on_thighs(resting)
     bpy.context.view_layer.update()
     height = max((mesh.matrix_world @ Vector(corner)).z for corner in mesh.bound_box)
     armature["label"] = f"B figure, {OFFICE_HEAD_RATIO:g} heads"
@@ -147,38 +141,58 @@ def stage_character(_manifest: OfficeManifest, _layout: Path) -> dict[str, objec
     armature["outfits"] = [[outfit.shirt, outfit.hair, outfit.skin] for outfit in OFFICE_OUTFITS]
     metrics = {
         "triangles": triangle_count(mesh),
+        "far_triangles": triangle_count(far),
         "bones": len(armature.data.bones),
         "height_m": round(height, 3),
         "actions": {action.name: [round(frame) for frame in action.frame_range] for action in bpy.data.actions},
         "standing_sole_gap_mm": standing,
-        "poses": poses,
+        "seated": {
+            "lean_deg": seated.lean_deg,
+            "elbow_deg": {side: round(value, 1) for side, value in seated.elbow_deg.items()},
+            "knee_deg": {side: round(value, 1) for side, value in seated.knee_deg.items()},
+            "sole_gap_mm": {side: millimetres(value) for side, value in seated.sole_gap_m.items()},
+            "key_top_m": round(target.key_top_z, 4),
+        },
+        "on_keys": {clip: {"hand_gap_mm": {side: [min(values), max(values)] for side, values in loop.gap_mm.items()}, "on_keyboard_whole_loop": loop.always_on_keyboard} for clip, loop in on_keys.items()},
+        "resting": {
+            "lean_deg": rest.lean_deg,
+            "elbow_deg": {side: round(value, 1) for side, value in rest.elbow_deg.items()},
+            "thigh_gap_mm": {clip: {side: [min(values), max(values)] for side, values in loop.thigh_gap_mm.items()} for clip, loop in resting.items()},
+        },
         "occlusion_bake_s": round(bake_seconds, 2),
     }
     return _save_and_export("character", metrics)
 
 
-def _lap_rest_gap_mm(groups: VertexGroups) -> float:
-    """How far the laptop on the lap stands above the thighs' highest point under its base, in the solved pose."""
-    target = lap_keyboard_target()
-    width, depth, _ = LAPTOP_SIZE
-    top = surface_top(groups.triangles(FIGURE_RIG.thigh_bones), (-width / 2, width / 2), (target.near_edge_y - depth, target.near_edge_y), LAP_REST_STEP)
-    gap = LAP_BASE_BOTTOM - top
-    if not 0.0 <= gap <= LAP_REST_TOLERANCE:
-        raise RuntimeError(f"the laptop on the lap stands {millimetres(gap)} mm above the thighs (top {top:.5f} m): set LAP_BASE_BOTTOM to rest it on them")
-    return millimetres(gap)
+def _bake_alone(baked: bpy.types.Object, bodies: list[bpy.types.Object]) -> float:
+    """Bakes `baked`'s occlusion with the other bodies, which stand in the same place, hidden from the bake."""
+    others = [body for body in bodies if body is not baked]
+    for body in others:
+        body.hide_render = True
+    seconds = bake_occlusion([baked], CHARACTER_BAKE)
+    for body in others:
+        body.hide_render = False
+    return seconds
+
+
+def _require_hands_on_thighs(loops: dict[str, RestLoop]) -> None:
+    """Stops the build when a resting hand misses its thigh on any frame by more than the contact tolerance."""
+    limit = millimetres(CONTACT_TOLERANCE)
+    for clip, loop in loops.items():
+        for side, gaps in loop.thigh_gap_mm.items():
+            worst = max(gaps, key=abs)
+            if abs(worst) > limit:
+                raise RuntimeError(f"{clip}: the {side} hand misses its thigh by {worst} mm")
 
 
 def stage_room(manifest: OfficeManifest, layout_path: Path) -> dict[str, object]:
     layout = load_layout(layout_path, manifest.void_tile, manifest.wall_tile)
     source = str(layout_path.relative_to(REPO_ROOT)) if layout_path.is_relative_to(REPO_ROOT) else str(layout_path)
-    metrics = _furnished_room(manifest, layout, "room", seated=True)
-    if metrics["walk_start"] is None:
-        raise RuntimeError(f"{source} has no octagon of free floor for the walking worker")
-    return {"layout": source, **metrics}
+    return {"layout": source, **_furnished_room(manifest, layout, "room", lived_in=True)}
 
 
 def stage_scale(manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
-    return _furnished_room(manifest, scale_check_layout(manifest), "scale", seated=False)
+    return _furnished_room(manifest, scale_check_layout(manifest), "scale", lived_in=False)
 
 
 def stage_catalogue(manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
@@ -186,26 +200,29 @@ def stage_catalogue(manifest: OfficeManifest, _layout: Path) -> dict[str, object
     items = {manifest.variant_of_type(placed.type)[0].id for placed in layout.furniture}
     if items != set(manifest.furniture):
         raise RuntimeError(f"the catalogue leaves out {sorted(set(manifest.furniture) - items)}")
-    return {"items": len(items), **_furnished_room(manifest, layout, "catalogue", seated=False)}
+    return {"items": len(items), **_furnished_room(manifest, layout, "catalogue", lived_in=False)}
 
 
-def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str, seated: bool) -> dict[str, object]:
+def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str, lived_in: bool) -> dict[str, object]:
     """Generates the shell of `layout`, checks it, bakes it with the layout's
-    furniture (and, `seated`, its sitters' laptops) standing in it, proves
-    every sitter's contacts when `seated`, and exports it with its markers as
-    godot/models/<name>.glb."""
+    furniture (and, `lived_in`, its workstations' laptops) standing in it,
+    and exports it with its markers as godot/models/<name>.glb. A room
+    `lived_in` also has its walkways laid out, its entrance door on the wall
+    and every sitter's contacts proved, and carries the markers of its seats,
+    door and walkways."""
     reset_scene()
     palette = Palette()
     plan = plan_office(manifest, layout)
     sitters = plan_sitters(plan)
-    shell = build_shell(layout, _occluder_rects(plan), palette)
+    walkways = plan_walkways(layout, plan) if lived_in else None
+    shell = build_shell(layout, _occluder_rects(plan), palette, entrance=walkways.door if walkways is not None else None)
     overlaps = overlapping_parts(shell.solids)
     if overlaps:
         raise RuntimeError(f"{len(overlaps)} overlapping parts in the shell, first {overlaps[0]}")
     library = build_library(manifest, palette)
     placed = _stand_furniture(plan, library)
-    props = _stand_props(sitters, library) if seated else {}
-    contacts = prove_contacts(sitters, _keyboards(sitters, placed, props), CHARACTER_SOURCE) if seated else []
+    props = _stand_props(sitters, library) if lived_in else {}
+    contacts = prove_contacts(sitters, _keyboards(sitters, placed, props), CHARACTER_SOURCE) if lived_in else []
     for entry in library:
         for obj in [*entry.meshes, entry.root]:
             bpy.data.objects.remove(obj)
@@ -216,7 +233,9 @@ def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str, s
         glass.hide_render = False
     for obj in [copy for copies in [*placed.values(), *props.values()] for copy in copies]:
         bpy.data.objects.remove(obj)
-    markers = add_plan_markers(plan, sitters, with_props=seated)
+    markers = add_plan_markers(plan)
+    if walkways is not None:
+        markers += add_seat_markers(layout, sitters, walkways, entrance_face(layout, walkways.door))
     started = time.perf_counter()
     path = MODELS_DIR / f"{name}.glb"
     export_glb(path)
@@ -224,13 +243,11 @@ def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str, s
     return {
         "placements": len(plan.items),
         "seats": len(plan.seats),
-        "props": sum(1 for sitter in sitters if sitter.prop is not None) if seated else 0,
-        "walk_start": [plan.walk_start.col, plan.walk_start.row, plan.walk_start.leg_tiles] if plan.walk_start is not None else None,
         "markers": len(markers),
         "overlapping_parts": len(overlaps),
         "triangles": sum(triangles.values()),
         "triangles_by_part": triangles,
-        "contacts": _contact_summary(contacts) if seated else None,
+        **({"walkways": _walkways_summary(sitters, walkways), "contacts": _contact_summary(contacts)} if walkways is not None else {}),
         "occlusion_bake_s": round(bake_seconds, 2),
         "export_s": round(time.perf_counter() - started, 2),
         "bytes": path.stat().st_size,
@@ -272,19 +289,33 @@ def _copies(meshes: list[bpy.types.Object], matrix: Matrix, owner: str) -> list[
 
 
 def _keyboards(sitters: list[Sitter], placed: dict[str, list[bpy.types.Object]], props: dict[str, list[bpy.types.Object]]) -> dict[str, list[bpy.types.Object]]:
-    """The meshes each sitter's keyboard is part of: its PC's, or its laptop's."""
-    return {sitter.seat.id: placed[sitter.keyboard_uid] if sitter.keyboard_uid is not None else props[sitter.seat.id] for sitter in sitters}
+    """The meshes each workstation's keyboard is part of: its PC's, or its laptop's."""
+    return {sitter.seat.id: placed[sitter.keyboard_uid] if sitter.keyboard_uid is not None else props[sitter.seat.id] for sitter in sitters if sitter.is_workstation}
+
+
+def _walkways_summary(sitters: list[Sitter], walkways: Walkways) -> dict[str, object]:
+    agent_seats = [sitter for sitter in sitters if sitter.seat.id not in walkways.reserved_seats]
+    return {
+        "door": {"wall": list(walkways.door.wall), "entry": list(walkways.door.entry)},
+        "walkable_tiles": len(walkways.walkable),
+        "standing_spots": len(walkways.standing),
+        "reserved_seats": sorted(walkways.reserved_seats),
+        "agent_seats": {pose: sum(1 for sitter in agent_seats if sitter.pose == pose) for pose in sorted({sitter.pose for sitter in sitters})},
+        "agent_seats_unreached": sorted(sitter.seat.id for sitter in agent_seats if sitter.seat.id not in walkways.approaches),
+        "workstations_by_keyboard": {"pc": sum(1 for sitter in agent_seats if sitter.keyboard_uid), "laptop": sum(1 for sitter in agent_seats if sitter.pose == DESK_POSE and not sitter.keyboard_uid)},
+    }
 
 
 def _contact_summary(contacts: list[SeatContact]) -> dict[str, object]:
+    on_keys = [contact for contact in contacts if contact.hand_gap_mm is not None]
     return {
-        "sitters": len(contacts),
-        "by_pose": {pose: sum(1 for contact in contacts if contact.pose == pose) for pose in sorted({contact.pose for contact in contacts})},
+        "seat_clips": len(contacts),
+        "by_pose_and_clip": {f"{pose}/{clip}": sum(1 for contact in contacts if (contact.pose, contact.clip) == (pose, clip)) for pose, clip in sorted({(contact.pose, contact.clip) for contact in contacts})},
         "frames_each": sorted({contact.frames for contact in contacts}),
-        "hand_gap_mm": [min(contact.hand_gap_mm[0] for contact in contacts), max(contact.hand_gap_mm[1] for contact in contacts)],
+        "hand_gap_mm": [min(contact.hand_gap_mm[0] for contact in on_keys), max(contact.hand_gap_mm[1] for contact in on_keys)],
         "sole_gap_mm": [min(contact.sole_gap_mm[0] for contact in contacts), max(contact.sole_gap_mm[1] for contact in contacts)],
-        "all_on_keyboard": all(contact.on_keyboard for contact in contacts),
-        "per_seat": {contact.seat: [contact.pose, *contact.hand_gap_mm, *contact.sole_gap_mm] for contact in contacts},
+        "all_on_keyboard": all(contact.on_keyboard for contact in on_keys),
+        "per_seat": {seat: {contact.clip: [*(contact.hand_gap_mm or ()), *contact.sole_gap_mm] for contact in contacts if contact.seat == seat} for seat in dict.fromkeys(contact.seat for contact in contacts)},
     }
 
 

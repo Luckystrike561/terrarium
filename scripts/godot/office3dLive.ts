@@ -1,0 +1,459 @@
+/**
+ * The 3D office's live agents end to end, for `npm run godot:office3d`. The
+ * page's /ws runs through the check's proxy, which sends agents and what
+ * they do as the server would, and LiveCheckHook3D tells what the office
+ * draws for them:
+ *
+ * - twenty agents join and come in at the door, walk the free floor without
+ *   cutting a corner of furniture to the tile their seat is approached from,
+ *   and sit down at a workstation each, typing, each workstation's PC on;
+ * - one reads, one asks for a permission, one is done and one waits for
+ *   input, and each plays what that is and shows the current client's badge
+ *   and bubble for it;
+ * - agents join until every seat is taken and two more: the last
+ *   workstations, then the lounge seats, where an agent at work sits and
+ *   never types, then the standing spots by the door, in order;
+ * - an agent at a workstation leaves: it walks out at the door and fades,
+ *   an agent at work moves from a lounge seat to the freed workstation and a
+ *   standing one takes the freed lounge seat;
+ * - quota meters stand as jars on the coffee machine, a hovered character
+ *   shows its label, and wheeled in to the frame's corner, where most
+ *   characters are off the frame, no badge, bubble, label or jar leaves it;
+ *   every character is drawn with its far body at the fitted view and with
+ *   its near one wheeled in;
+ * - every agent leaves and the office is empty again.
+ *
+ * Frame times are sampled from the page's own animation frames.
+ */
+import { setTimeout as sleep } from 'node:timers/promises';
+
+import type { Page } from '@playwright/test';
+
+import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
+import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
+import type { OfficeScene3D } from './office3dExpectations.js';
+import {
+  type Activity,
+  CLIPS,
+  type LiveCharacter3D,
+  type LiveState3D,
+  LOUNGE_POSE,
+  detailFailures,
+  expectedClip,
+  overlayFailures,
+  settledFailures,
+  trailFailures,
+  walkableTiles,
+  WORKSTATION_POSE,
+} from './office3dLiveExpectations.js';
+import type { TransportProxy } from './transportProxy.js';
+
+const REQUEST_HOOK = '__terrariumOffice3dLive';
+const STATE_HOOK = '__terrariumOffice3dLiveState';
+/** How many agents the frame time is measured with on screen. */
+export const AGENTS_ON_SCREEN = 20;
+const FIRST_AGENT_ID = 9001;
+/** Agents past the seat count, who stand. */
+const STANDING_AGENTS = 2;
+const READING_TOOL = 'Read';
+const WORKING_TOOL = 'Edit';
+const PC_ON = 'on';
+/** Walking in from the door to the farthest seat at 1.5 m a second, sitting, with room to spare. */
+const SETTLE_TIMEOUT_MS = 90_000;
+const CHANGE_TIMEOUT_MS = 5_000;
+const POLL_MS = 100;
+/** How long the frame time is sampled for. */
+export const FRAME_SAMPLE_MS = 5_000;
+/** Wheel gestures are events more than the camera's 150 ms apart. */
+const WHEEL_GESTURE_MS = 250;
+const ZOOM_STEPS = 3;
+
+/** The page globals the check reaches, typed here because scripts compile without the DOM library. */
+type PageGlobals = Record<string, unknown>;
+
+export interface FrameTimes {
+  frames: number;
+  medianMs: number;
+  p95Ms: number;
+}
+
+export interface LiveRun {
+  page: Page;
+  proxy: TransportProxy;
+  scene: OfficeScene3D;
+  layout: OfficeLayout;
+  manifest: OfficeManifest;
+  frame: { width: number; height: number };
+  /** How many screen px a frame px spans. */
+  stretch: number;
+  /** Saves the canvas as the office's image. */
+  screenshot: () => Promise<void>;
+}
+
+export async function readLive3D(page: Page): Promise<LiveState3D> {
+  return page.evaluate(
+    ({ request, state }) => {
+      const globals = globalThis as unknown as PageGlobals;
+      (globals[request] as () => void)();
+      return globals[state] as LiveState3D;
+    },
+    { request: REQUEST_HOOK, state: STATE_HOOK },
+  );
+}
+
+async function waitForLive3D(
+  page: Page,
+  accept: (state: LiveState3D) => boolean,
+  timeoutMs: number,
+  what: string,
+): Promise<LiveState3D> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const state = await readLive3D(page);
+    if (accept(state)) return state;
+    if (Date.now() > deadline) {
+      const moving = state.characters.filter((character) => character.moving).length;
+      throw new Error(
+        `${what} not within ${timeoutMs} ms: ${state.characters.length} characters, ${moving} moving, ${state.leaving} leaving`,
+      );
+    }
+    await sleep(POLL_MS);
+  }
+}
+
+/**
+ * The page's animation frames over `durationMs`: how long each took. The
+ * sampler runs as source text, since tsx would name its callbacks with a
+ * helper the page does not have.
+ */
+export async function measureFrames(page: Page, durationMs = FRAME_SAMPLE_MS): Promise<FrameTimes> {
+  const intervals = await page.evaluate<number[]>(`new Promise((resolve) => {
+    const times = [];
+    let last = performance.now();
+    const end = last + ${durationMs};
+    const tick = (now) => {
+      times.push(now - last);
+      last = now;
+      if (now < end) requestAnimationFrame(tick);
+      else resolve(times);
+    };
+    requestAnimationFrame(tick);
+  })`);
+  intervals.sort((a, b) => a - b);
+  const [medianMs, p95Ms] = [0.5, 0.95].map(
+    (share) => Math.round(intervals[Math.floor(intervals.length * share)] * 10) / 10,
+  );
+  return { frames: intervals.length, medianMs, p95Ms };
+}
+
+const settled = (count: number) => (state: LiveState3D) =>
+  state.characters.length === count &&
+  state.characters.every((c) => !c.moving) &&
+  state.leaving === 0;
+
+/** Twenty agents in at the door and seated, typing, and the triangles the office then draws. */
+export async function seatAgents(
+  run: LiveRun,
+): Promise<{ failures: string[]; ids: number[]; triangles: number }> {
+  const ids = Array.from({ length: AGENTS_ON_SCREEN }, (_, index) => FIRST_AGENT_ID + index);
+  run.proxy.send([
+    JSON.stringify({ type: 'providerCapabilities', providers: [{ readingTools: [READING_TOOL] }] }),
+    ...ids.map((id, index) =>
+      JSON.stringify({ type: 'agentCreated', id, palette: index, folderName: `project-${index}` }),
+    ),
+  ]);
+  const state = await waitForLive3D(
+    run.page,
+    settled(ids.length),
+    SETTLE_TIMEOUT_MS,
+    `${ids.length} agents seated`,
+  );
+  const walkable = walkableTiles(run.layout, run.manifest);
+  const failures: string[] = [];
+  for (const character of state.characters) {
+    failures.push(...trailFailures(character, run.scene, walkable));
+    failures.push(...settledFailures(character, 'typing'));
+    if (character.pose !== WORKSTATION_POSE)
+      failures.push(`agent ${character.id}: given ${character.seat} with a workstation free`);
+  }
+  failures.push(...seatUseFailures(state, run.scene));
+  failures.push(...screenFailures(state, run.scene));
+  return { failures: failures.map((f) => `seat: ${f}`), ids, triangles: state.triangles };
+}
+
+/** One agent reads, one asks for a permission, one is done, one waits for input. */
+export async function changeActivities(run: LiveRun, ids: number[]): Promise<string[]> {
+  const [reader, asker, finisher, waiter] = ids;
+  run.proxy.send([
+    JSON.stringify({
+      type: 'agentToolStart',
+      id: reader,
+      toolId: 'read-1',
+      status: 'Reading notes.md',
+      toolName: READING_TOOL,
+    }),
+    JSON.stringify({
+      type: 'agentToolStart',
+      id: asker,
+      toolId: 'edit-1',
+      status: 'Editing main.ts',
+      toolName: WORKING_TOOL,
+    }),
+    JSON.stringify({ type: 'agentToolPermission', id: asker }),
+    JSON.stringify({ type: 'agentStatus', id: finisher, status: 'waiting' }),
+    JSON.stringify({ type: 'agentStatus', id: waiter, status: 'waiting', awaitingInput: true }),
+  ]);
+  const expected: Record<number, { activity: Activity; bubble: string | null; badge: string }> = {
+    [reader]: { activity: 'reading', bubble: null, badge: 'status-working' },
+    [asker]: { activity: 'permission', bubble: 'bubble-permission', badge: 'status-permission' },
+    [finisher]: { activity: 'resting', bubble: 'bubble-waiting', badge: 'status-done' },
+    [waiter]: { activity: 'resting', bubble: null, badge: 'status-waiting-input' },
+  };
+  let state: LiveState3D;
+  try {
+    // The hook reads each badge from the roster when asked, but a clip changes
+    // only on the office's next sync, a frame later: wait for both.
+    state = await waitForLive3D(
+      run.page,
+      (s) =>
+        Object.entries(expected).every(([id, want]) => {
+          const character = s.characters.find((c) => c.id === Number(id));
+          return (
+            character?.badge?.sprite === want.badge &&
+            character.clip === expectedClip(character, want.activity)
+          );
+        }),
+      CHANGE_TIMEOUT_MS,
+      'the four activities drawn and played',
+    );
+  } catch (error) {
+    return [`activity: ${(error as Error).message}`];
+  }
+  const failures: string[] = [];
+  for (const [id, want] of Object.entries(expected)) {
+    const character = state.characters.find((c) => c.id === Number(id))!;
+    failures.push(...settledFailures(character, want.activity));
+    if ((character.bubble?.sprite ?? null) !== want.bubble) {
+      failures.push(
+        `agent ${id}: bubble ${character.bubble?.sprite ?? 'none'}, ${want.activity} shows ${want.bubble ?? 'none'}`,
+      );
+    }
+  }
+  failures.push(...overlayFailures('fitted view', state, run.frame));
+  return failures.map((f) => `activity: ${f}`);
+}
+
+/** Agents join until every seat is taken and STANDING_AGENTS more. */
+export async function fillTheOffice(
+  run: LiveRun,
+  ids: number[],
+): Promise<{ failures: string[]; ids: number[] }> {
+  const agentSeats = run.scene.seats.filter((seat) => !seat.reserved && seat.approach !== null);
+  const workstations = agentSeats.filter((seat) => seat.pose === WORKSTATION_POSE).length;
+  const joining = Array.from(
+    { length: agentSeats.length + STANDING_AGENTS - ids.length },
+    (_, index) => FIRST_AGENT_ID + ids.length + index,
+  );
+  run.proxy.send(
+    joining.map((id, index) =>
+      JSON.stringify({ type: 'agentCreated', id, palette: ids.length + index }),
+    ),
+  );
+  const all = [...ids, ...joining];
+  const state = await waitForLive3D(
+    run.page,
+    settled(all.length),
+    SETTLE_TIMEOUT_MS,
+    'every seat taken',
+  );
+  const failures: string[] = [];
+  const joined = state.characters.filter((c) => joining.includes(c.id));
+  const atWorkstations = joined.filter((c) => c.pose === WORKSTATION_POSE).length;
+  if (atWorkstations !== workstations - ids.length) {
+    failures.push(
+      `${atWorkstations} of the agents joining took a workstation, ${workstations - ids.length} were free`,
+    );
+  }
+  const walkable = walkableTiles(run.layout, run.manifest);
+  for (const character of joined) {
+    failures.push(...trailFailures(character, run.scene, walkable));
+    failures.push(...settledFailures(character, 'typing'));
+  }
+  const standing = state.characters.filter((c) => c.seat === null);
+  const firstSpots = run.scene.standing
+    .slice(0, STANDING_AGENTS)
+    .map(([col, row]) => `${col},${row}`)
+    .sort();
+  const spots = standing.map((c) => `${c.spot![0]},${c.spot![1]}`).sort();
+  if (JSON.stringify(spots) !== JSON.stringify(firstSpots)) {
+    failures.push(
+      `standing on ${spots.join(' ')}, the first spots by the door are ${firstSpots.join(' ')}`,
+    );
+  }
+  failures.push(...seatUseFailures(state, run.scene));
+  failures.push(...overlayFailures('full office', state, run.frame));
+  return { failures: failures.map((f) => `overflow: ${f}`), ids: all };
+}
+
+/** A workstation's agent leaves: it walks out, an agent at work on a lounge seat moves up, a standing one sits. */
+export async function leaveAWorkstation(
+  run: LiveRun,
+  ids: number[],
+): Promise<{ failures: string[]; ids: number[] }> {
+  const before = await readLive3D(run.page);
+  const leaver = before.characters.find(
+    (c) => c.pose === WORKSTATION_POSE && c.clip === CLIPS.typing,
+  )!;
+  const lounging = new Set(
+    before.characters.filter((c) => c.pose === LOUNGE_POSE).map((c) => c.id),
+  );
+  const standing = new Set(before.characters.filter((c) => c.seat === null).map((c) => c.id));
+  run.proxy.send([JSON.stringify({ type: 'agentClosed', id: leaver.id })]);
+  const left = ids.filter((id) => id !== leaver.id);
+  let state: LiveState3D;
+  try {
+    state = await waitForLive3D(
+      run.page,
+      (s) =>
+        settled(left.length)(s) &&
+        s.characters.filter((c) => c.seat === null).length === STANDING_AGENTS - 1,
+      SETTLE_TIMEOUT_MS,
+      'the office settled after an agent left',
+    );
+  } catch (error) {
+    return { failures: [`leave: ${(error as Error).message}`], ids: left };
+  }
+  const failures: string[] = [];
+  const movedUp = state.characters.find((c) => lounging.has(c.id) && c.pose === WORKSTATION_POSE);
+  if (!movedUp) failures.push('no agent at work moved from a lounge seat to the freed workstation');
+  else failures.push(...settledFailures(movedUp, 'typing'));
+  const sat = state.characters.find((c) => standing.has(c.id) && c.seat !== null);
+  if (!sat) failures.push('no standing agent took the freed lounge seat');
+  failures.push(...seatUseFailures(state, run.scene));
+  return { failures: failures.map((f) => `leave: ${f}`), ids: left };
+}
+
+/** Quota jars, a hovered label, and every overlay inside the frame wheeled in to its corner. */
+export async function checkOverlays(run: LiveRun): Promise<string[]> {
+  const now = Date.now();
+  run.proxy.send([
+    JSON.stringify({
+      type: 'quotaUpdate',
+      meters: [
+        {
+          id: 'claude:5h',
+          providerId: 'claude',
+          label: '5-hour window',
+          usedFraction: 0.42,
+          observedAt: now,
+          stale: false,
+        },
+        {
+          id: 'claude:7d',
+          providerId: 'claude',
+          label: 'Weekly',
+          usedFraction: 0.91,
+          observedAt: now,
+          stale: false,
+        },
+      ],
+    }),
+  ]);
+  const failures: string[] = [];
+  let state = await waitForLive3D(
+    run.page,
+    (s) => s.jars.length === 2,
+    CHANGE_TIMEOUT_MS,
+    'two jars drawn',
+  );
+  const hovered = state.characters.find((c) => c.feet[1] - c.head[1] > 0 && c.seat !== null)!;
+  await run.page.mouse.move(
+    hovered.feet[0] * run.stretch,
+    ((hovered.feet[1] + hovered.head[1]) / 2) * run.stretch,
+  );
+  try {
+    state = await waitForLive3D(
+      run.page,
+      (s) => s.label !== null,
+      CHANGE_TIMEOUT_MS,
+      'a label on hovering a character',
+    );
+  } catch (error) {
+    failures.push((error as Error).message);
+  }
+  await run.screenshot();
+  failures.push(...overlayFailures('fitted view', state, run.frame));
+  failures.push(...detailFailures('fitted view', state));
+  await run.page.mouse.move(1, 1);
+  for (let step = 0; step < ZOOM_STEPS; step++) {
+    await run.page.mouse.wheel(0, -100);
+    await sleep(WHEEL_GESTURE_MS);
+  }
+  state = await waitForLive3D(
+    run.page,
+    (s) => s.zoom === 1 + ZOOM_STEPS,
+    CHANGE_TIMEOUT_MS,
+    `zoom ${1 + ZOOM_STEPS}`,
+  );
+  const offFrame = state.characters.filter(
+    (c) =>
+      c.feet[0] < 0 || c.feet[1] < 0 || c.feet[0] > run.frame.width || c.feet[1] > run.frame.height,
+  ).length;
+  if (offFrame === 0)
+    failures.push(`zoom ${state.zoom}: no character off the frame, so nothing was clamped`);
+  failures.push(...overlayFailures(`zoom ${state.zoom} at the corner`, state, run.frame));
+  failures.push(...detailFailures(`zoom ${state.zoom}`, state));
+  for (let step = 0; step < ZOOM_STEPS; step++) {
+    await run.page.mouse.wheel(0, 100);
+    await sleep(WHEEL_GESTURE_MS);
+  }
+  return failures.map((f) => `overlays: ${f}`);
+}
+
+/** Every agent leaves, and the office is empty. */
+export async function emptyTheOffice(run: LiveRun, ids: number[]): Promise<string[]> {
+  run.proxy.send(ids.map((id) => JSON.stringify({ type: 'agentClosed', id })));
+  try {
+    await waitForLive3D(run.page, settled(0), SETTLE_TIMEOUT_MS, 'the office empty');
+    return [];
+  } catch (error) {
+    return [`empty: ${(error as Error).message}`];
+  }
+}
+
+/** No seat held twice, none in the CTO's office, none the door does not reach. */
+function seatUseFailures(state: LiveState3D, scene: OfficeScene3D): string[] {
+  const failures: string[] = [];
+  const seats = new Map(scene.seats.map((seat) => [seat.id, seat]));
+  const held = new Map<string, number>();
+  for (const character of state.characters) {
+    if (character.seat === null) continue;
+    const seat = seats.get(character.seat);
+    if (!seat || seat.reserved || seat.approach === null)
+      failures.push(`agent ${character.id} on ${character.seat}, which no agent is given`);
+    const holder = held.get(character.seat);
+    if (holder !== undefined)
+      failures.push(`agents ${holder} and ${character.id} both on ${character.seat}`);
+    held.set(character.seat, character.id);
+  }
+  return failures;
+}
+
+/** Every workstation PC on exactly while its agent sits at it at work. */
+function screenFailures(state: LiveState3D, scene: OfficeScene3D): string[] {
+  const failures: string[] = [];
+  const working = new Set(
+    state.characters
+      .filter((c: LiveCharacter3D) => c.clip === CLIPS.typing || c.clip === CLIPS.reading)
+      .map((c) => c.seat),
+  );
+  for (const seat of scene.seats) {
+    if (!seat.keyboard || seat.reserved) continue;
+    const isOn = state.screens[seat.keyboard] === PC_ON;
+    if (isOn !== working.has(seat.id))
+      failures.push(
+        `${seat.keyboard} is ${state.screens[seat.keyboard]} with ${working.has(seat.id) ? 'an' : 'no'} agent at work at ${seat.id}`,
+      );
+  }
+  return failures;
+}

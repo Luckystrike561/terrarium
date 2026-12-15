@@ -1,23 +1,24 @@
 extends Node3D
 
-## The 3D office in direction B: the room Blender generated from the office
-## manifest and the default layout, every furniture item that layout places
-## at its cell, in its orientation and state, a worker typing on every seat
-## (at a PC, a laptop on the table, or a laptop on the lap, as the room's
-## seat marker says), and one more walking the octagon of free floor the
-## room's WalkStart marker gives, a leg in each of the eight directions
-## with a pause at every corner. Lit by OfficeLight3D. Not the office the
-## server reports yet: no live layout, no agents.
+## The 3D office in direction B, live: the room Blender generated from the
+## office manifest and the default layout, every furniture item that layout
+## places at its cell, in its orientation and state, the entrance door on its
+## wall, and every agent of the first floor the server reports over /ws drawn
+## as a character (OfficeLive3D), with its badge, bubble and label and the
+## quota jars over it (OfficeOverlays3D). Lit by OfficeLight3D. The /ws
+## transport opens once the office is on screen, so the handshake never holds
+## up the first frame.
 ##
-## Every worker draws the one character mesh, in one of its outfits in
-## turn. With `--capture=<png>` (a desktop run, hosted in a viewport of the
-## size the image should be, as style_b/office_view.tscn does) every clip is
-## frozen at a fixed moment and the frame saved, and the run quits.
+## With `--capture=<png>` (a desktop run, hosted in a viewport of the size the
+## image should be, as style_b/office_view.tscn does) the office holds a
+## roster of its own instead of the server's: an agent on every seat an agent
+## may be given, at work, reading, done or asking for a permission in turn,
+## so the image shows every pose a seat takes. Every clip is frozen at a fixed
+## moment and the frame saved, and the run quits.
 
 # Measured by the 3D scene's check: the first frame with the office on screen.
 const READY_MARK := "terrarium:office3d-ready"
-# Read by the 3D scene's check every frame: the zoom, the origin's pixel, the
-# walker's pixel, the facings it walked and idled in and its fastest turn.
+# Read by the 3D scene's check: the zoom and the origin's pixel, each time the view changes.
 const VIEW_HOOK := "__terrariumOffice3d"
 # Read by the 3D scene's check once: what the office holds and where it sits on screen.
 const SCENE_HOOK := "__terrariumOffice3dScene"
@@ -26,36 +27,28 @@ const ROOM_MODEL := "res://models/room.glb"
 const FURNITURE_MODEL := "res://models/furniture.glb"
 const CHARACTER_MODEL := "res://models/character.glb"
 
-const PAUSE_SEC := 1.0
-## How far into its typing clip each sitter starts, by seat index, so the
-## office does not type in step: a golden-ratio stride through the clip.
-const TYPE_PHASE_STEP := 0.618034
-const TYPE_CLIP_SEC := 1.2
-## The state a PC shows while someone types at it, as the current client turns on what an agent at work faces.
-const WORKING_STATE := "on"
+## Draws every character with its near body at every zoom, the far body
+## never: how the 3D scene's check measures what the far body saves.
+const NO_LOD_ARGUMENT := "--no-lod"
 
-var _room: OfficeRoom3D
-var _sitters: Array[Character3D] = []
-var _walker: Character3D
-var _leg_tiles := 1
-## The grid step of each leg in turn, as Blender checked the floor along them.
-var _legs: Array[Vector2i] = []
-var _leg := 0
+## Seeds the seat picks of a capture, so the same agent sits on the same seat on every run.
+const CAPTURE_SEED := 3
+## The tool every agent of a capture at work runs, and the one it reads with.
+const CAPTURE_TOOL := "Edit"
+const CAPTURE_READING_TOOL := "Read"
+## What the agents of a capture do, in turn: mostly at work, so most workstations type.
+const CAPTURE_ACTIVITIES: Array[String] = ["type", "type", "read", "done", "type", "permission"]
+
 ## Milliseconds each model took to read and build, by file.
 var _model_load_ms := {}
-var _facings_walked := {}
-var _facings_idled := {}
-var _last_yaw := 0.0
-## The fastest the walker's facing turned between two frames, in degrees a second.
-var _max_turn_deg_per_sec := 0.0
 var _capture := ""
+var _room: OfficeRoom3D
+var _live: OfficeLive3D
+var _overlays: OfficeOverlays3D
+## Holds the check's page function for as long as the page lives.
+var _check_hook: LiveCheckHook3D
 
 @onready var _camera: OfficeCamera3D = $Camera
-
-
-func _init() -> void:
-	# After the walker's own step in each frame, so the turn measured is that frame's.
-	process_priority = 1
 
 
 func _ready() -> void:
@@ -80,95 +73,89 @@ func _ready() -> void:
 	started = Time.get_ticks_usec()
 	var worker := GltfModel.instantiate(CHARACTER_MODEL)
 	_note_load(CHARACTER_MODEL, started)
-	if worker == null:
+	var walkways := OfficeWalkways3D.of(_room)
+	if worker == null or walkways == null:
 		return
-	if _room.walk_start.is_empty():
-		push_error("[Godot] %s has no WalkStart marker" % ROOM_MODEL)
-		worker.free()
-		return
-	var outfits := Character3D.outfits_of(worker)
-	for index in _room.seats.size():
-		var seat := _room.seats[index]
-		var sitter := Character3D.new(worker.duplicate() as Node3D, seat.tile)
-		add_child(sitter)
-		if not outfits.is_empty():
-			sitter.dress(outfits[index % outfits.size()])
-		sitter.sit(seat.transform, seat.clip, fmod(index * TYPE_PHASE_STEP, 1.0) * TYPE_CLIP_SEC)
-		if not seat.keyboard.is_empty():
-			_room.show_state(seat.keyboard, WORKING_STATE)
-		_sitters.append(sitter)
-	_leg_tiles = int(_room.walk_start.leg_tiles)
-	for leg: Array in _room.walk_start.legs:
-		_legs.append(Vector2i(int(leg[0]), int(leg[1])))
-	_walker = Character3D.new(worker, Vector2i(int(_room.walk_start.col), int(_room.walk_start.row)))
-	add_child(_walker)
-	_walker.arrived.connect(_on_corner)
+	var random := RandomNumberGenerator.new()
+	if _capture.is_empty():
+		random.randomize()
+	else:
+		random.seed = CAPTURE_SEED
+	var seating := AgentSeating3D.new(_room, walkways, random)
+	_live = OfficeLive3D.new(_room, walkways, seating, worker)
+	if OS.get_cmdline_user_args().has(NO_LOD_ARGUMENT):
+		_live.near_zoom = OfficeCamera3D.ZOOM_MIN
+	add_child(_live)
+	_camera.view_changed.connect(_live.show_zoom)
 	_camera.fit(SceneStats3D.corners(_room))
-	_walk_leg()
+	_overlays = OfficeOverlays3D.new(_live, _camera, _room)
+	add_child(_overlays)
 	if not _capture.is_empty():
-		_freeze()
-		await SceneCapture3D.save(get_viewport(), _capture)
+		await _capture_office(seating)
 		return
+	_camera.view_changed.connect(_publish_view)
 	await RenderingServer.frame_post_draw
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("performance.mark('%s')" % READY_MARK)
-		_publish_scene(library)
+		_publish_view(_camera.zoom, _camera.origin_px)
+		_publish_scene(library, worker, walkways)
+		_check_hook = LiveCheckHook3D.new(_live, _overlays, _camera, _room)
+	var feed := OfficeFeed.new()
+	feed.name = "Feed"
+	feed.message_received.connect(_live.apply)
+	feed.message_received.connect(_overlays.apply)
+	add_child(feed)
+	var assets := OfficeAssets.new()
+	assets.name = "Assets"
+	add_child(assets)
+	_overlays.fetch_art(assets)
 
 
-func _process(delta: float) -> void:
-	if _walker == null:
-		return
-	var yaw := _walker.facing_yaw()
-	if delta > 0.0:
-		_max_turn_deg_per_sec = maxf(_max_turn_deg_per_sec, rad_to_deg(absf(angle_difference(_last_yaw, yaw))) / delta)
-	_last_yaw = yaw
+func _publish_view(zoom: int, origin_px: Vector2i) -> void:
 	if not OS.has_feature("web"):
 		return
-	var walker := _camera.frame_point(_walker.position)
-	var view := {
-		"zoom": _camera.zoom,
-		"originX": _camera.origin_px.x,
-		"originY": _camera.origin_px.y,
-		"walkerX": walker.x,
-		"walkerY": walker.y,
-		"facingsWalked": _facings_walked.size(),
-		"facingsIdled": _facings_idled.size(),
-		"maxTurnDegPerSec": _max_turn_deg_per_sec,
-	}
+	var view := {"zoom": zoom, "originX": origin_px.x, "originY": origin_px.y}
 	JavaScriptBridge.eval("window.%s = %s" % [VIEW_HOOK, JSON.stringify(view)])
 
 
-func _publish_scene(library: FurnitureLibrary3D) -> void:
+func _publish_scene(library: FurnitureLibrary3D, worker: Node3D, walkways: OfficeWalkways3D) -> void:
+	var bodies := Character3D.bodies_of(worker)
 	var placements := []
 	for index in _room.placements.size():
 		var placement: Dictionary = _room.placements[index].duplicate()
 		placement["yawDeg"] = rad_to_deg(_room.models[index].basis.get_euler().y)
 		placements.append(placement)
 	var seats := []
-	for index in _room.seats.size():
-		var seat := _room.seats[index]
-		var sitter := _sitters[index]
+	for seat in _room.seats:
 		seats.append({
 			"id": seat.id,
 			"col": seat.tile.x,
 			"row": seat.tile.y,
 			"facing": seat.facing,
 			"pose": seat.pose,
-			"clip": sitter.current_clip(),
+			"keyboard": seat.keyboard,
+			"area": seat.area,
+			"reserved": seat.is_reserved,
+			"approach": [seat.approach.x, seat.approach.y] if seat.has_approach else null,
 			"rootHeight": seat.transform.origin.y,
 			"yawDeg": rad_to_deg(seat.transform.basis.get_euler().y),
-			"seated": sitter.position.is_equal_approx(seat.transform.origin),
 			"laptop": _room.props.has(seat.id),
 		})
+	var standing := []
+	for spot in walkways.standing:
+		standing.append([spot.x, spot.y])
 	var scene := {
 		"placements": placements,
 		"seats": seats,
-		"sitters": _sitters.size(),
+		"door": {"wall": [walkways.wall.x, walkways.wall.y], "entry": [walkways.entry.x, walkways.entry.y]},
+		"standing": standing,
 		"libraryItems": library.item_ids(),
 		"librarySeatHeights": library.seat_heights(),
+		"librarySeatPulls": library.seat_pulls(),
 		"modelLoadMs": _model_load_ms,
 		"triangles": SceneStats3D.triangles(self),
-		"characterTriangles": SceneStats3D.triangles(_walker),
+		"characterTriangles": SceneStats3D.mesh_triangles(bodies[Character3D.Detail.NEAR].mesh as ArrayMesh),
+		"farCharacterTriangles": SceneStats3D.mesh_triangles(bodies[Character3D.Detail.FAR].mesh as ArrayMesh),
 		"frameBounds": SceneStats3D.frame_bounds(_camera, SceneStats3D.corners(_room)),
 	}
 	JavaScriptBridge.eval("window.%s = %s" % [SCENE_HOOK, JSON.stringify(scene)])
@@ -193,26 +180,38 @@ func _note_load(path: String, started_usec: int) -> void:
 	_model_load_ms[path.get_file()] = (Time.get_ticks_usec() - started_usec) / 1000.0
 
 
-## Stops every clip and the walk where they are, for a capture.
-func _freeze() -> void:
-	for sitter in _sitters:
-		sitter.freeze()
-	_walker.freeze()
-	_walker.set_process(false)
-	set_process(false)
+## Seats an agent of the office's own roster on every seat an agent may be
+## given, waits for them to sit, freezes every clip and saves the frame.
+func _capture_office(seating: AgentSeating3D) -> void:
+	for message in _capture_roster(seating.seats().size()):
+		_live.apply(message)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	for placement in _live.placements.values():
+		placement.character.freeze()
+	_live.set_process(false)
+	await SceneCapture3D.save(get_viewport(), _capture)
 
 
-func _walk_leg() -> void:
-	var direction := _legs[_leg]
-	var route: Array[Vector2i] = []
-	for step in range(1, _leg_tiles + 1):
-		route.append(_walker.tile + direction * step)
-	_walker.walk(route)
-	_facings_walked[direction] = true
-
-
-func _on_corner() -> void:
-	_facings_idled[_legs[_leg]] = true
-	_leg = (_leg + 1) % _legs.size()
-	await get_tree().create_timer(PAUSE_SEC).timeout
-	_walk_leg()
+static func _capture_roster(count: int) -> Array[Dictionary]:
+	var ids := []
+	var looks := {}
+	for index in count:
+		ids.append(index + 1)
+		looks[str(index + 1)] = {"palette": index}
+	var messages: Array[Dictionary] = [
+		{"type": "providerCapabilities", "providers": [{"readingTools": [CAPTURE_READING_TOOL]}]},
+		{"type": "existingAgents", "agents": ids, "agentMeta": looks, "folderNames": {}, "machineIds": {}},
+	]
+	for id: int in ids:
+		match CAPTURE_ACTIVITIES[(id - 1) % CAPTURE_ACTIVITIES.size()]:
+			"read":
+				messages.append({"type": "agentToolStart", "id": id, "toolId": "read-%d" % id, "status": "Reading", "toolName": CAPTURE_READING_TOOL})
+			"done":
+				messages.append({"type": "agentStatus", "id": id, "status": "waiting"})
+			"permission":
+				messages.append({"type": "agentToolStart", "id": id, "toolId": "edit-%d" % id, "status": "Editing", "toolName": CAPTURE_TOOL})
+				messages.append({"type": "agentToolPermission", "id": id})
+			_:
+				messages.append({"type": "agentToolStart", "id": id, "toolId": "edit-%d" % id, "status": "Editing", "toolName": CAPTURE_TOOL})
+	return messages
