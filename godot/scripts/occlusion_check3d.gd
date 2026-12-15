@@ -11,9 +11,9 @@ extends Node3D
 ## pixels alone.
 ##
 ## The cases, every one at the same zoom around the same point:
-## - standing diagonally behind and in front of every seat of every seat item
+## - standing diagonally behind and in front of every seat of every chair
 ##   that has a back, in every orientation.
-## - seated on every seat of every seat item, in every orientation.
+## - seated on every seat of every chair, in every orientation.
 ## - walking around a desk with a PC on it, a tenth of a tile a step.
 ## - fading, half dissolved, where it stood whole in front of a task chair.
 ## - the walk's first step again, the view moved by whole pixels.
@@ -151,12 +151,12 @@ func _ready() -> void:
 		JavaScriptBridge.eval("window.%s = %s" % [VIEW_HOOK, JSON.stringify(view)])
 
 
-## A worker diagonally behind each seat of every seat item whose model rises
+## A worker diagonally behind each seat of every chair whose model rises
 ## above its seat, on the tile the camera sees straight beyond the seat's,
 ## and diagonally in front of it, in every orientation, facing the camera's
 ## side.
 func _check_standing() -> void:
-	for item_id in _seat_items():
+	for item_id in _chairs():
 		var info := _library.info(item_id)
 		if not _has_back(info):
 			continue
@@ -178,11 +178,11 @@ func _check_standing() -> void:
 			item.free()
 
 
-## A worker seated, playing `sit`, on every seat of every seat item in every
+## A worker seated, playing `sit`, on every seat of every chair in every
 ## orientation: one seat on each tile of its footprint, its root where the
 ## office roots its sitter.
 func _check_seated() -> void:
-	for item_id in _seat_items():
+	for item_id in _chairs():
 		var info := _library.info(item_id)
 		var pull := float(info.get("seat_pull_m", 0.0))
 		for orientation in _orientations_of(item_id):
@@ -283,10 +283,10 @@ func _capture() -> String:
 	return Marshalls.raw_to_base64(get_viewport().get_texture().get_image().save_png_to_buffer())
 
 
-func _seat_items() -> Array:
-	var items := _library.seat_heights().keys()
-	items.sort()
-	return items
+func _chairs() -> Array:
+	var chairs := _library.seat_heights().keys()
+	chairs.sort()
+	return chairs
 
 
 static func _has_back(info: Dictionary) -> bool:

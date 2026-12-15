@@ -222,7 +222,7 @@ def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str, l
     library = build_library(manifest, palette)
     placed = _stand_furniture(plan, library)
     props = _stand_props(sitters, library) if lived_in else {}
-    contacts = prove_contacts(sitters, _seats(sitters, placed), _keyboards(sitters, placed, props), CHARACTER_SOURCE) if lived_in else []
+    contacts = prove_contacts(sitters, _chairs(sitters, placed), _keyboards(sitters, placed, props), CHARACTER_SOURCE) if lived_in else []
     for entry in library:
         for obj in [*entry.meshes, entry.root]:
             bpy.data.objects.remove(obj)
@@ -288,8 +288,8 @@ def _copies(meshes: list[bpy.types.Object], matrix: Matrix, owner: str) -> list[
     return copies
 
 
-def _seats(sitters: list[Sitter], placed: dict[str, list[bpy.types.Object]]) -> dict[str, list[bpy.types.Object]]:
-    """The meshes of the item each sitter sits on, its seat id's uid before any `:`."""
+def _chairs(sitters: list[Sitter], placed: dict[str, list[bpy.types.Object]]) -> dict[str, list[bpy.types.Object]]:
+    """The meshes of the chair each sitter sits on, its seat id's uid before any `:`."""
     return {sitter.seat.id: placed[sitter.seat.id.split(":")[0]] for sitter in sitters}
 
 

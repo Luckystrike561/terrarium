@@ -11,10 +11,10 @@ read from the placed meshes, not from the numbers it was modelled from: the
 up-facing faces of the key field's colour on the PC or laptop it types on,
 their highest point being the key tops and their extent the field. The
 cushion's top is read the same way, by a plumb line dropped onto the placed
-seat item under each vertex of the thighs over it: the thighs sink
-CUSHION_SINK into it, as the seated pose was solved, so a sitter never
-hovers over its seat. The resting clips' hands lie on the figure's own
-thighs, which the character stage proves once (`seated_rest`)."""
+chair under each vertex of the thighs over it: the thighs sink CUSHION_SINK
+into it, as the seated pose was solved, so a sitter never hovers over its
+seat. The resting clips' hands lie on the figure's own thighs, which the
+character stage proves once (`seated_rest`)."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -126,8 +126,8 @@ def keyboard_of(objects: list[bpy.types.Object]) -> Keyboard:
     return Keyboard(float(field[:, 2].max()), field[:, :2].min(axis=0), field[:, :2].max(axis=0))
 
 
-def seat_of(objects: list[bpy.types.Object]) -> BVHTree:
-    """A seat item's placed meshes, for plumb lines onto its cushion."""
+def chair_of(objects: list[bpy.types.Object]) -> BVHTree:
+    """A chair's placed meshes, for plumb lines onto its cushion."""
     vertices: list[Vector] = []
     polygons: list[list[int]] = []
     for obj in objects:
@@ -137,9 +137,9 @@ def seat_of(objects: list[bpy.types.Object]) -> BVHTree:
     return BVHTree.FromPolygons(vertices, polygons)
 
 
-def measure(sitter: Sitter, seat: BVHTree, keyboard: Keyboard | None, clip: str, samples: ClipSamples) -> SeatContact:
+def measure(sitter: Sitter, chair: BVHTree, keyboard: Keyboard | None, clip: str, samples: ClipSamples) -> SeatContact:
     """The soles against the floor under the seat, the thighs against the
-    seat's cushion, and the hands against `keyboard` unless it is None."""
+    chair's cushion, and the hands against `keyboard` unless it is None."""
     matrix = np.array(sitter.matrix)
     rotation, translation = matrix[:3, :3], matrix[:3, 3]
     hand_gaps, sole_gaps, seat_gaps = [], [], []
@@ -147,7 +147,7 @@ def measure(sitter: Sitter, seat: BVHTree, keyboard: Keyboard | None, clip: str,
     for hands, soles, thighs in zip(samples.hands, samples.soles, samples.thighs, strict=True):
         for points in soles.values():
             sole_gaps.append((points @ rotation.T + translation)[:, 2].min() - sitter.seat.floor_z)
-        seat_gaps.append(_thigh_underside_gap(thighs, rotation, translation, seat))
+        seat_gaps.append(_thigh_underside_gap(thighs, rotation, translation, chair))
         if keyboard is None:
             continue
         for points in hands.values():
@@ -168,21 +168,21 @@ def measure(sitter: Sitter, seat: BVHTree, keyboard: Keyboard | None, clip: str,
     )
 
 
-def _thigh_underside_gap(thighs: np.ndarray, rotation: np.ndarray, translation: np.ndarray, seat: BVHTree) -> float:
+def _thigh_underside_gap(thighs: np.ndarray, rotation: np.ndarray, translation: np.ndarray, chair: BVHTree) -> float:
     """How far the thighs over the cushion, from SEAT_REAR_REACH before the
     seat point to its back edge, reach above the cushion's top under them:
-    negative where they sink into it, infinite where no seat is under them."""
+    negative where they sink into it, infinite where no chair is under them."""
     over_cushion = thighs[(thighs[:, 1] >= -SEAT_REAR_REACH) & (thighs[:, 1] <= SEAT_DEPTH / 2)]
     gaps = []
     for point in over_cushion @ rotation.T + translation:
-        top, _normal, _index, _distance = seat.ray_cast(Vector((point[0], point[1], PLUMB_FROM_Z)), DOWN)
+        top, _normal, _index, _distance = chair.ray_cast(Vector((point[0], point[1], PLUMB_FROM_Z)), DOWN)
         gaps.append(point[2] - top.z if top is not None else float("inf"))
     return min(gaps, default=float("inf"))
 
 
 def prove_contacts(
     sitters: list[Sitter],
-    seats: dict[str, list[bpy.types.Object]],
+    chairs: dict[str, list[bpy.types.Object]],
     keyboards: dict[str, list[bpy.types.Object]],
     character_blend: Path,
 ) -> list[SeatContact]:
@@ -192,10 +192,10 @@ def prove_contacts(
     samples = sample_clips(character_blend)
     contacts = []
     for sitter in sitters:
-        seat = seat_of(seats[sitter.seat.id])
+        chair = chair_of(chairs[sitter.seat.id])
         keyboard = keyboard_of(keyboards[sitter.seat.id]) if sitter.is_workstation else None
         for clip in POSE_CLIPS[sitter.pose]:
-            contacts.append(measure(sitter, seat, keyboard if clip in KEYBOARD_CLIPS else None, clip, samples[clip]))
+            contacts.append(measure(sitter, chair, keyboard if clip in KEYBOARD_CLIPS else None, clip, samples[clip]))
     limit = millimetres(CONTACT_TOLERANCE)
     failed = [contact for contact in contacts if not _holds(contact, limit)]
     if failed:
