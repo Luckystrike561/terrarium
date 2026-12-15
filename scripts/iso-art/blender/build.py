@@ -321,7 +321,7 @@ def _contact_summary(contacts: list[SeatContact]) -> dict[str, object]:
         "sole_gap_mm": [min(contact.sole_gap_mm[0] for contact in contacts), max(contact.sole_gap_mm[1] for contact in contacts)],
         "seat_gap_mm": [min(contact.seat_gap_mm[0] for contact in contacts), max(contact.seat_gap_mm[1] for contact in contacts)],
         "all_on_keyboard": all(contact.on_keyboard for contact in on_keys),
-        "per_seat": {seat: {contact.clip: [*(contact.hand_gap_mm or ()), *contact.sole_gap_mm] for contact in contacts if contact.seat == seat} for seat in dict.fromkeys(contact.seat for contact in contacts)},
+        "per_seat": {seat: {contact.clip: [*(contact.hand_gap_mm or ()), *contact.sole_gap_mm, *contact.seat_gap_mm] for contact in contacts if contact.seat == seat} for seat in dict.fromkeys(contact.seat for contact in contacts)},
     }
 
 
