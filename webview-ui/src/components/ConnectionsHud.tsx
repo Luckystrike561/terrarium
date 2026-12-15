@@ -17,7 +17,7 @@ interface ConnectionsHudProps {
 /**
  * The bottom plank's Connections button and the menu it opens, drawn over whichever office the page holds: the Pixi
  * client's, or the Godot export's 3D office. Nothing is drawn until the server lists the connections, which it does
- * only for a tokened page.
+ * only for a tokened page while a multiplexer module runs.
  */
 export function ConnectionsHud({ connections, isOpen, onOpenChange }: ConnectionsHudProps) {
   const { list } = connections;
@@ -37,10 +37,18 @@ export function ConnectionsHud({ connections, isOpen, onOpenChange }: Connection
 /**
  * The connections HUD alone, on a page whose office another client draws: the Godot export's 3D office. Its own
  * socket asks for the office state without the sprites, and only connectionsLoaded and the answers are read from it.
+ * It asks each time the socket opens, as the Godot client's feed does: the server sends the list on a handshake and
+ * on a change, so a socket that reopened after a drop would otherwise keep the list from before it.
  */
 export function ConnectionsHudPage() {
   const connections = useConnections();
   const [isOpen, setIsOpen] = useState(false);
-  useEffect(() => transport.send({ type: 'webviewReady', includeAssets: false }), []);
+  useEffect(() => {
+    const greet = () => transport.send({ type: 'webviewReady', includeAssets: false });
+    if (transport.state === 'connected') greet();
+    return transport.onStateChange((state) => {
+      if (state === 'connected') greet();
+    });
+  }, []);
   return <ConnectionsHud connections={connections} isOpen={isOpen} onOpenChange={setIsOpen} />;
 }
