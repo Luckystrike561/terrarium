@@ -26,7 +26,15 @@
  *   its near one wheeled in;
  * - every agent leaves and the office is empty again.
  *
- * Frame times are sampled from the page's own animation frames.
+ * And on a page of its own, booted on a server whose snapshot already holds
+ * the production roster's shape (twenty-four agents, every one done but the
+ * last): the handshake carries no asset message ahead of the agents, the
+ * page's boot record counts all of them applied and spawned, and once settled
+ * the one at work types at a workstation and every other rests.
+ *
+ * Every read of the office, in every step, fails the run the moment it draws
+ * fewer characters than the roster it received. Frame times are sampled from
+ * the page's own animation frames.
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -50,7 +58,7 @@ import {
   walkableTiles,
   WORKSTATION_POSE,
 } from './office3dLiveExpectations.js';
-import type { TransportProxy } from './transportProxy.js';
+import type { Message, TransportProxy } from './transportProxy.js';
 
 const REQUEST_HOOK = '__terrariumOffice3dLive';
 const STATE_HOOK = '__terrariumOffice3dLiveState';
@@ -77,6 +85,31 @@ const ZOOM_STEPS = 3;
 /** The page globals the check reaches, typed here because scripts compile without the DOM library. */
 type PageGlobals = Record<string, unknown>;
 
+/** What `office3d.gd` marks the page with at the end of its boot. */
+export interface BootRecord {
+  appliedAgents: number;
+  spawnedCharacters: number;
+}
+
+/** A page booted on a server whose snapshot holds `agents` agents, the one in `workingFolder` at work, every other done. */
+export interface BootRun {
+  page: Page;
+  proxy: TransportProxy;
+  record: BootRecord;
+  agents: number;
+  workingFolder: string;
+}
+
+/** The handshake messages a client drawing from the office manifest's sheets asks the server to leave out. */
+const ASSET_MESSAGES = [
+  'characterSpritesLoaded',
+  'petSpritesLoaded',
+  'floorTilesLoaded',
+  'wallTilesLoaded',
+  'carpetTilesLoaded',
+  'furnitureAssetsLoaded',
+];
+
 export interface FrameTimes {
   frames: number;
   medianMs: number;
@@ -96,8 +129,9 @@ export interface LiveRun {
   screenshot: () => Promise<void>;
 }
 
+/** The live office as the page draws it, which never holds fewer characters than the roster it received. */
 export async function readLive3D(page: Page): Promise<LiveState3D> {
-  return page.evaluate(
+  const live = await page.evaluate(
     ({ request, state }) => {
       const globals = globalThis as unknown as PageGlobals;
       (globals[request] as () => void)();
@@ -105,6 +139,12 @@ export async function readLive3D(page: Page): Promise<LiveState3D> {
     },
     { request: REQUEST_HOOK, state: STATE_HOOK },
   );
+  if (live.characters.length < live.roster) {
+    throw new Error(
+      `the office draws ${live.characters.length} characters for a roster of ${live.roster} agents`,
+    );
+  }
+  return live;
 }
 
 async function waitForLive3D(
@@ -450,6 +490,54 @@ export async function emptyTheOffice(run: LiveRun, ids: number[]): Promise<strin
   } catch (error) {
     return [`empty: ${(error as Error).message}`];
   }
+}
+
+/**
+ * The page booted on a server whose snapshot held every agent before the
+ * page opened: the handshake carried no asset message ahead of the agents,
+ * the boot record counts every agent applied and a character spawned for
+ * each, and once the office settles every one is drawn, the one at work
+ * typing at a workstation and every other resting.
+ */
+export async function checkBoot(run: BootRun): Promise<string[]> {
+  const failures: string[] = [];
+  const delivered = run.proxy.frames.filter((f) => f.deliveredAt !== null).map((f) => f.message);
+  const assets = delivered.filter((m) => ASSET_MESSAGES.includes(String(m.type)));
+  if (assets.length > 0) {
+    failures.push(`the handshake carried ${assets.map((m) => m.type).join(', ')}`);
+  }
+  const { appliedAgents, spawnedCharacters } = run.record;
+  if (appliedAgents !== run.agents || spawnedCharacters !== run.agents) {
+    failures.push(
+      `${appliedAgents} agents applied and ${spawnedCharacters} characters spawned for a snapshot of ${run.agents}`,
+    );
+  }
+  const working = workingAgentOf(delivered, run.workingFolder);
+  let state: LiveState3D;
+  try {
+    state = await waitForLive3D(
+      run.page,
+      (s) => settled(run.agents)(s) && deskFailures(s).length === 0,
+      SETTLE_TIMEOUT_MS,
+      `${run.agents} agents drawn and settled`,
+    );
+  } catch (error) {
+    return [...failures, (error as Error).message].map((f) => `boot: ${f}`);
+  }
+  for (const character of state.characters) {
+    failures.push(...settledFailures(character, character.id === working ? 'typing' : 'resting'));
+  }
+  if (state.characters.find((c) => c.id === working)?.pose !== WORKSTATION_POSE)
+    failures.push(`agent ${working}, at work, is not at a workstation`);
+  return failures.map((f) => `boot: ${f}`);
+}
+
+/** The id the snapshot among `messages` gives the agent working in `folder`. */
+function workingAgentOf(messages: Message[], folder: string): number | undefined {
+  const snapshot = messages.find((m) => m.type === 'existingAgents');
+  const folders = (snapshot?.folderNames ?? {}) as Record<string, string>;
+  const id = Object.keys(folders).find((key) => folders[key] === folder);
+  return id === undefined ? undefined : Number(id);
 }
 
 /** No seat held twice, none in the CTO's office, none the door does not reach. */

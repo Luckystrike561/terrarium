@@ -43,6 +43,11 @@
  * the second load to the first, byte for byte, and the view moved by whole
  * pixels to the image moved by them. Saved as office3d-occlusion.png.
  *
+ * Boot: a server of its own finds the production roster's shape in its omp
+ * sessions (twenty-four agents, every one done but the last) before the page
+ * opens, and the page must draw every agent of its first snapshot
+ * (`office3dLive.ts`).
+ *
  * Any console error or warning fails the run. Needs `npm run build` and
  * `npm run godot:export` first.
  */
@@ -79,7 +84,9 @@ import {
 } from './office3dExpectations.js';
 import {
   AGENTS_ON_SCREEN,
+  type BootRecord,
   changeActivities,
+  checkBoot,
   checkOverlays,
   emptyTheOffice,
   fillTheOffice,
@@ -97,7 +104,8 @@ import {
   type OcclusionView,
 } from './office3dOcclusion.js';
 import { loadReferenceOffice } from './officeReference.js';
-import { TransportProxy } from './transportProxy.js';
+import { OmpSessions } from './ompSessions.js';
+import { type Message, SERVER_TIMEOUT_MS, TransportProxy } from './transportProxy.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DIST_ROOT = path.join(REPO_ROOT, 'dist');
@@ -120,6 +128,15 @@ const OCCLUSION_CASES_HOOK = '__terrariumOcclusionCases3d';
 /** The occlusion scene draws each of its hundred and more cases three times. */
 const OCCLUSION_TIMEOUT_MS = 180_000;
 const READY_MARK = 'terrarium:office3d-ready';
+/** The end of the boot: the first snapshot of the agents drawn, and the counts it is marked with. */
+const ROSTER_MARK = 'terrarium:office3d-roster';
+const BOOT_HOOK = '__terrariumOffice3dBoot';
+/** The production roster's shape the boot check's server holds: this many agents, every one done but the last. */
+const BOOT_AGENTS = 24;
+const BOOT_FOLDER_PREFIX = 'boot-';
+/** How long a handshake's replay may still be on its way after its layoutLoaded, on the loopback. */
+const HANDSHAKE_REPLAY_MS = 300;
+const SERVER_POLL_MS = 250;
 /** The server's snapshot of its agents, sent to a page that joins: agents the check sent before it would be replaced. */
 const SNAPSHOT_MESSAGE = 'existingAgents';
 /** The elevation the camera uses, and the diamond's edge slope it is often mistaken for. */
@@ -227,6 +244,55 @@ async function startServer(port: number, home: string): Promise<ChildProcess> {
   throw new Error(
     `server did not answer /api/health within ${SERVER_START_TIMEOUT_MS} ms:\n${output}`,
   );
+}
+
+/** The agents a server holds, as a handshake reports them: their ids, and those it replays as done. */
+interface ServerRoster {
+  agents: number[];
+  done: number[];
+}
+
+async function readServerRoster(serverUrl: string): Promise<ServerRoster> {
+  const url = new URL('/ws', serverUrl);
+  url.protocol = 'ws:';
+  const ws = new WebSocket(url);
+  const messages: Message[] = [];
+  ws.addEventListener('message', (event) => messages.push(JSON.parse(String(event.data))));
+  await new Promise<void>((resolve, reject) => {
+    ws.addEventListener('open', () => resolve(), { once: true });
+    ws.addEventListener('error', () => reject(new Error(`could not open ${url}`)), { once: true });
+  });
+  ws.send(JSON.stringify({ type: 'webviewReady', includeAssets: false }));
+  const deadline = Date.now() + SERVER_TIMEOUT_MS;
+  while (!messages.some((m) => m.type === 'layoutLoaded') && Date.now() < deadline) {
+    await delay(SERVER_POLL_MS);
+  }
+  await delay(HANDSHAKE_REPLAY_MS);
+  ws.close();
+  const snapshot = messages.find((m) => m.type === 'existingAgents');
+  return {
+    agents: (snapshot?.agents as number[] | undefined) ?? [],
+    done: messages
+      .filter((m) => m.type === 'agentStatus' && m.status === 'waiting')
+      .map((m) => Number(m.id)),
+  };
+}
+
+async function waitForServerRoster(
+  serverUrl: string,
+  accept: (roster: ServerRoster) => boolean,
+): Promise<void> {
+  const deadline = Date.now() + SERVER_TIMEOUT_MS;
+  for (;;) {
+    const roster = await readServerRoster(serverUrl);
+    if (accept(roster)) return;
+    if (Date.now() > deadline) {
+      throw new Error(
+        `the boot server holds ${roster.agents.length} agents, ${roster.done.length} of them done, within ${SERVER_TIMEOUT_MS} ms`,
+      );
+    }
+    await delay(SERVER_POLL_MS);
+  }
 }
 
 interface OpenOptions {
@@ -653,6 +719,58 @@ function repeatedOfficeFailures(first: Buffer, others: Buffer[]): string[] {
   });
 }
 
+/**
+ * The page booted on a server whose snapshot already holds every agent, as
+ * the deployed office boots: the boot record, the handshake and the settled
+ * office held to `checkBoot`.
+ */
+async function runBoot(browser: Browser): Promise<{ summary: object; failures: string[] }> {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'terrarium-godot-office3d-boot-'));
+  const sessions = new OmpSessions(home);
+  const folders = Array.from({ length: BOOT_AGENTS }, (_, i) => `${BOOT_FOLDER_PREFIX}${i}`);
+  const workingFolder = folders[folders.length - 1];
+  for (const folder of folders) sessions.start(folder);
+  let server: ChildProcess | undefined;
+  try {
+    const port = await freePort();
+    server = await startServer(port, home);
+    const serverUrl = `http://127.0.0.1:${port}`;
+    await waitForServerRoster(serverUrl, (roster) => roster.agents.length === folders.length);
+    for (const folder of folders) if (folder !== workingFolder) sessions.endTurn(folder);
+    await waitForServerRoster(serverUrl, (roster) => roster.done.length === folders.length - 1);
+    const proxy = new TransportProxy();
+    const { page, consoleProblems } = await openExport(browser, `${serverUrl}${ROUTE}`, null, {
+      prepare: (opened) => proxy.attach(opened),
+    });
+    const record = await waitForHook<BootRecord>(page, BOOT_HOOK);
+    const rosterMarkMs = await page.evaluate(
+      (mark) => performance.getEntriesByName(mark)[0]?.startTime ?? null,
+      ROSTER_MARK,
+    );
+    const failures = await checkBoot({
+      page,
+      proxy,
+      record,
+      agents: folders.length,
+      workingFolder,
+    });
+    await page.close();
+    failures.push(...consoleProblems.map((problem) => `boot: console ${problem}`));
+    if (rosterMarkMs === null) failures.push(`boot: the page was never marked ${ROSTER_MARK}`);
+    return {
+      summary: {
+        agents: folders.length,
+        ...record,
+        rosterMarkMs: rosterMarkMs === null ? null : Math.round(rosterMarkMs),
+      },
+      failures,
+    };
+  } finally {
+    server?.kill();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
 async function main(): Promise<void> {
   for (const required of [CLI, MANIFEST, path.join(DIST_ROOT, 'godot', 'index.html')]) {
     if (!fs.existsSync(required))
@@ -681,6 +799,7 @@ async function main(): Promise<void> {
     const scale = await runScaleCheck(browser, url);
     const catalogue = await runCatalogue(browser, url, manifest);
     const occlusion = await runOcclusion(browser, url);
+    const boot = await runBoot(browser);
     console.log(
       JSON.stringify(
         {
@@ -690,6 +809,7 @@ async function main(): Promise<void> {
           scale: scale.summary,
           catalogue: catalogue.summary,
           occlusion: occlusion.summary,
+          boot: boot.summary,
         },
         null,
         2,
@@ -711,6 +831,7 @@ async function main(): Promise<void> {
         frameTime.emptyOffice,
         frameTimeWithoutLod.emptyOffice,
       ]),
+      ...boot.failures,
     ];
     for (const failure of failures) console.error(`[godot:office3d] FAIL ${failure}`);
     if (failures.length > 0) process.exitCode = 1;

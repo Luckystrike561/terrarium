@@ -28,6 +28,11 @@ extends Node
 ## and `walk` while it moves. A workstation's PC is on while its agent sits
 ## at it at work, as the current client turns on what an agent at work faces.
 
+## The first snapshot was drawn: how many agents it held, and how many
+## characters the office drew for them, fewer only when every seat and
+## standing spot is taken.
+signal first_snapshot_drawn(agents: int, characters: int)
+
 const TYPE := "type"
 const READ := "read"
 const SIT := "sit"
@@ -134,7 +139,8 @@ func _sync() -> void:
 	for agent in roster.agents.values():
 		if not placements.has(agent.id):
 			_bring_in(agent)
-	if roster.snapshots > 0:
+	var is_first_snapshot := roster.snapshots > 0 and not _has_drawn_snapshot
+	if is_first_snapshot:
 		_has_drawn_snapshot = true
 	var taken := _taken_seat_ids()
 	for placement in _at_work_first():
@@ -142,6 +148,8 @@ func _sync() -> void:
 	for placement in placements.values():
 		_show_activity(placement)
 	_show_screens()
+	if is_first_snapshot:
+		first_snapshot_drawn.emit(roster.agents.size(), placements.size())
 
 
 func _bring_in(agent: AgentRoster.Agent) -> void:

@@ -7,7 +7,9 @@ extends Node3D
 ## as a character (OfficeLive3D), with its badge, bubble and label and the
 ## quota jars over it (OfficeOverlays3D). Lit by OfficeLight3D. The /ws
 ## transport opens once the office is on screen, so the handshake never holds
-## up the first frame.
+## up the first frame. The boot ends when the first snapshot of the agents is
+## drawn: how many agents it held and how many characters were drawn for them
+## are logged, and the page is marked with both.
 ##
 ## With `--capture=<png>` (a desktop run, hosted in a viewport of the size the
 ## image should be, as style_b/office_view.tscn does) the office holds a
@@ -22,6 +24,11 @@ const READY_MARK := "terrarium:office3d-ready"
 const VIEW_HOOK := "__terrariumOffice3d"
 # Read by the 3D scene's check once: what the office holds and where it sits on screen.
 const SCENE_HOOK := "__terrariumOffice3dScene"
+# Measured by the 3D scene's check, and waited for by anyone capturing the
+# page: the first snapshot of the agents drawn, the end of the boot.
+const ROSTER_MARK := "terrarium:office3d-roster"
+# Read once with it: how many agents that snapshot held and how many characters were drawn for them.
+const BOOT_HOOK := "__terrariumOffice3dBoot"
 
 const ROOM_MODEL := "res://models/room.glb"
 const FURNITURE_MODEL := "res://models/furniture.glb"
@@ -86,6 +93,7 @@ func _ready() -> void:
 	if OS.get_cmdline_user_args().has(NO_LOD_ARGUMENT):
 		_live.near_zoom = OfficeCamera3D.ZOOM_MIN
 	add_child(_live)
+	_live.first_snapshot_drawn.connect(_end_boot)
 	_camera.view_changed.connect(_live.show_zoom)
 	_camera.fit(SceneStats3D.corners(_room))
 	_overlays = OfficeOverlays3D.new(_live, _camera, _room)
@@ -109,6 +117,17 @@ func _ready() -> void:
 	assets.name = "Assets"
 	add_child(assets)
 	_overlays.fetch_art(assets)
+
+
+## Logs how many agents the first snapshot held and how many characters the
+## office drew for them, and marks the page with both.
+func _end_boot(agents: int, characters: int) -> void:
+	print("[Godot] office3d boot: %d agents applied, %d characters spawned" % [agents, characters])
+	if not OS.has_feature("web"):
+		return
+	var boot := {"appliedAgents": agents, "spawnedCharacters": characters}
+	JavaScriptBridge.eval("window.%s = %s" % [BOOT_HOOK, JSON.stringify(boot)])
+	JavaScriptBridge.eval("performance.mark('%s')" % ROSTER_MARK)
 
 
 func _publish_view(zoom: int, origin_px: Vector2i) -> void:

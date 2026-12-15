@@ -107,7 +107,7 @@ On `webviewReady` the server sends, in order:
 
 `characterSpritesLoaded` → `petSpritesLoaded` → `floorTilesLoaded` → `wallTilesLoaded` → `carpetTilesLoaded` → `furnitureAssetsLoaded` → `layoutLoaded`
 
-Each asset message is skipped when its part of the cache is missing. Agent state follows `layoutLoaded`.
+Each asset message is skipped when its part of the cache is missing, and all six when the client's `webviewReady` says `includeAssets: false`, as the Godot client's does: it draws from the office manifest's sheets, and the 6.4 MB would otherwise come before its agents. Agent state follows `layoutLoaded`.
 
 ## Editor tools
 
