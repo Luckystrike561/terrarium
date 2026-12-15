@@ -21,6 +21,9 @@ export const TASK_DESCRIPTION_DISPLAY_MAX_LENGTH = 40;
 // A connection label's length cap, shared by the server's validation and the webview's inputs.
 export const CONNECTION_LABEL_MAX_CHARS = 64;
 
+// The highest TCP port, the most an `ssh://` target may name, shared by the server's validation and the webview's.
+export const SSH_PORT_MAX = 65_535;
+
 // The machine the server runs on, as a floor id. The webview builds that floor before any floorsLoaded arrives.
 export const LOCAL_MACHINE_ID = 'local';
 

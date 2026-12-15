@@ -2,8 +2,8 @@ import type { ServerMessage } from '../../../../core/src/messages.js';
 import type { MessageContext } from './messageContext.js';
 import { hooksSubjectKey } from './messageContext.js';
 
-/** Settings, hooks consent, connections and quota family. Returns true if `msg.type`
- *  matched one of its variants. */
+/** Settings, hooks consent and quota family. Returns true if `msg.type` matched one of its
+ *  variants. Connections are useConnections' own. */
 export function handleSettingsMessage(msg: ServerMessage, ctx: MessageContext): boolean {
   if (msg.type === 'settingsLoaded') {
     if (typeof msg.hooksEnabled === 'boolean') {
@@ -59,20 +59,6 @@ export function handleSettingsMessage(msg: ServerMessage, ctx: MessageContext): 
         next[i] = request; // a re-ask carries the freshest copy
         return next;
       });
-    }
-    return true;
-  } else if (msg.type === 'connectionsLoaded') {
-    if (Array.isArray(msg.connections)) {
-      ctx.setConnections(msg.connections);
-    }
-    return true;
-  } else if (msg.type === 'connectionAddResult') {
-    if (typeof msg.requestId === 'string') {
-      const resolve = ctx.pendingConnectionAddsRef.current.get(msg.requestId);
-      if (resolve) {
-        ctx.pendingConnectionAddsRef.current.delete(msg.requestId);
-        resolve(typeof msg.error === 'string' ? msg.error : undefined);
-      }
     }
     return true;
   } else if (msg.type === 'quotaUpdate') {

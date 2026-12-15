@@ -12,9 +12,11 @@ import type {
 import { readConnections, writeConnections } from './configPersistence.js';
 import {
   connectionLabelError,
+  type ConnectionPatch,
   type ConnectionSettings,
   isSameServer,
   type NewConnection,
+  parseNewConnection,
 } from './connectionSettings.js';
 import { CONNECTION_ID_BYTES } from './constants.js';
 import { machineIdOf } from './floors.js';
@@ -48,8 +50,8 @@ export interface MultiplexerConnectionsOptions {
 
 /**
  * The herdr servers the office listens to (persisted in config.json) and the feeds watching them. Every enabled
- * connection feeds the same runtime, so its agents join the office like any other. Adding one checks it with a
- * probe first, and nothing is saved unless the multiplexer answered.
+ * connection feeds the same runtime, so its agents join the office like any other. Adding one, or pointing one at
+ * another herdr server, checks it with a probe first, and nothing is saved unless the multiplexer answered.
  */
 export class MultiplexerConnections implements ModuleHandle {
   private settings: ConnectionSettings[];
@@ -95,19 +97,13 @@ export class MultiplexerConnections implements ModuleHandle {
 
   /** Probe, then save and start. Resolves with why the connection was not added, or undefined once it was. */
   async add(connection: NewConnection): Promise<string | undefined> {
-    const duplicate = this.settings.find((existing) => isSameServer(existing, connection));
-    if (duplicate) return `Already listening to that herdr server as "${duplicate.label}"`;
     const added: ConnectionSettings = {
       ...connection,
       id: crypto.randomBytes(CONNECTION_ID_BYTES).toString('hex'),
       enabled: true,
     };
-    for (const multiplexer of this.options.multiplexers) {
-      const error = await multiplexer.probe(endpointOf(added));
-      if (error) return error;
-    }
-    const raced = this.settings.find((existing) => isSameServer(existing, connection));
-    if (raced) return `Already listening to that herdr server as "${raced.label}"`;
+    const refusal = (await this.refusalOf(added)) ?? this.takenBy(added);
+    if (refusal) return refusal;
     this.settings = [...this.settings, added];
     writeConnections(this.settings);
     this.startConnection(added);
@@ -115,34 +111,81 @@ export class MultiplexerConnections implements ModuleHandle {
     return undefined;
   }
 
-  /** Rename and/or turn on or off. Returns why nothing changed, or undefined. */
-  update(id: string, patch: { label?: unknown; enabled?: unknown }): string | undefined {
-    const current = this.settings.find((connection) => connection.id === id);
+  /**
+   * Rename, turn on or off, and, when the patch names a `kind`, point at the herdr server its kind, target and session
+   * lead to, which is probed first as add() probes one. Resolves with why nothing changed, or undefined once saved.
+   */
+  async update(id: string, patch: ConnectionPatch): Promise<string | undefined> {
+    const current = this.find(id);
     if (!current) return `No connection ${id}`;
     const label = typeof patch.label === 'string' ? patch.label.trim() : current.label;
     const labelError = connectionLabelError(label);
     if (labelError) return labelError;
-    const enabled = typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled;
-    const updated: ConnectionSettings = { ...current, label, enabled };
+    const server = patch.kind === undefined ? current : parseNewConnection({ ...patch, label });
+    if ('error' in server) return server.error;
+    const updated: ConnectionSettings = {
+      id,
+      label,
+      kind: server.kind,
+      target: server.target,
+      session: server.session,
+      enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
+    };
+    if (!isSameServer(current, updated)) {
+      const refusal = (await this.refusalOf(updated)) ?? this.takenBy(updated);
+      if (refusal) return refusal;
+    }
+    const latest = this.find(id);
+    if (!latest) return `No connection ${id}`;
     this.settings = this.settings.map((connection) =>
       connection.id === id ? updated : connection,
     );
     writeConnections(this.settings);
-    if (!enabled) this.stopConnection(id);
-    else if (!current.enabled) this.startConnection(updated);
-    else this.relabel(updated);
+    if (!updated.enabled || !isSameServer(latest, updated)) this.stopConnection(id);
+    if (updated.enabled) this.listenTo(updated);
     this.notify();
     return undefined;
   }
 
   /** Stop listening and forget the connection. Returns why nothing changed, or undefined. */
   remove(id: string): string | undefined {
-    if (!this.settings.some((connection) => connection.id === id)) return `No connection ${id}`;
+    if (!this.find(id)) return `No connection ${id}`;
     this.stopConnection(id);
     this.settings = this.settings.filter((connection) => connection.id !== id);
     writeConnections(this.settings);
     this.notify();
     return undefined;
+  }
+
+  private find(id: string): ConnectionSettings | undefined {
+    return this.settings.find((connection) => connection.id === id);
+  }
+
+  /** Why the office cannot listen to `connection`: another connection reaches its herdr server already, or a
+   *  multiplexer did not answer through it. Undefined once every multiplexer answered. Another add or edit may take
+   *  the same server while the probe runs, so a caller checks takenBy again before it saves. */
+  private async refusalOf(connection: ConnectionSettings): Promise<string | undefined> {
+    const taken = this.takenBy(connection);
+    if (taken) return taken;
+    for (const multiplexer of this.options.multiplexers) {
+      const error = await multiplexer.probe(endpointOf(connection));
+      if (error) return error;
+    }
+    return undefined;
+  }
+
+  /** Why `connection` would be a second way to the same herdr server, or undefined. */
+  private takenBy(connection: ConnectionSettings): string | undefined {
+    const duplicate = this.settings.find(
+      (existing) => existing.id !== connection.id && isSameServer(existing, connection),
+    );
+    return duplicate && `Already listening to that herdr server as "${duplicate.label}"`;
+  }
+
+  /** Start listening, or name a running connection's characters after its new label. */
+  private listenTo(connection: ConnectionSettings): void {
+    if (this.running.has(connection.id)) this.relabel(connection);
+    else this.startConnection(connection);
   }
 
   private startConnection(connection: ConnectionSettings): void {

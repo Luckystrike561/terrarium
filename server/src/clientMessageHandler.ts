@@ -205,10 +205,15 @@ export function handleClientMessage(
     }
 
     case 'updateConnection': {
+      const requestId = typeof msg.requestId === 'string' ? msg.requestId : '';
       const connections = changeableConnections(ctx);
-      const error =
-        typeof connections === 'string' ? connections : connections.update(String(msg.id), msg);
-      if (error) console.warn(`[Terrarium] updateConnection ignored: ${error}`);
+      if (typeof connections === 'string') {
+        send({ type: 'connectionUpdateResult', requestId, error: connections });
+        break;
+      }
+      void connections
+        .update(String(msg.id), msg)
+        .then((error) => send({ type: 'connectionUpdateResult', requestId, error }));
       break;
     }
 

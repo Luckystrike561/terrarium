@@ -1,13 +1,8 @@
 import { useState } from 'react';
 
-import { CONNECTION_LABEL_MAX_CHARS } from '../../../core/src/constants.js';
-import type {
-  AddConnection,
-  Connection,
-  ConnectionKind,
-  ConnectionState,
-} from '../../../core/src/messages.js';
-import { transport } from '../transport/index.js';
+import type { Connection, ConnectionState } from '../../../core/src/messages.js';
+import type { Connections } from '../hooks/useConnections.js';
+import { ConnectionForm } from './ConnectionForm.js';
 import { Button } from './ui/Button.js';
 import { Clipboard } from './ui/Clipboard.js';
 
@@ -36,9 +31,36 @@ function connectionDetail(connection: Connection): string {
     : (connection.target ?? '');
 }
 
-function ConnectionRow({ connection }: { connection: Connection }) {
-  const [isRenaming, setIsRenaming] = useState(false);
-  const [labelDraft, setLabelDraft] = useState(connection.label);
+interface ConnectionRowProps {
+  connection: Connection;
+  connections: Connections;
+}
+
+function ConnectionRow({ connection, connections }: ConnectionRowProps) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+
+  if (isEditing) {
+    return (
+      <div
+        data-testid="connection-row"
+        data-connection-id={connection.id}
+        data-state={connection.state}
+        className="py-6 px-10 border-b-2 border-border"
+      >
+        <ConnectionForm
+          connection={connection}
+          submitLabel="Save"
+          onSubmit={async (fields) => {
+            const refusal = await connections.update({ id: connection.id, ...fields });
+            if (!refusal) setIsEditing(false);
+            return refusal;
+          }}
+          onCancel={() => setIsEditing(false)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -49,20 +71,9 @@ function ConnectionRow({ connection }: { connection: Connection }) {
     >
       <div className="flex items-center justify-between gap-8">
         <div className="min-w-0 flex-1">
-          {isRenaming ? (
-            <input
-              type="text"
-              aria-label="Connection label"
-              value={labelDraft}
-              onChange={(e) => setLabelDraft(e.target.value)}
-              maxLength={CONNECTION_LABEL_MAX_CHARS}
-              className="w-full text-sm py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
-            />
-          ) : (
-            <span className="text-sm block overflow-hidden text-ellipsis whitespace-nowrap">
-              {connection.label}
-            </span>
-          )}
+          <span className="text-sm block overflow-hidden text-ellipsis whitespace-nowrap">
+            {connection.label}
+          </span>
           <span className="text-2xs text-text-muted block overflow-hidden text-ellipsis whitespace-nowrap">
             {connectionDetail(connection)}
           </span>
@@ -79,62 +90,25 @@ function ConnectionRow({ connection }: { connection: Connection }) {
           {connection.message}
         </p>
       )}
+      {error && (
+        <p role="alert" className="text-2xs text-status-error">
+          {error}
+        </p>
+      )}
       <div className="flex items-center gap-4">
-        {isRenaming ? (
-          <>
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => {
-                const label = labelDraft.trim();
-                if (!label) return;
-                transport.send({ type: 'updateConnection', id: connection.id, label });
-                setIsRenaming(false);
-              }}
-            >
-              Save
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setLabelDraft(connection.label);
-                setIsRenaming(false);
-              }}
-            >
-              Cancel
-            </Button>
-          </>
-        ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setLabelDraft(connection.label);
-              setIsRenaming(true);
-            }}
-          >
-            Rename
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() =>
-            transport.send({
-              type: 'updateConnection',
-              id: connection.id,
-              enabled: !connection.enabled,
-            })
-          }
-        >
-          {connection.enabled ? 'Disable' : 'Enable'}
+        <Button variant="ghost" size="sm" onClick={() => setIsEditing(true)}>
+          Edit
         </Button>
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => transport.send({ type: 'removeConnection', id: connection.id })}
+          onClick={async () =>
+            setError(await connections.update({ id: connection.id, enabled: !connection.enabled }))
+          }
         >
+          {connection.enabled ? 'Disable' : 'Enable'}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => connections.remove(connection.id)}>
           Remove
         </Button>
       </div>
@@ -142,114 +116,32 @@ function ConnectionRow({ connection }: { connection: Connection }) {
   );
 }
 
-const DEFAULT_KIND: ConnectionKind = 'ssh';
-
-export type AddConnectionInput = Omit<AddConnection, 'type' | 'requestId'>;
-
 interface ConnectionsMenuProps {
   isOpen: boolean;
   onClose: () => void;
-  connections: Connection[];
-  addConnection: (input: AddConnectionInput) => Promise<string | undefined>;
+  connections: Connections & { list: Connection[] };
 }
 
-export function ConnectionsMenu({
-  isOpen,
-  onClose,
-  connections,
-  addConnection,
-}: ConnectionsMenuProps) {
-  const [kind, setKind] = useState<ConnectionKind>(DEFAULT_KIND);
-  const [label, setLabel] = useState('');
-  const [target, setTarget] = useState('');
-  const [session, setSession] = useState('');
-  const [isPending, setIsPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleAdd = async () => {
-    setError(null);
-    const trimmedLabel = label.trim();
-    const trimmedTarget = target.trim();
-    const trimmedSession = session.trim();
-    if (!trimmedLabel) {
-      setError('Label is required.');
-      return;
-    }
-    if (kind === 'ssh' && !trimmedTarget) {
-      setError('SSH target is required.');
-      return;
-    }
-    setIsPending(true);
-    const addError = await addConnection({
-      label: trimmedLabel,
-      kind,
-      target: kind === 'ssh' ? trimmedTarget : undefined,
-      session: trimmedSession || undefined,
-    });
-    setIsPending(false);
-    if (addError) {
-      setError(addError);
-      return;
-    }
-    setLabel('');
-    setTarget('');
-    setSession('');
-  };
+/** Every connection the office listens to, each editable in place, and a form to add one. */
+export function ConnectionsMenu({ isOpen, onClose, connections }: ConnectionsMenuProps) {
+  // Remounting the add form empties it once a connection was added.
+  const [addFormKey, setAddFormKey] = useState(0);
 
   return (
     <Clipboard isOpen={isOpen} onClose={onClose} title="Connections">
-      {connections.map((connection) => (
-        <ConnectionRow key={connection.id} connection={connection} />
+      {connections.list.map((connection) => (
+        <ConnectionRow key={connection.id} connection={connection} connections={connections} />
       ))}
-      <div className="flex flex-col gap-6 py-6 px-10 border-t-2 border-border">
-        <select
-          aria-label="Connection kind"
-          value={kind}
-          onChange={(e) => setKind(e.target.value as ConnectionKind)}
-          disabled={isPending}
-          className="text-xs py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
-        >
-          <option value="ssh">SSH</option>
-          <option value="local">Local session</option>
-        </select>
-        <input
-          type="text"
-          aria-label="New connection label"
-          placeholder="Label"
-          value={label}
-          maxLength={CONNECTION_LABEL_MAX_CHARS}
-          onChange={(e) => setLabel(e.target.value)}
-          disabled={isPending}
-          className="text-xs py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
+      <div data-testid="connection-add" className="py-6 px-10 border-t-2 border-border">
+        <ConnectionForm
+          key={addFormKey}
+          submitLabel="Add"
+          onSubmit={async (fields) => {
+            const refusal = await connections.add(fields);
+            if (!refusal) setAddFormKey((key) => key + 1);
+            return refusal;
+          }}
         />
-        {kind === 'ssh' && (
-          <input
-            type="text"
-            aria-label="SSH target"
-            placeholder="user@host or ssh alias"
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-            disabled={isPending}
-            className="text-xs py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
-          />
-        )}
-        <input
-          type="text"
-          aria-label="herdr session"
-          placeholder="herdr session (optional)"
-          value={session}
-          onChange={(e) => setSession(e.target.value)}
-          disabled={isPending}
-          className="text-xs py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
-        />
-        {error && (
-          <p data-testid="connection-add-error" className="text-2xs text-status-error">
-            {error}
-          </p>
-        )}
-        <Button variant="default" size="sm" onClick={handleAdd} disabled={isPending}>
-          {isPending ? 'Checking…' : 'Add'}
-        </Button>
       </div>
       <p className="text-2xs text-text-muted px-10 py-6">
         SSH uses your OpenSSH config and agent. No passwords or keys are stored.

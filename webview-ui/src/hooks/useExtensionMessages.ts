@@ -1,12 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type {
-  AddConnection,
-  Connection,
-  HooksConsentRequest,
-  QuotaMeter,
-  ServerMessage,
-} from '../../../core/src/messages.js';
+import type { HooksConsentRequest, QuotaMeter, ServerMessage } from '../../../core/src/messages.js';
 import type { Building } from '../office/engine/building.js';
 import type { PendingAgent } from '../office/engine/existingAgents.js';
 import type { ToolActivity } from '../office/types.js';
@@ -51,10 +45,6 @@ interface ExtensionMessageState {
    *  specifically — two subjects of the same provider are two independent asks, so a dismissal must never drop the
    *  other one in its place. */
   dismissConsentRequest: (providerId: string | null, subjectId: string | null) => void;
-  /** The herdr servers the office listens to. Null until the first connectionsLoaded, which the server sends only
-   *  to tokened clients with a multiplexer enabled: null hides the Connections menu. */
-  connections: Connection[] | null;
-  addConnection: (input: Omit<AddConnection, 'type' | 'requestId'>) => Promise<string | undefined>;
   /** Every account quota meter, as the last quotaUpdate listed them. Empty draws no beans. */
   quotaMeters: QuotaMeter[];
 }
@@ -81,26 +71,7 @@ export function useExtensionMessages(getBuilding: () => Building): ExtensionMess
   // than dropping it — the server sends one request per provider on the same handshake.
   const [consentQueue, setConsentQueue] = useState<HooksConsentRequest[]>([]);
   const consentRequest = consentQueue[0] ?? null;
-  const [connections, setConnections] = useState<Connection[] | null>(null);
   const [quotaMeters, setQuotaMeters] = useState<QuotaMeter[]>([]);
-  const pendingConnectionAddsRef = useRef<Map<string, (error: string | undefined) => void>>(
-    new Map(),
-  );
-  const lastConnectionRequestIdRef = useRef(0);
-
-  // The server answers an addConnection on the socket that carried it, so a transport drop mid-probe strands the
-  // promise and the form stays on "Checking…" until a reload.
-  useEffect(
-    () =>
-      transport.onStateChange((state) => {
-        if (state === 'connected') return;
-        for (const resolve of pendingConnectionAddsRef.current.values()) {
-          resolve('Lost the connection to the server. Check the list before retrying.');
-        }
-        pendingConnectionAddsRef.current.clear();
-      }),
-    [],
-  );
 
   // Track whether initial layout has been loaded (ref to avoid re-render)
   const layoutReadyRef = useRef(false);
@@ -120,7 +91,6 @@ export function useExtensionMessages(getBuilding: () => Building): ExtensionMess
       pendingAgentsRef,
       layoutReadyRef,
       backgroundParentToolIdsRef,
-      pendingConnectionAddsRef,
       setAgents,
       setSelectedAgent,
       setAgentTools,
@@ -136,7 +106,6 @@ export function useExtensionMessages(getBuilding: () => Building): ExtensionMess
       setHooksStatusSeq,
       setHooksInfoShown,
       setConsentQueue,
-      setConnections,
       setQuotaMeters,
     };
 
@@ -228,16 +197,6 @@ export function useExtensionMessages(getBuilding: () => Building): ExtensionMess
             ? q.slice(1)
             : q.filter((r) => r.providerId !== providerId || r.subjectId !== subjectId),
         ),
-      [],
-    ),
-    connections,
-    addConnection: useCallback(
-      (input: Omit<AddConnection, 'type' | 'requestId'>) =>
-        new Promise<string | undefined>((resolve) => {
-          const requestId = String(++lastConnectionRequestIdRef.current);
-          pendingConnectionAddsRef.current.set(requestId, resolve);
-          transport.send({ type: 'addConnection', requestId, ...input });
-        }),
       [],
     ),
     quotaMeters,

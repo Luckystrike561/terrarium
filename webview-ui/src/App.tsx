@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { toMajorMinor } from './changelogData.js';
-import { BottomToolbar } from './components/BottomToolbar.js';
 import { ChangelogModal } from './components/ChangelogModal.js';
 import { ConnectionIndicator } from './components/ConnectionIndicator.js';
-import { ConnectionsMenu } from './components/ConnectionsMenu.js';
+import { ConnectionsHud } from './components/ConnectionsHud.js';
 import { IntroBubble } from './components/IntroBubble.js';
 import { MigrationNotice } from './components/MigrationNotice.js';
 import { Tooltip } from './components/Tooltip.js';
@@ -12,6 +11,7 @@ import { Modal } from './components/ui/Modal.js';
 import { VersionIndicator } from './components/VersionIndicator.js';
 import { ZOOM_MIN } from './constants.js';
 import { hooksSubjectKey } from './hooks/serverMessages/messageContext.js';
+import { useConnections } from './hooks/useConnections.js';
 import { useExtensionMessages } from './hooks/useExtensionMessages.js';
 import { useIntroTour } from './hooks/useIntroTour.js';
 import { OfficeCanvas } from './office/components/OfficeCanvas.js';
@@ -67,10 +67,10 @@ function App() {
     hooksInfoShown,
     consentRequest,
     dismissConsentRequest,
-    connections,
-    addConnection,
     quotaMeters,
   } = useExtensionMessages(getBuilding);
+  // Here rather than in ConnectionsHud, which mounts only once the layout arrived, after the first connectionsLoaded.
+  const connections = useConnections();
 
   // Show migration notice once layout reset is detected
   const [migrationNoticeDismissed, setMigrationNoticeDismissed] = useState(false);
@@ -222,13 +222,6 @@ function App() {
         </div>
       </Modal>
 
-      {connections !== null && (
-        <BottomToolbar
-          isConnectionsOpen={isConnectionsOpen}
-          onToggleConnections={() => setIsConnectionsOpen((v) => !v)}
-        />
-      )}
-
       <VersionIndicator
         currentVersion={extensionVersion}
         lastSeenVersion={lastSeenVersion}
@@ -244,14 +237,11 @@ function App() {
         currentVersion={extensionVersion}
       />
 
-      {connections !== null && (
-        <ConnectionsMenu
-          isOpen={isConnectionsOpen}
-          onClose={() => setIsConnectionsOpen(false)}
-          connections={connections}
-          addConnection={addConnection}
-        />
-      )}
+      <ConnectionsHud
+        connections={connections}
+        isOpen={isConnectionsOpen}
+        onOpenChange={setIsConnectionsOpen}
+      />
 
       {showMigrationNotice && (
         <MigrationNotice onDismiss={() => setMigrationNoticeDismissed(true)} />

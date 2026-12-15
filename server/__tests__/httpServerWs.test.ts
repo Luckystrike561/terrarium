@@ -548,7 +548,15 @@ describe('/ws connection messages', () => {
       requestId: 'r1',
       error: 'Changing connections needs the tokened URL the server printed at startup',
     });
-    socket.send(JSON.stringify({ type: 'updateConnection', id: 'local', enabled: false }));
+    const updated = waitForMessage(socket, 'connectionUpdateResult');
+    socket.send(
+      JSON.stringify({ type: 'updateConnection', requestId: 'r2', id: 'local', enabled: false }),
+    );
+    expect(await updated).toEqual({
+      type: 'connectionUpdateResult',
+      requestId: 'r2',
+      error: 'Changing connections needs the tokened URL the server printed at startup',
+    });
     socket.send(JSON.stringify({ type: 'removeConnection', id: 'local' }));
     await new Promise((resolve) => setTimeout(resolve, 500));
 
@@ -557,7 +565,7 @@ describe('/ws connection messages', () => {
     expect(fs.existsSync(path.join(tmpBase, '.terrarium', 'config.json'))).toBe(false);
   });
 
-  it('lets a tokened client add, disable and remove, and keeps it informed', async () => {
+  it('lets a tokened client add, edit, disable and remove, and keeps it informed', async () => {
     const { port, token } = await startWithHerdr();
     const socket = await open(port, token);
 
@@ -582,14 +590,47 @@ describe('/ws connection messages', () => {
     const added = runtime.connections?.list()[1];
     expect(added).toMatchObject({ label: 'Night shift', session: 'night', state: 'connected' });
 
-    socket.send(JSON.stringify({ type: 'updateConnection', id: added?.id, enabled: false }));
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const moved = waitForMessage(socket, 'connectionUpdateResult');
+    socket.send(
+      JSON.stringify({
+        type: 'updateConnection',
+        requestId: 'r3',
+        id: added?.id,
+        label: 'Day shift',
+        kind: 'local',
+        session: 'day',
+      }),
+    );
+    expect(await moved).toEqual({ type: 'connectionUpdateResult', requestId: 'r3' });
+    expect(probes).toBe(2);
+
+    const refused = waitForMessage(socket, 'connectionUpdateResult');
+    socket.send(
+      JSON.stringify({
+        type: 'updateConnection',
+        requestId: 'r4',
+        id: added?.id,
+        kind: 'ssh',
+        target: '-oProxyCommand=sh',
+      }),
+    );
+    expect(await refused).toEqual({
+      type: 'connectionUpdateResult',
+      requestId: 'r4',
+      error: 'SSH targets cannot start with "-"',
+    });
+
+    const disabled = waitForMessage(socket, 'connectionUpdateResult');
+    socket.send(
+      JSON.stringify({ type: 'updateConnection', requestId: 'r5', id: added?.id, enabled: false }),
+    );
+    expect(await disabled).toEqual({ type: 'connectionUpdateResult', requestId: 'r5' });
     expect(runtime.connections?.list()[1]).toMatchObject({ enabled: false, state: 'disabled' });
 
     socket.send(JSON.stringify({ type: 'removeConnection', id: 'local' }));
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(savedConnections()).toEqual([
-      { label: 'Night shift', kind: 'local', session: 'night', id: added?.id, enabled: false },
+      { label: 'Day shift', kind: 'local', session: 'day', id: added?.id, enabled: false },
     ]);
   });
 

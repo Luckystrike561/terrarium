@@ -151,12 +151,12 @@ describe('MultiplexerConnections', () => {
     expect(readConnections().map((c) => c.label)).toEqual(['This machine', 'First']);
   });
 
-  it('turning a connection off ends its characters and its link, turning it on starts it again', () => {
+  it('turning a connection off ends its characters and its link, turning it on starts it again', async () => {
     const { mux, connections, emitted } = setUp();
     mux.links.get('local')?.onState('connected');
     mux.links.get('local')?.onSnapshot([pane('w1:p1')]);
 
-    expect(connections.update('local', { enabled: false })).toBeUndefined();
+    await expect(connections.update('local', { enabled: false })).resolves.toBeUndefined();
 
     expect(mux.links.has('local')).toBe(false);
     expect(emitted.at(-1)).toEqual({
@@ -165,7 +165,7 @@ describe('MultiplexerConnections', () => {
     });
     expect(connections.list()[0]).toMatchObject({ enabled: false, state: 'disabled' });
 
-    connections.update('local', { enabled: true });
+    await connections.update('local', { enabled: true });
     expect(mux.links.has('local')).toBe(true);
   });
 
@@ -177,20 +177,99 @@ describe('MultiplexerConnections', () => {
     link?.onState('connected');
     link?.onSnapshot([pane('w1:p1')]);
 
-    connections.update(id, { label: 'CI' });
+    await connections.update(id, { label: 'CI' });
     link?.onSnapshot([pane('w1:p1')]);
 
     const names = emitted.flatMap((e) => (e.event.kind === 'sessionInfo' ? [e.event.name] : []));
     expect(names).toEqual(['alpha @Build box', 'alpha @CI']);
   });
 
-  it('rejects an invalid label and an unknown id without changing anything', () => {
+  it('rejects an invalid label and an unknown id without changing anything', async () => {
     const { connections } = setUp();
 
-    expect(connections.update('local', { label: '   ' })).toBe('Give the connection a label');
-    expect(connections.update('nope', { enabled: false })).toBe('No connection nope');
+    await expect(connections.update('local', { label: '   ' })).resolves.toBe(
+      'Give the connection a label',
+    );
+    await expect(connections.update('nope', { enabled: false })).resolves.toBe(
+      'No connection nope',
+    );
     expect(connections.remove('nope')).toBe('No connection nope');
     expect(connections.list()[0]).toMatchObject({ label: 'This machine', enabled: true });
+  });
+
+  it('points a connection at another herdr server once its probe answered, moving its characters there', async () => {
+    const first = setUp();
+    await first.connections.add({ label: 'Build box', kind: 'ssh', target: 'buildbox' });
+    const id = first.connections.list()[1].id;
+    first.mux.links.get(id)?.onState('connected');
+    first.mux.links.get(id)?.onSnapshot([pane('w1:p1')]);
+    const moved = { kind: 'ssh', target: 'ssh://ci@buildbox:2222', session: 'night' } as const;
+
+    await expect(first.connections.update(id, { label: 'CI', ...moved })).resolves.toBeUndefined();
+
+    expect(first.mux.probed.at(-1)).toEqual({ id, ...moved });
+    expect(first.emitted.at(-1)).toEqual({
+      sessionId: `herdr-${id}-w1:p1`,
+      event: { kind: 'sessionEnd', reason: 'exit' },
+    });
+    expect(first.mux.links.has(id)).toBe(true);
+    expect(first.connections.list()[1]).toMatchObject({
+      id,
+      label: 'CI',
+      state: 'connecting',
+      ...moved,
+    });
+    first.connections.stop();
+
+    const second = setUp();
+
+    expect(second.connections.list()[1]).toMatchObject({
+      id,
+      label: 'CI',
+      enabled: true,
+      ...moved,
+    });
+    expect([...second.mux.links.keys()]).toEqual(['local', id]);
+  });
+
+  it('keeps a connection as it was when the server it is pointed at is invalid, taken or silent', async () => {
+    const { mux, connections } = setUp((endpoint) =>
+      endpoint.target === 'nowhere' ? 'ssh: Could not resolve hostname nowhere' : undefined,
+    );
+    await connections.add({ label: 'Build box', kind: 'ssh', target: 'buildbox' });
+    const id = connections.list()[1].id;
+    const link = mux.links.get(id);
+    const probes = mux.probed.length;
+
+    await expect(connections.update(id, { kind: 'ssh', target: 'ssh://buildbox:0' })).resolves.toBe(
+      'SSH ports run from 1 to 65535, not 0',
+    );
+    await expect(connections.update(id, { kind: 'local' })).resolves.toBe(
+      'Already listening to that herdr server as "This machine"',
+    );
+    await expect(connections.update(id, { kind: 'ssh', target: 'nowhere' })).resolves.toBe(
+      'ssh: Could not resolve hostname nowhere',
+    );
+
+    expect(mux.probed).toHaveLength(probes + 1);
+    expect(mux.links.get(id)).toBe(link);
+    expect(readConnections()[1]).toMatchObject({ id, label: 'Build box', target: 'buildbox' });
+  });
+
+  it('saves a rename sent with the server unchanged without probing it or reopening its link', async () => {
+    const { mux, connections } = setUp();
+    await connections.add({ label: 'Build box', kind: 'ssh', target: 'buildbox' });
+    const id = connections.list()[1].id;
+    const link = mux.links.get(id);
+    const probes = mux.probed.length;
+
+    await expect(
+      connections.update(id, { label: 'CI', kind: 'ssh', target: 'buildbox' }),
+    ).resolves.toBeUndefined();
+
+    expect(mux.probed).toHaveLength(probes);
+    expect(mux.links.get(id)).toBe(link);
+    expect(readConnections()[1]).toMatchObject({ id, label: 'CI', target: 'buildbox' });
   });
 
   it('removing a connection stops it and forgets it for good', () => {
@@ -214,7 +293,7 @@ describe('MultiplexerConnections', () => {
   it('reads connections back after a restart, starting only the enabled ones', async () => {
     const first = setUp();
     await first.connections.add({ label: 'Night', kind: 'local', session: 'night' });
-    first.connections.update('local', { enabled: false });
+    await first.connections.update('local', { enabled: false });
     first.connections.stop();
 
     const second = setUp();
@@ -268,6 +347,17 @@ describe('connection settings validation', () => {
     expect(parseNewConnection({ label: 'x', kind: 'tcp' })).toEqual({
       error: 'Pick SSH or a local herdr session',
     });
+  });
+
+  it('refuses an ssh:// port outside 1 to 65535, the ports ssh can connect to', () => {
+    for (const port of ['0', '65536', '99999']) {
+      expect(
+        parseNewConnection({ label: 'x', kind: 'ssh', target: `ssh://buildbox:${port}` }),
+      ).toEqual({ error: `SSH ports run from 1 to 65535, not ${port}` });
+    }
+    expect(
+      parseNewConnection({ label: 'x', kind: 'ssh', target: 'ssh://[::1]:65535' }),
+    ).toMatchObject({ target: 'ssh://[::1]:65535' });
   });
 
   it('drops a persisted entry whose id could leave the socket directory', () => {

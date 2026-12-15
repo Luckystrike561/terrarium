@@ -70,7 +70,7 @@ test.describe('Standalone / herdr connections', () => {
       });
       await expectOverlayVisible(page, 'local-desk');
 
-      await addConnection(menu, { kind: 'ssh', label: 'Build box', target: 'buildbox' });
+      await addConnection(menu, { kind: 'ssh', label: 'Build box', host: 'buildbox' });
       await expect(connectionRow(menu, 'Build box')).toHaveAttribute('data-state', 'connected', {
         timeout: CONNECTION_TIMEOUT_MS,
       });
@@ -136,9 +136,9 @@ test.describe('Standalone / herdr connections', () => {
     try {
       const menu = await openConnections(page);
 
-      await addConnection(menu, { kind: 'ssh', label: 'Nowhere', target: 'nowhere' });
+      await addConnection(menu, { kind: 'ssh', label: 'Nowhere', host: 'nowhere' });
 
-      await expect(menu.getByTestId('connection-add-error')).toHaveText(
+      await expect(menu.getByTestId('connection-form-error')).toHaveText(
         'ssh: Could not resolve hostname nowhere: Name or service not known',
         { timeout: CONNECTION_TIMEOUT_MS },
       );

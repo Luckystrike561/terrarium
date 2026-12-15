@@ -1,4 +1,4 @@
-import { CONNECTION_LABEL_MAX_CHARS } from '../../core/src/constants.js';
+import { CONNECTION_LABEL_MAX_CHARS, SSH_PORT_MAX } from '../../core/src/constants.js';
 import type { ConnectionKind } from '../../core/src/messages.js';
 import {
   DEFAULT_CONNECTION_ID,
@@ -22,6 +22,15 @@ export interface ConnectionSettings {
 /** What a client asks to add: everything but the id the server assigns. New connections start enabled. */
 export type NewConnection = Omit<ConnectionSettings, 'id' | 'enabled'>;
 
+/** What a client's updateConnection asks to change, as it arrived: MultiplexerConnections.update checks each field. */
+export interface ConnectionPatch {
+  readonly label?: unknown;
+  readonly enabled?: unknown;
+  readonly kind?: unknown;
+  readonly target?: unknown;
+  readonly session?: unknown;
+}
+
 /** Listened to when config.json names no connections: today's behaviour, herdr's default local session. */
 export const DEFAULT_CONNECTIONS: readonly ConnectionSettings[] = [
   { id: DEFAULT_CONNECTION_ID, label: DEFAULT_CONNECTION_LABEL, kind: 'local', enabled: true },
@@ -40,7 +49,7 @@ const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SSH_DESTINATION =
   /^(?:[A-Za-z0-9_][A-Za-z0-9._@-]*@)?(?:[A-Za-z0-9][A-Za-z0-9._-]*|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)$/;
 const SSH_URI =
-  /^ssh:\/\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?(?:[A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
+  /^ssh:\/\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?(?:[A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])(?::(?<port>[0-9]{1,5}))?$/;
 
 export function connectionLabelError(label: string): string | undefined {
   if (!label) return 'Give the connection a label';
@@ -64,6 +73,10 @@ function sshTargetError(target: string): string | undefined {
   }
   if (!SSH_DESTINATION.test(target) && !SSH_URI.test(target)) {
     return `"${target}" is not an SSH target: use host, user@host, ssh://user@host:port or an SSH config alias`;
+  }
+  const port = SSH_URI.exec(target)?.groups?.port;
+  if (port !== undefined && (Number(port) < 1 || Number(port) > SSH_PORT_MAX)) {
+    return `SSH ports run from 1 to ${SSH_PORT_MAX}, not ${port}`;
   }
   return undefined;
 }

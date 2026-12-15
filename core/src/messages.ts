@@ -38,6 +38,7 @@ export type ServerMessage =
   | AreaMappingsLoaded
   | ConnectionsLoaded
   | ConnectionAddResult
+  | ConnectionUpdateResult
   | FloorsLoaded
   | QuotaUpdate;
 
@@ -316,6 +317,12 @@ export interface ConnectionAddResult {
   error?: string;
 }
 
+export interface ConnectionUpdateResult {
+  type: 'connectionUpdateResult';
+  requestId: string;
+  error?: string;
+}
+
 export interface FloorsLoaded {
   type: 'floorsLoaded';
   floors: Floor[];
@@ -401,9 +408,13 @@ export interface AddConnection {
 
 export interface UpdateConnection {
   type: 'updateConnection';
+  requestId: string;
   id: string;
   label?: string;
   enabled?: boolean;
+  kind?: ConnectionKind;
+  target?: string;
+  session?: string;
 }
 
 export interface RemoveConnection {

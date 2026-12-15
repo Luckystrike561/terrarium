@@ -59,11 +59,13 @@ export function installFakeSsh(binDir: string, homeByTarget: Record<string, stri
   fs.writeFileSync(path.join(binDir, 'fake-ssh-hosts.json'), JSON.stringify(hosts));
 }
 
+export function connectionsMenu(page: Page): Locator {
+  return page.getByRole('dialog', { name: 'Connections' });
+}
+
 export async function openConnections(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: 'Connections' }).click();
-  const menu = page
-    .locator('div.fixed')
-    .filter({ has: page.getByText('Connections', { exact: true }) });
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  const menu = connectionsMenu(page);
   await expect(menu).toBeVisible();
   return menu;
 }
@@ -74,17 +76,33 @@ export function connectionRow(menu: Locator, label: string): Locator {
 
 /** Close the Connections menu with its own close button. */
 export async function closeConnections(menu: Locator): Promise<void> {
-  await menu.getByRole('button', { name: 'x', exact: true }).click();
+  await menu.getByRole('button', { name: 'Close Connections' }).click();
   await expect(menu).toBeHidden();
 }
 
-export async function addConnection(
-  menu: Locator,
-  connection: { kind: 'ssh' | 'local'; label: string; target?: string; session?: string },
-): Promise<void> {
-  await menu.getByLabel('Connection kind').selectOption(connection.kind);
-  await menu.getByLabel('New connection label').fill(connection.label);
-  if (connection.target) await menu.getByLabel('SSH target').fill(connection.target);
-  if (connection.session) await menu.getByLabel('herdr session').fill(connection.session);
-  await menu.getByRole('button', { name: 'Add', exact: true }).click();
+export interface ConnectionFields {
+  kind: 'ssh' | 'local';
+  label: string;
+  host?: string;
+  user?: string;
+  port?: string;
+  session?: string;
+}
+
+/** Fill a connection form, the add form's or an edited row's, leaving out the fields not given. */
+export async function fillConnection(form: Locator, connection: ConnectionFields): Promise<void> {
+  await form.getByLabel('Connection kind').selectOption(connection.kind);
+  await form.getByLabel('Connection label').fill(connection.label);
+  if (connection.host !== undefined) await form.getByLabel('SSH host').fill(connection.host);
+  if (connection.user !== undefined) await form.getByLabel('SSH user').fill(connection.user);
+  if (connection.port !== undefined) await form.getByLabel('SSH port').fill(connection.port);
+  if (connection.session !== undefined) {
+    await form.getByLabel('herdr session').fill(connection.session);
+  }
+}
+
+export async function addConnection(menu: Locator, connection: ConnectionFields): Promise<void> {
+  const form = menu.getByTestId('connection-add');
+  await fillConnection(form, connection);
+  await form.getByRole('button', { name: 'Add', exact: true }).click();
 }

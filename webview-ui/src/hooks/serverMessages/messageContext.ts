@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react';
 
-import type { Connection, HooksConsentRequest, QuotaMeter } from '../../../../core/src/messages.js';
+import type { HooksConsentRequest, QuotaMeter } from '../../../../core/src/messages.js';
 import type { Building } from '../../office/engine/building.js';
 import type { PendingAgent } from '../../office/engine/existingAgents.js';
 import type { ToolActivity } from '../../office/types.js';
@@ -25,7 +25,6 @@ export interface MessageContext {
   pendingAgentsRef: { current: PendingAgent[] };
   layoutReadyRef: { current: boolean };
   backgroundParentToolIdsRef: { current: Record<number, Set<string>> };
-  pendingConnectionAddsRef: { current: Map<string, (error: string | undefined) => void> };
   setAgents: Dispatch<SetStateAction<number[]>>;
   setSelectedAgent: Dispatch<SetStateAction<number | null>>;
   setAgentTools: Dispatch<SetStateAction<Record<number, ToolActivity[]>>>;
@@ -41,7 +40,6 @@ export interface MessageContext {
   setHooksStatusSeq: Dispatch<SetStateAction<Record<string, number>>>;
   setHooksInfoShown: Dispatch<SetStateAction<boolean>>;
   setConsentQueue: Dispatch<SetStateAction<HooksConsentRequest[]>>;
-  setConnections: Dispatch<SetStateAction<Connection[] | null>>;
   setQuotaMeters: Dispatch<SetStateAction<QuotaMeter[]>>;
 }
 

@@ -93,7 +93,7 @@ test.describe('Standalone / floors', () => {
       expect(ground.id).toBe('local');
 
       const menu = await openConnections(page);
-      await addConnection(menu, { kind: 'ssh', label: 'Raspberry Pi', target: 'pi' });
+      await addConnection(menu, { kind: 'ssh', label: 'Raspberry Pi', host: 'pi' });
       await expect(connectionRow(menu, 'Raspberry Pi')).toHaveAttribute('data-state', 'connected', {
         timeout: CONNECTION_TIMEOUT_MS,
       });
@@ -103,7 +103,8 @@ test.describe('Standalone / floors', () => {
       await addConnection(menu, {
         kind: 'ssh',
         label: 'Pi night',
-        target: 'luc@pi',
+        host: 'pi',
+        user: 'luc',
         session: 'night',
       });
       await expect(connectionRow(menu, 'Pi night')).toHaveAttribute('data-state', 'connected', {
@@ -112,7 +113,7 @@ test.describe('Standalone / floors', () => {
       await expectOverlayCount(page, 7);
       await waitForFloors(page, [ground.name, 'Raspberry Pi']);
 
-      await addConnection(menu, { kind: 'ssh', label: 'VPS', target: 'vps' });
+      await addConnection(menu, { kind: 'ssh', label: 'VPS', host: 'vps' });
       await expectOverlayCount(page, 8);
       await waitForFloors(page, [ground.name, 'Raspberry Pi', 'VPS']);
       await closeConnections(menu);
