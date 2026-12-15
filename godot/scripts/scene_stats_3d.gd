@@ -47,10 +47,10 @@ static func frame_bounds(camera: OfficeCamera3D, points: PackedVector3Array) -> 
 
 
 ## What under `root` could decide what covers what other than the depth
-## buffer, as "<mesh>/<material>" (or the mesh's name alone): `ordered`, a
+## buffer, as "<mesh>/<material>" (or the mesh's name alone). `ordered`: a
 ## mesh with a sorting offset or sorted other than by its bounds' centre, or
 ## a surface drawn with a render priority, without the depth test or without
-## writing depth while opaque; `blended`, a surface drawn alpha blended,
+## writing depth while opaque. `blended`: a surface drawn alpha blended,
 ## which the renderer sorts back to front instead.
 static func depth_bypasses(root: Node) -> Dictionary:
 	var ordered := []

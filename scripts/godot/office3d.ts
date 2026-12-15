@@ -25,7 +25,7 @@
  * docs/architecture/img/office3d.png. Before any agent comes in, the office
  * must hold nothing that decides what covers what other than the depth
  * buffer, its glass aside, and its empty frame must be the same, byte for
- * byte, as the frame-time browser's.
+ * byte, as each frame-time browser's.
  *
  * Frame time: in a browser of its own that draws as fast as it can, the
  * office's frames are timed empty and with twenty agents seated at the

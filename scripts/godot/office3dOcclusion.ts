@@ -203,7 +203,7 @@ function caseLabel(entry: OcclusionCase): string {
  * nothing of the item farther from the camera than the worker hides it, and
  * diagonally behind a seat, the item's back hides part of it, diagonally in
  * front, none of it is hidden. Seated facing the camera, nothing of the item
- * behind the sitter's root hides it; facing away on an item with a back,
+ * behind the sitter's root hides it. Facing away on an item with a back,
  * the back hides part of it.
  */
 function caseFailures({ entry, coverage }: CaseCoverage): string[] {

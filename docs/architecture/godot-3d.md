@@ -69,6 +69,7 @@ scripts/godot/
   office3dExpectations.ts       What the checks hold the scenes to
   office3dLive.ts               The live run: agents sent through the page's /ws, what the office draws for them, the frame time
   office3dLiveExpectations.ts   What the live office must show, from the layout and the manifest on their own
+  office3dOcclusion.ts          The occlusion check's pixel work: who covers whom in each case, what it must show, the panels
   gridProof.ts                  The proof's pixel classification and panels
 server/src/godotLaunchPage.ts   The page with its launch arguments filled in, and its encoding
 ```

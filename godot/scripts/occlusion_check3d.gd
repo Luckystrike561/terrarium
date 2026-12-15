@@ -12,10 +12,10 @@ extends Node3D
 ##
 ## The cases, every one at the same zoom around the same point:
 ## - standing diagonally behind and in front of every seat of every seat item
-##   that has a back, in every orientation;
-## - seated on every seat of every seat item, in every orientation;
-## - walking around a desk with a PC on it, a tenth of a tile a step;
-## - fading, half dissolved, where it stood whole in front of a task chair;
+##   that has a back, in every orientation.
+## - seated on every seat of every seat item, in every orientation.
+## - walking around a desk with a PC on it, a tenth of a tile a step.
+## - fading, half dissolved, where it stood whole in front of a task chair.
 ## - the walk's first step again, the view moved by whole pixels.
 
 # Read by the 3D scene's check once every case is drawn: the flat colours,
