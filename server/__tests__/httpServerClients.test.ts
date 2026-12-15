@@ -290,4 +290,70 @@ describe('Godot launch scene', () => {
       /index\.html sets no "args":\[\] to launch the office3d scene/,
     );
   });
+
+  describe('connections HUD', () => {
+    const HUD_MANIFEST = {
+      'src/connectionsHud.tsx': {
+        file: 'assets/connectionsHud-a1.js',
+        isEntry: true,
+        imports: ['_ConnectionsHud-b2.js'],
+      },
+      '_ConnectionsHud-b2.js': {
+        file: 'assets/ConnectionsHud-b2.js',
+        css: ['assets/ConnectionsHud-c3.css'],
+        imports: ['_shared-d4.js'],
+      },
+      '_shared-d4.js': { file: 'assets/shared-d4.js', css: ['assets/shared-e5.css'] },
+    };
+    const HUD_TAGS =
+      '<link rel="stylesheet" href="/pixi/assets/ConnectionsHud-c3.css">' +
+      '<link rel="stylesheet" href="/pixi/assets/shared-e5.css">' +
+      '<script type="module" src="/pixi/assets/connectionsHud-a1.js"></script>';
+
+    beforeEach(() => {
+      fs.mkdirSync(path.join(pixiDir, '.vite'));
+      fs.writeFileSync(path.join(pixiDir, '.vite', 'manifest.json'), JSON.stringify(HUD_MANIFEST));
+    });
+
+    it('loads the HUD from the Pixi build into the page asked for with the server token, and never names the token', async () => {
+      const { app } = await start({ godotScene: 'office3d', rootClient: 'godot' });
+
+      for (const url of ['/godot/?token=test-token', '/?token=test-token']) {
+        const page = await app.inject({ url, headers: { 'accept-encoding': 'identity' } });
+        expect(page.body).toBe(GODOT_3D_INDEX + HUD_TAGS);
+      }
+    });
+
+    it('leaves the HUD out of a page asked for without the token or with a wrong one', async () => {
+      const { app } = await start({ godotScene: 'office3d' });
+
+      for (const url of ['/godot/', '/godot/?token=wrong-token']) {
+        const page = await app.inject({ url, headers: { 'accept-encoding': 'identity' } });
+        expect(page.body).toBe(GODOT_3D_INDEX);
+      }
+    });
+
+    it('loads it before the closing body tag of a page that has one', async () => {
+      writeWithCompressed(godotDir, 'index.html', `<body>${GODOT_LAUNCH_INDEX}</body>`);
+      const { app } = await start({ godotScene: 'office3d' });
+
+      const page = await app.inject({
+        url: '/godot/?token=test-token',
+        headers: { 'accept-encoding': 'identity' },
+      });
+      expect(page.body).toBe(`<body>${GODOT_3D_INDEX}${HUD_TAGS}</body>`);
+    });
+
+    it('serves the page without the HUD when the Pixi build has no manifest naming it', async () => {
+      fs.writeFileSync(path.join(pixiDir, '.vite', 'manifest.json'), '{}');
+      const { app } = await start({ godotScene: 'office3d' });
+
+      const page = await app.inject({
+        url: '/godot/?token=test-token',
+        headers: { 'accept-encoding': 'identity' },
+      });
+      expect(page.statusCode).toBe(200);
+      expect(page.body).toBe(GODOT_3D_INDEX);
+    });
+  });
 });

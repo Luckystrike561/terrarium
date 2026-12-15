@@ -135,13 +135,13 @@ Anyone who can reach the server can watch the office. Changing hook installation
 
 ## Connections
 
-With the herdr module, **Connections** on the bottom plank lists every herdr server the office listens to, with its live state. A character from any connection but the default carries its label (`api @Build box`).
+With the herdr module, **Connections** on the bottom plank lists every herdr server the office listens to, with its live state, and adds, edits, turns off and removes them. A character from any connection but the default carries its label (`api @Build box`). The 3D office has the same plank and menu over its page, opened from the same tokened URL on `/godot/` (or `/` when `TERRARIUM_CLIENT=godot`). The menu takes the keyboard (Tab reaches the plank's button, Escape closes the menu) and hands it back when it closes.
 
 - **This machine**: herdr's socket from `HERDR_SOCKET_PATH`, then `HERDR_SESSION`, then `~/.config/herdr/herdr.sock`.
 - **Local session**: another herdr session on this machine (`~/.config/herdr/sessions/<name>/herdr.sock`). Left empty, it reaches the default herdr.
-- **SSH**: herdr on another machine. The target is `host`, `user@host`, a bare IPv6 address, `ssh://user@host:2222` or a `~/.ssh/config` alias, plus an optional session name. Shell metacharacters are refused.
+- **SSH**: herdr on another machine: a host (a name, an address or a `~/.ssh/config` alias), an optional user and port, plus an optional session name. They make the SSH target: `host`, `user@host`, or `ssh://user@host:2222` when a port is given. Shell metacharacters are refused, and so are ports outside 1 to 65535.
 
-A connection is saved only after herdr answers a `ping`. Connections live in `~/.terrarium/config.json` and reconnect on their own.
+A connection is saved only after herdr answers a `ping`, and so is an edit that points it at another server: until then the connection stays as it was. Connections live in `~/.terrarium/config.json` and reconnect on their own.
 
 SSH connections run `ssh -N -L` to forward the remote socket to an owner-only socket under `~/.terrarium/herdr/`. They need `ssh` on `PATH`, herdr on the remote, Unix-socket forwarding allowed by sshd (OpenSSH's default) and a POSIX `sh` there. The session runs in batch mode, so authentication must already work through your agent, keys and `~/.ssh/config`, and the host key must be in `known_hosts` (run `ssh <target>` once). No credentials are stored. Remote agents show status only: their transcripts are on the other machine.
 

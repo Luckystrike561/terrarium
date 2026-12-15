@@ -11,6 +11,7 @@ import type { AgentRuntime } from './agentRuntime.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import type { AssetCache, SetHooksEnabledSideEffect } from './clientMessageHandler.js';
 import { handleClientMessage } from './clientMessageHandler.js';
+import { readConnectionsHudFiles } from './connectionsHudFiles.js';
 import {
   ASSETS_ROUTE_PREFIX,
   DEFAULT_GODOT_SCENE,
@@ -24,7 +25,12 @@ import {
   WS_CLOSE_FORBIDDEN_ORIGIN,
 } from './constants.js';
 import type { GodotScene } from './godotLaunchPage.js';
-import { encodePage, pickPageEncoding, withLaunchScene } from './godotLaunchPage.js';
+import {
+  encodePage,
+  pickPageEncoding,
+  withConnectionsHud,
+  withLaunchScene,
+} from './godotLaunchPage.js';
 import type { AgentState } from './types.js';
 
 /** An office client the server can serve while the Godot client replaces the Pixi one. */
@@ -137,7 +143,8 @@ async function registerOfficeClientRoutes(
     if (scene !== DEFAULT_GODOT_SCENE) {
       const pages = [`${GODOT_ROUTE_PREFIX}/`, `${GODOT_ROUTE_PREFIX}/${GODOT_INDEX_FILE}`];
       const rootPages = rootIsGodot ? ['/', `/${GODOT_INDEX_FILE}`] : [];
-      registerGodotLaunchPage(app, godotDir, scene, [...pages, ...rootPages]);
+      const hud = pixiDir === undefined ? undefined : { pixiDir, token: options.token };
+      registerGodotLaunchPage(app, godotDir, scene, [...pages, ...rootPages], hud);
     }
   }
 }
@@ -146,19 +153,31 @@ async function registerOfficeClientRoutes(
  * The export's page at `urls`, launching its engine into `scene`, in place of
  * the file as `npm run godot:export` wrote it. Read per request like the
  * export's other files, so a re-export is served at once, and compressed as
- * its precompressed siblings would be. Checks the page once up front.
+ * its precompressed siblings would be. Checks the page once up front. A page
+ * asked for with the server token as its `?token=` also loads the connections
+ * HUD from the Pixi client's build at `hud.pixiDir`: only such a page's socket
+ * may change the connections, so no other page downloads it.
  */
 function registerGodotLaunchPage(
   app: FastifyInstance,
   godotDir: string,
   scene: GodotScene,
   urls: readonly string[],
+  hud: { pixiDir: string; token: string } | undefined,
 ): void {
   const indexPath = path.join(godotDir, GODOT_INDEX_FILE);
   withLaunchScene(fs.readFileSync(indexPath, 'utf8'), scene);
   for (const url of urls) {
     app.get(url, async (req, reply) => {
-      const page = withLaunchScene(await fs.promises.readFile(indexPath, 'utf8'), scene);
+      const launched = withLaunchScene(await fs.promises.readFile(indexPath, 'utf8'), scene);
+      const hudFiles =
+        hud !== undefined && standaloneTokenValid(req.url, hud.token)
+          ? await readConnectionsHudFiles(hud.pixiDir)
+          : undefined;
+      const page =
+        hudFiles === undefined
+          ? launched
+          : withConnectionsHud(launched, hudFiles, PIXI_ROUTE_PREFIX);
       const encoding = pickPageEncoding(req.headers['accept-encoding']);
       reply
         .header('content-type', 'text/html; charset=utf-8')

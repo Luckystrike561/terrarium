@@ -46,7 +46,7 @@ Character and pet hit-testing (`getCharacterAt`, `getPetAt`) works in iso screen
 
 Pixel art aesthetic: sharp corners (`borderRadius: 0`), `2px solid` borders, hard offset shadows (`2px 2px 0px #0a0a14`, no blur). CSS variables live in `index.css` `:root` (`--color-paper`, `--color-ink`, the `--color-status-*` state colours, ...). The pixel font is FS Pixel Sans (`webview-ui/public/fonts/FSPixelSansUnicode-Regular.ttf`), loaded via `@font-face` in `index.css` and applied globally.
 
-The HUD is furnished like the office, not drawn as flat dark panels. `components/BottomToolbar.tsx` is a wooden plank, and `components/ConnectionsMenu.tsx` sits on `components/ui/Clipboard.tsx`.
+The HUD is furnished like the office, not drawn as flat dark panels. `components/BottomToolbar.tsx` is a wooden plank, and `components/ConnectionsMenu.tsx` sits on `components/ui/Clipboard.tsx`. `components/ConnectionsHud.tsx` holds both, with the connection list and its requests from `hooks/useConnections.ts`, and is drawn over the 3D office's page too ([godot-3d.md](godot-3d.md#connections-menu)). The clipboard takes the keyboard focus while open, closes on Escape, and hands the focus back when it closes.
 
 - Modals and notices (`components/ui/Modal.tsx`, `ChangelogModal.tsx`, `MigrationNotice.tsx`) are `.paper-sheet` memos pinned with a square `.paper-pin` tack. `.paper-sheet` re-points the palette variables (`--color-text`, `--color-btn-bg`, ...) so the shared ghost `Button` renders as ink on paper without a second set of controls.
 - Tooltips, toasts and in-world labels (`Tooltip.tsx`, `VersionIndicator.tsx`, `ConnectionIndicator.tsx`, `ToolOverlay.tsx`'s activity label, the greeter's `IntroBubble.tsx`) are smaller ink-bordered `.paper-tag` tags.

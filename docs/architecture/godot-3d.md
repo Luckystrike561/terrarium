@@ -20,6 +20,14 @@ The screenshot is the web export in Chromium (WebGL2 through SwiftShader), taken
 
 The arguments go after `--` because Godot's release web build refuses a scene path on its command line (it is compiled without path overrides). The export's main scene is `scenes/launch.tscn`: `launch.gd` reads the user arguments, finds `--scene=<name>` among `office` (the 2D office, the default), `office3d`, `grid_proof3d`, `scale_check3d`, `catalogue3d` and `occlusion_check3d`, and changes to that scene on its first frame. An unknown name logs an error and runs the 2D office. The server only ever names `office3d`. The other four are what `npm run godot:office3d` checks.
 
+## Connections menu
+
+The 3D office has no HUD of its own in Godot. The connections HUD over it is the Pixi client's own `ConnectionsHud` (`webview-ui/src/components/ConnectionsHud.tsx`): the bottom plank's **Connections** button and the clipboard menu it opens, which lists every connection and adds, edits, turns off and removes one. One React component serves both clients, so the menu, its checks and its wire messages exist once. The webview build has a second entry for it, `webview-ui/src/connectionsHud.tsx`, which mounts the HUD alone in a `<div>` it appends to the page's body, opens a `/ws` of its own and sends `webviewReady` with `includeAssets: false`. It reads `connectionsLoaded` and the add and update answers from that socket and nothing else.
+
+The office3d page is the one that loads it. When the page is asked for with the server's token as its `?token=` (the URL the CLI prints, opened on `/godot/`, or `/` when `TERRARIUM_CLIENT=godot`), the server finds the entry's hashed script and every stylesheet its chunks import in the webview build's `.vite/manifest.json` (`readConnectionsHudFiles`, read per request like the page), and adds a `<link>` per stylesheet and a module `<script>`, all under `/pixi/`, before the page's `</body>`. A page asked for without the token, or with a wrong one, is sent as before: only a tokened socket is sent `connectionsLoaded` or may change a connection, so no other page downloads the HUD, and `npm run godot:office3d`, which opens the page without a token, measures the export alone. The page never holds the token: the HUD's transport reads it from the address bar, as the Pixi client's does. A webview build without the manifest, or without the entry in it, logs a warning and sends the page without the HUD.
+
+The HUD covers only the plank in the bottom-left corner until the menu opens, so the canvas keeps every pointer and wheel event elsewhere. The engine's loop runs throughout, whatever holds the focus: an agent walks in while the open menu holds it. The menu takes the keyboard focus when it opens, closes on Escape, its close button or a click beside it, and hands the focus back to what held it before. Godot's canvas holds the focus once the engine starts and prevents the default of every key it receives, Tab included, so the HUD's entry catches a Tab on the canvas before the canvas does and moves the focus to the plank's button. The HUD is laid out in CSS pixels over the canvas, so the camera's zoom never moves it, and a browser zoomed in up to 500 % lays it out as the Pixi client's: the clipboard stays inside the window, over the plank once the window is too short for both, and scrolls its list.
+
 ## Layout
 
 ```
@@ -71,7 +79,9 @@ scripts/godot/
   office3dLiveExpectations.ts   What the live office must show, from the layout and the manifest on their own
   office3dOcclusion.ts          The occlusion check's pixel work: who covers whom in each case, what it must show, the panels
   gridProof.ts                  The proof's pixel classification and panels
-server/src/godotLaunchPage.ts   The page with its launch arguments filled in, and its encoding
+server/src/godotLaunchPage.ts   The page with its launch arguments filled in, the connections HUD for a tokened page, and its encoding
+server/src/connectionsHudFiles.ts   The connections HUD's script and stylesheets, from the webview build's manifest
+webview-ui/src/connectionsHud.tsx   The webview build's second entry: the connections HUD alone, over the export's canvas
 ```
 
 ## Camera

@@ -1,5 +1,6 @@
 import * as zlib from 'zlib';
 
+import type { ConnectionsHudFiles } from './connectionsHudFiles.js';
 import type { GODOT_SCENES } from './constants.js';
 
 /** A scene the Godot export can be launched into. */
@@ -25,6 +26,26 @@ export function withLaunchScene(page: string, scene: GodotScene): string {
   }
   const launchArguments = JSON.stringify(['--', `--scene=${scene}`]);
   return page.replace(EMPTY_LAUNCH_ARGUMENTS, `"args":${launchArguments}`);
+}
+
+const BODY_END = '</body>';
+
+/**
+ * The export's page, loading the connections HUD from the Pixi client's build
+ * at `pixiRoute`: its stylesheets and its module script, after everything the
+ * export's own page holds, so the HUD draws over the engine's canvas.
+ */
+export function withConnectionsHud(
+  page: string,
+  hud: ConnectionsHudFiles,
+  pixiRoute: string,
+): string {
+  const tags =
+    hud.stylesheets
+      .map((stylesheet) => `<link rel="stylesheet" href="${pixiRoute}/${stylesheet}">`)
+      .join('') + `<script type="module" src="${pixiRoute}/${hud.script}"></script>`;
+  const bodyEnd = page.lastIndexOf(BODY_END);
+  return bodyEnd === -1 ? page + tags : page.slice(0, bodyEnd) + tags + page.slice(bodyEnd);
 }
 
 /**

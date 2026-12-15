@@ -13,6 +13,7 @@ import {
   decodeAllFurniture,
   decodeAllWalls,
 } from '../core/src/assets/loader.ts';
+import { CONNECTIONS_HUD_SOURCE, WEBVIEW_MANIFEST_PATH } from '../core/src/constants.ts';
 
 // ── Decoded asset cache (invalidated on file change) ─────────────────────────
 
@@ -146,6 +147,13 @@ export default defineConfig({
   build: {
     outDir: '../dist/webview',
     emptyOutDir: true,
+    manifest: WEBVIEW_MANIFEST_PATH,
+    rolldownOptions: {
+      input: [
+        path.resolve(__dirname, 'index.html'),
+        path.resolve(__dirname, CONNECTIONS_HUD_SOURCE),
+      ],
+    },
   },
   base: './',
 });

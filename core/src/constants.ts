@@ -27,6 +27,11 @@ export const SSH_PORT_MAX = 65_535;
 // The machine the server runs on, as a floor id. The webview builds that floor before any floorsLoaded arrives.
 export const LOCAL_MACHINE_ID = 'local';
 
+// The connections HUD's entry in the webview build, which the 3D office's page loads beside the export, and the
+// build manifest the server finds that entry's hashed files in.
+export const CONNECTIONS_HUD_SOURCE = 'src/connectionsHud.tsx';
+export const WEBVIEW_MANIFEST_PATH = '.vite/manifest.json';
+
 // ── Transport ────────────────────────────────────────────────
 // Connection-state names for the MessageTransport state machine.
 

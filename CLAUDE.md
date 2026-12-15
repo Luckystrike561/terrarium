@@ -57,7 +57,8 @@ server/                              Runtime + Fastify HTTP/WS server + CLI
     server.ts                        Top-level composition (TerrariumServer)
     serverConfig.ts                  server.json record shape
     httpServer.ts                    POST /api/hooks/:providerId, GET /api/health, GET /ws, /godot/ (Godot export, when built), /pixi/ (SPA), and at / the client TERRARIUM_CLIENT picks
-    godotLaunchPage.ts               The Godot export's page launched into the scene TERRARIUM_GODOT_SCENE names
+    godotLaunchPage.ts               The Godot export's page launched into the scene TERRARIUM_GODOT_SCENE names, with the connections HUD for a tokened page
+    connectionsHudFiles.ts           The connections HUD's script and stylesheets, from the webview build's manifest
     clientMessageHandler.ts          Single dispatch point for ClientMessage
     agentRuntime.ts                  Lifecycle core: starts modules, creates/removes agents, restores persisted agents through their module, routes hooks
     agentEventHandler.ts             Applies every module's AgentEvent to CLI-neutral agent state and broadcasts what the office shows
@@ -117,12 +118,13 @@ webview-ui/                          React 19 HUD + PixiJS (WebGL) office
   public/fonts/                      FSPixelSansUnicode-Regular.ttf
   src/
     main.tsx, App.tsx                Entry and composition root
+    connectionsHud.tsx               Second build entry: the connections HUD alone, loaded into the 3D office's page
     transport/                       createTransport() → WebSocketTransport
     runtime.ts, browserMock.ts, testHooks.ts
     constants.ts, index.css          Webview magic numbers, CSS variables
     notificationSound.ts, changelogData.ts
-    components/                      BottomToolbar, ConnectionsMenu, IntroBubble, ChangelogModal, Tooltip, ui/ …
-    hooks/                           useExtensionMessages.ts (dispatch), introTourState.ts, useIntroTour.ts
+    components/                      ConnectionsHud (BottomToolbar + ConnectionsMenu + ConnectionForm, shared with the 3D office's page), IntroBubble, ChangelogModal, Tooltip, ui/ …
+    hooks/                           useExtensionMessages.ts (dispatch), useConnections.ts (connection list and its requests), introTourState.ts, useIntroTour.ts
       serverMessages/                One handler per message family (agentLifecycle, toolActivity, teamAndContext, asset, settings) and their shared messageContext.ts
     office/
       iso.ts, projection.ts          Iso projection, fitted view
