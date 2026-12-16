@@ -69,7 +69,7 @@ server/                              Runtime + Fastify HTTP/WS server + CLI
     multiplexerConnections.ts        Persisted connection list: add (checked), edit, on/off, remove, one default, one feed per enabled herdr connection
     connectionSettings.ts            Connection model (provider, login, default), defaults, validation
     connectionSecrets.ts             Connection passwords, owner-only, apart from config.json, never sent to a client
-    sshLogin.ts                      Every ssh the server runs: agent or password (askpass) login, the login check
+    sshLogin.ts                      Every ssh the server runs: agent or password (askpass) login, host key options from ssh -G, the login check
     floors.ts                        Machine identity of a connection, the office's floor list
     paletteAssigner.ts               Server-side palette assignment
     pathKey.ts                       Canonical path key for Maps and identity
@@ -275,7 +275,7 @@ Claude agents are tracked inside `providers/claude/` in two modes: hooks (instan
 
 ## Persistence
 
-Everything lives under `~/.terrarium/`: `config.json` (consent and hooks preference per provider, enabled modules, connections, area mappings), `connection-secrets.json` (connection passwords, mode 0600), `standalone-state.json` (agents, seats), an optional read-only `layout.json`, `server.json` (`{ port, pid, authToken }` discovery), the staged hook script under `hooks/`, the `ssh-askpass` helper, and forwarded herdr sockets under `herdr/`. Leftover keys from older installs are ignored, never an error. Nothing writes `layout.json`. Details: [server-runtime.md](docs/architecture/server-runtime.md#persistence).
+Everything lives under `~/.terrarium/`: `config.json` (consent and hooks preference per provider, enabled modules, connections, area mappings), `connection-secrets.json` (connection passwords, mode 0600), `standalone-state.json` (agents, seats), an optional read-only `layout.json`, `server.json` (`{ port, pid, authToken }` discovery), the staged hook script under `hooks/`, the `ssh-askpass` helper, `known_hosts` (the host keys of SSH hosts whose ssh_config sets no `StrictHostKeyChecking`, accepted on first connection), and forwarded herdr sockets under `herdr/`. Leftover keys from older installs are ignored, never an error. Nothing writes `layout.json`. Details: [server-runtime.md](docs/architecture/server-runtime.md#persistence).
 
 **Token.** The token the CLI prints in the `?token=` URL, writes to `server.json` and checks on hooks and `/ws` is a fresh `crypto.randomUUID()` per start, unless `TERRARIUM_TOKEN` pins it (`resolveServerToken` in `server.ts`): a stable URL that survives a restart or a pod redeploy. A set value shorter than `SERVER_TOKEN_MIN_LENGTH` (32) or outside the URL-unreserved characters refuses the start, and the error never quotes it. The URL line is the only log line that carries the token.
 

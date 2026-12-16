@@ -108,7 +108,7 @@ export const SSH_COMMAND = 'ssh';
 export const SSH_COMMAND_TIMEOUT_MS = 20_000;
 
 /** Options every SSH invocation carries. BatchMode: no TTY to answer a password or host-key prompt, so authentication
- *  is the SSH agent, keys and `~/.ssh/config`, and an unknown host key fails with OpenSSH's own message.
+ *  is the SSH agent, keys and `~/.ssh/config`.
  *  ControlPath none: a shared master from ssh_config would own the forward and outlive the `ssh` we kill, and it skips
  *  a forward it already holds without binding it again, so the next set-up never sees its socket. ControlMaster no on
  *  its own still joins an existing master. No agent or X11 forwarding: the target comes from a browser, not from the
@@ -136,9 +136,8 @@ export const SSH_BASE_OPTIONS = [
 /** Options a password login adds before SSH_BASE_OPTIONS. ssh keeps the first value it reads for an option, so these
  *  override BatchMode there and the user's ssh_config. One prompt: a wrong password fails at once instead of asking
  *  again with the same answer. Out of batch mode ssh puts every yes/no question to askpass too, which answers it with
- *  the password, so ssh asks again until the login times out. Strict host key checking refuses an unknown host key
- *  instead of asking, and keeps a password from ever going to a host the user has not verified. UpdateHostKeys=ask
- *  would ask the same way after the login. */
+ *  the password, so ssh asks again until the login times out: the host key options never leave it a question to ask,
+ *  and UpdateHostKeys=ask would ask the same way after the login. */
 export const SSH_PASSWORD_OPTIONS = [
   '-o',
   'BatchMode=no',
@@ -147,10 +146,15 @@ export const SSH_PASSWORD_OPTIONS = [
   '-o',
   'NumberOfPasswordPrompts=1',
   '-o',
-  'StrictHostKeyChecking=yes',
-  '-o',
   'UpdateHostKeys=no',
 ] as const;
+
+/** The known_hosts file under LAYOUT_FILE_DIR that remembers the host key of a host the user's ssh_config says nothing
+ *  about. It lives on the data volume, so a key survives a container whose `~/.ssh` does not. */
+export const SSH_KNOWN_HOSTS_FILE_NAME = 'known_hosts';
+/** OpenSSH's own UserKnownHostsFile default, read after SSH_KNOWN_HOSTS_FILE_NAME so a key the user already verified
+ *  still decides. ssh expands the `~` itself. */
+export const SSH_DEFAULT_USER_KNOWN_HOSTS_FILES = '~/.ssh/known_hosts ~/.ssh/known_hosts2';
 
 /** The askpass program a password login points SSH_ASKPASS at, under LAYOUT_FILE_DIR. It prints the password from
  *  SSH_PASSWORD_ENV, so the password reaches `ssh` through its environment, never its arguments. */

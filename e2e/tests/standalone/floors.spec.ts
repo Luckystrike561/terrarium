@@ -72,7 +72,11 @@ test.describe('Standalone / floors', () => {
     const home = path.join(root, 'home');
     const piHome = path.join(root, 'pi');
     const vpsHome = path.join(root, 'vps');
-    installFakeSsh(path.join(root, 'bin'), { pi: piHome, 'luc@pi': piHome, vps: vpsHome });
+    installFakeSsh(path.join(root, 'bin'), {
+      pi: { home: piHome },
+      'luc@pi': { home: piHome },
+      vps: { home: vpsHome },
+    });
     const servers: FakeHerdrServer[] = [
       await serveHerdr(home, ['laptop-api', 'laptop-web']),
       await serveHerdr(piHome, ['pi-1', 'pi-2', 'pi-3', 'pi-4']),

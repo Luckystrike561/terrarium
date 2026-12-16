@@ -16,6 +16,7 @@ import {
   resolveRemoteSocketPath,
   type SshTransportOptions,
 } from '../src/providers/herdr/herdrSsh.js';
+import { sshInvocation } from '../src/sshLogin.js';
 import { defaultState, startFakeHerdr } from './fakeHerdr.js';
 
 const FAKE_SSH = path.join(__dirname, '../../e2e/fixtures/fake-ssh.cjs');
@@ -121,37 +122,39 @@ describe.skipIf(process.platform === 'win32')('herdr over SSH (fake OpenSSH clie
   });
 
   describe('resolveRemoteSocketPath', () => {
+    async function resolveSocket(transport: SshTransportOptions) {
+      return await resolveRemoteSocketPath(transport, await sshInvocation(transport));
+    }
+
     it("finds the default socket under the remote home, or the session's", async () => {
-      expect(await resolveRemoteSocketPath(options('buildbox'))).toEqual({
+      expect(await resolveSocket(options('buildbox'))).toEqual({
         socketPath: remoteSocket,
       });
-      expect(await resolveRemoteSocketPath(options('buildbox', { session: 'blue' }))).toEqual({
+      expect(await resolveSocket(options('buildbox', { session: 'blue' }))).toEqual({
         socketPath: path.join(remoteHome, '.config', 'herdr', 'sessions', 'blue', 'herdr.sock'),
       });
     });
 
     it('honours the remote HERDR_SESSION unless a session was named', async () => {
       const night = path.join(remoteHome, '.config', 'herdr', 'sessions', 'night', 'herdr.sock');
-      expect(await resolveRemoteSocketPath(options('nightly'))).toEqual({ socketPath: night });
-      expect(await resolveRemoteSocketPath(options('nightly', { session: 'blue' }))).not.toEqual({
+      expect(await resolveSocket(options('nightly'))).toEqual({ socketPath: night });
+      expect(await resolveSocket(options('nightly', { session: 'blue' }))).not.toEqual({
         socketPath: night,
       });
     });
 
     it("reports OpenSSH's own error text", async () => {
-      expect(await resolveRemoteSocketPath(options('nowhere'))).toEqual({
+      expect(await resolveSocket(options('nowhere'))).toEqual({
         error: 'ssh: Could not resolve hostname nowhere: Name or service not known',
       });
-      expect(await resolveRemoteSocketPath(options('locked'))).toEqual({
+      expect(await resolveSocket(options('locked'))).toEqual({
         error: 'luc@locked: Permission denied (publickey).',
       });
     });
 
     it('says so when there is no ssh to run', async () => {
       expect(
-        await resolveRemoteSocketPath(
-          options('buildbox', { sshCommand: path.join(tmpDir, 'none') }),
-        ),
+        await resolveSocket(options('buildbox', { sshCommand: path.join(tmpDir, 'none') })),
       ).toEqual({ error: 'ssh is not installed or not on PATH' });
     });
   });

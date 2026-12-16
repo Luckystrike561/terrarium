@@ -1,7 +1,8 @@
 /**
  * How this server runs OpenSSH. Authentication is OpenSSH's own (agent, keys, `~/.ssh/config`) unless a connection
  * logs in with a password: then `ssh` asks an askpass program for it, which prints it from its environment, so the
- * password never appears in an argument list.
+ * password never appears in an argument list. A host key is checked the way ssh_config says for that host, or, where
+ * it says nothing, taken on first connection and remembered in the data directory, a changed one refused.
  */
 
 import { execFile } from 'node:child_process';
@@ -19,12 +20,19 @@ import {
   SSH_BASE_OPTIONS,
   SSH_COMMAND,
   SSH_COMMAND_TIMEOUT_MS,
+  SSH_DEFAULT_USER_KNOWN_HOSTS_FILES,
+  SSH_KNOWN_HOSTS_FILE_NAME,
   SSH_LOGIN_CHECK_COMMAND,
   SSH_PASSWORD_ENV,
   SSH_PASSWORD_OPTIONS,
 } from './constants.js';
 
 const execFileAsync = promisify(execFile);
+
+/** OpenSSH's UserKnownHostsFile default as `ssh -G` prints it, `~` expanded or not: known_hosts and known_hosts2 in one
+ *  `.ssh` directory. */
+const DEFAULT_USER_KNOWN_HOSTS_DUMP =
+  /^(.+)[/\\]\.ssh[/\\]known_hosts \1[/\\]\.ssh[/\\]known_hosts2$/;
 
 /** Where an SSH connection leads and how it logs in. */
 export interface SshLogin {
@@ -50,14 +58,17 @@ export interface SshExecError extends Error {
   readonly stderr?: string;
 }
 
-export function sshInvocation(login: SshLogin): SshInvocation {
+export async function sshInvocation(login: SshLogin): Promise<SshInvocation> {
   const command = login.sshCommand ?? SSH_COMMAND;
-  if (login.password === undefined) {
-    return { command, options: SSH_BASE_OPTIONS, env: process.env };
-  }
+  const loginOptions: readonly string[] =
+    login.password === undefined
+      ? SSH_BASE_OPTIONS
+      : [...SSH_PASSWORD_OPTIONS, ...SSH_BASE_OPTIONS];
+  const options = [...loginOptions, ...(await hostKeyOptions(command, loginOptions, login.target))];
+  if (login.password === undefined) return { command, options, env: process.env };
   return {
     command,
-    options: [...SSH_PASSWORD_OPTIONS, ...SSH_BASE_OPTIONS],
+    options,
     env: {
       ...process.env,
       SSH_ASKPASS: writeAskpassProgram(),
@@ -68,9 +79,63 @@ export function sshInvocation(login: SshLogin): SshInvocation {
   };
 }
 
+/**
+ * How `ssh` checks the target's host key. A host whose ssh_config sets StrictHostKeyChecking to anything but `ask`
+ * keeps its own checking and known_hosts files. Any other host gets OpenSSH's accept-new, never a question: batch mode
+ * cannot answer one, and askpass would answer it with the password. Unless ssh_config moved the user's known_hosts,
+ * the key is remembered in the data directory, read before OpenSSH's default files.
+ */
+async function hostKeyOptions(
+  command: string,
+  loginOptions: readonly string[],
+  target: string,
+): Promise<string[]> {
+  const config = await resolveSshConfig(command, loginOptions, target);
+  const strictHostKeyChecking = config.get('stricthostkeychecking');
+  if (strictHostKeyChecking !== undefined && strictHostKeyChecking !== 'ask') return [];
+  const acceptNew = ['-o', 'StrictHostKeyChecking=accept-new'];
+  const userKnownHostsFiles = config.get('userknownhostsfile');
+  if (
+    userKnownHostsFiles !== undefined &&
+    !DEFAULT_USER_KNOWN_HOSTS_DUMP.test(userKnownHostsFiles)
+  ) {
+    return acceptNew;
+  }
+  const knownHostsPath = path.join(os.homedir(), LAYOUT_FILE_DIR, SSH_KNOWN_HOSTS_FILE_NAME);
+  return [
+    ...acceptNew,
+    '-o',
+    `UserKnownHostsFile="${knownHostsPath}" ${SSH_DEFAULT_USER_KNOWN_HOSTS_FILES}`,
+  ];
+}
+
+/** The options ssh_config gives `ssh` for this target, keyed in lower case as `ssh -G` prints them. Empty when `ssh`
+ *  cannot run, which the invocation itself then reports. */
+async function resolveSshConfig(
+  command: string,
+  loginOptions: readonly string[],
+  target: string,
+): Promise<Map<string, string>> {
+  const config = new Map<string, string>();
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(command, ['-G', ...loginOptions, '--', target], {
+      timeout: SSH_COMMAND_TIMEOUT_MS,
+      encoding: 'utf8',
+    }));
+  } catch {
+    return config;
+  }
+  for (const line of stdout.split('\n')) {
+    const separator = line.indexOf(' ');
+    if (separator > 0) config.set(line.slice(0, separator), line.slice(separator + 1).trim());
+  }
+  return config;
+}
+
 /** Log in and run nothing. Resolves with OpenSSH's error text, or undefined once the login worked. */
 export async function checkSshLogin(login: SshLogin): Promise<string | undefined> {
-  const ssh = sshInvocation(login);
+  const ssh = await sshInvocation(login);
   try {
     await execFileAsync(
       ssh.command,
