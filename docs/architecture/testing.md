@@ -1,6 +1,6 @@
 # Testing
 
-Three tiers, each with its own framework. The commands are in `CLAUDE.md` and `CONTRIBUTING.md`.
+Four tiers, each with its own framework. The commands are in `CLAUDE.md` and `CONTRIBUTING.md`.
 
 ## Server unit and integration (Vitest)
 
@@ -47,6 +47,14 @@ E2E is preferred over webview unit tests for user-facing behaviour. Contributors
 **Reproducing slow-runner failures.** Run `npm run e2e -- --workers=1 --grep "<test>"`. For Linux fidelity, run inside `mcr.microsoft.com/playwright:v1.58.2-noble` Docker with `--cpus=2 --memory=4g` to simulate a throttled machine.
 
 **Allure HTML report.** Viewing it via `file://` fails, because browsers block `fetch()` from local files. Use `npm run test:report:open`.
+
+## Godot client (GDScript, pinned editor)
+
+`godot/tests/` holds GDScript suites, one `*_test.gd` per suite, whose `test_*` methods each return the failures they found. `npm run godot:test` (`scripts/godot/test.mjs`) runs `run_tests.gd` headless with the pinned, hash-checked Godot editor on a fresh copy of the project, and fails on a failed test, on no test at all, or on any Godot error printed along the way. `.gdignore` keeps the suites out of the web export. `.github/workflows/godot.yml` runs them on every pull request and every push to `master`.
+
+| File                         | Coverage                                                                                                                                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `office3d_placement_test.gd` | Where the 3D office puts the CTO and every agent on synthetic rosters of 0, 1, 8, 24 and 40 agents in the generated rooms: the CTO's desk, the CTO's office, the break room, extra rooms, the fitted frame, routes |
 
 ## Generated-file drift
 
