@@ -166,6 +166,21 @@ The furniture category whose items create seats. Every footprint tile of a chair
 **Seat assignment**:
 Which agent owns which seat. Persisted, and changeable by selecting a character and clicking a free seat.
 
+**CTO**:
+A fixed presence of the office who lives in the CTO office (the 3D office's never leaves its desk). Not an agent: it has no session, is never in the roster and never takes a seat an agent may be given. It is drawn at every load, with no agent at all.
+_Avoid_: boss, lead (that's a team role)
+
+**CTO office**:
+The room holding the CTO's desk. No agent works there. Agents that need the human queue at it, and in the 3D office only an agent with a permission request is ever placed in it, leaving on the state change that answers the request.
+
+**Break room**:
+The room holding the coffee machine, the one the quota jars stand on. In the 3D office every agent that is done or waiting for input waits there, never at a desk, and only agents at work hold one.
+_Avoid_: kitchen, lounge (the lounge is the rest seats, wherever they stand)
+
+**Extra room**:
+A room of desks the 3D office opens beside its others once the roster outgrows the desks of the open rooms, and closes again once no one is in it and the roster fits without it.
+_Avoid_: annex, overflow room
+
 **Pet**:
 An animated creature that lives in the office and belongs to no agent. Purely decorative; wanders like a character.
 _Avoid_: mascot, animal

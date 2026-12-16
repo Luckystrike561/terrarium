@@ -163,23 +163,23 @@ godot --path godot res://style_b/cast_sheet.tscn                                
 godot --path godot res://style_b/zone.tscn -- --capture=$PWD/docs/media/art-direction/style-b-zone.png
 ```
 
-`--capture=<png>` freezes every clip at a fixed time, saves the 1920 × 1080 render and quits. The scenes are desktop runs of the same project, renderer (GL Compatibility) and camera code as the web export. `godot/style_b/.gdignore` keeps Godot from scanning the folder, so nothing in it is imported or exported: its scripts load each other by path and its models through `GltfModel`, which needs no import. `office_view.tscn` hosts the office scene itself in a 1920 × 1080 render target, so its camera fits the office at zoom 3 of that target, the game's zoom 1 drawn at three times its frame. Captured, the office opens no `/ws`: it seats a roster of its own, an agent on every agent seat in turn typing, reading, done or waiting for a permission, its seat picks seeded, so the capture is the same on every run.
+`--capture=<png>` freezes every clip at a fixed time, saves the 1920 × 1080 render and quits. The scenes are desktop runs of the same project, renderer (GL Compatibility) and camera code as the web export. `godot/style_b/.gdignore` keeps Godot from scanning the folder, so nothing in it is imported or exported: its scripts load each other by path and its models through `GltfModel`, which needs no import. `office_view.tscn` hosts the office scene itself in a 1920 × 1080 render target, so its camera fits the office at zoom 3 of that target, the game's zoom 1 drawn at three times its frame. Captured, the office opens no `/ws`: it brings in a roster of its own, an agent for every workstation of the main room, in turn typing, reading, done or waiting for a permission, waits for each to reach where it belongs ([godot-3d.md](godot-3d.md#where-each-agent-belongs)), the CTO at its desk, its seat picks seeded, so the capture is the same on every run. The image above was captured before those rules, an agent on every seat an agent was then given.
 
-| File                                       | What                                                                                                 |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `scripts/iso-art/blender/build.py`         | The office: `furniture`, `character`, `room`, `scale`, `catalogue` (godot-3d.md)                     |
-| `scripts/iso-art/blender/build_style_b.py` | Stages `zone`, `desk_set`, `cast`, and one JSON line of measurements                                 |
-| `office3d/palette.py`                      | Every colour B uses                                                                                  |
-| `office3d/ergonomics.py`                   | The desk, seat, keyboard and laptop numbers, shared by the models and the poses                      |
-| `office3d/archetypes/`, `props.py`         | Every item by its archetype, the laptop                                                              |
-| `office3d/shell.py`                        | The cutaway shell of any rectangular layout: floor, slab, walls, partitions, rugs, the entrance door |
-| `office3d/sitters.py`, `contact_proof.py`  | Each seat's pose and keyboard, and the proof of its contacts in every clip it plays                  |
-| `office3d/walkways.py`                     | The walkable floor, the door, each seat's approach, the reserved seats, the standing spots           |
-| `office3d/figure.py`, `figure_motion.py`   | B's own figure at any head ratio, its outfits, its `walk`, `idle` and `raise_hand`                   |
-| `office3d/rig.py`, `seated_pose.py`        | Bone aiming, two-bone limbs, the seated poses and their typing and reading loops                     |
-| `office3d/seated_rest.py`, `clips.py`      | The resting pose on the thighs and its loops, and which seat plays which clip                        |
-| `style_b/zone.py`, `quaternius.py`         | The zone's layout and seats, the pinned Quaternius characters, imported and recoloured               |
-| `godot/style_b/`                           | `zone.tscn`, `cast_sheet.tscn`, `office_view.tscn`, their scripts and the zone models                |
+| File                                       | What                                                                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `scripts/iso-art/blender/build.py`         | The office: `furniture`, `character`, `room`, `scale`, `catalogue` (godot-3d.md)                        |
+| `scripts/iso-art/blender/build_style_b.py` | Stages `zone`, `desk_set`, `cast`, and one JSON line of measurements                                    |
+| `office3d/palette.py`                      | Every colour B uses                                                                                     |
+| `office3d/ergonomics.py`                   | The desk, seat, keyboard and laptop numbers, shared by the models and the poses                         |
+| `office3d/archetypes/`, `props.py`         | Every item by its archetype, the laptop                                                                 |
+| `office3d/shell.py`                        | The cutaway shell of any rectangular layout: floor, slab, walls, partitions, rugs, the entrance door    |
+| `office3d/sitters.py`, `contact_proof.py`  | Each seat's pose and keyboard, and the proof of its contacts in every clip it plays                     |
+| `office3d/walkways.py`                     | The walkable floor, the door, each seat's approach, the CTO's office and break room, the standing spots |
+| `office3d/figure.py`, `figure_motion.py`   | B's own figure at any head ratio, its outfits, its `walk`, `idle` and `raise_hand`                      |
+| `office3d/rig.py`, `seated_pose.py`        | Bone aiming, two-bone limbs, the seated poses and their typing and reading loops                        |
+| `office3d/seated_rest.py`, `clips.py`      | The resting pose on the thighs and its loops, and which seat plays which clip                           |
+| `style_b/zone.py`, `quaternius.py`         | The zone's layout and seats, the pinned Quaternius characters, imported and recoloured                  |
+| `godot/style_b/`                           | `zone.tscn`, `cast_sheet.tscn`, `office_view.tscn`, their scripts and the zone models                   |
 
 Two builds write byte-identical `.glb` files (checked by SHA-256 over two consecutive runs). `build_style_b.py` takes about 13 s, 11 of them the cast, and `build.py` about 9 s.
 
