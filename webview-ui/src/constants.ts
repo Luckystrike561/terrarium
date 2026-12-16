@@ -287,3 +287,19 @@ export const PET_HIT_HALF_WIDTH = 8;
 export const PET_HIT_HEIGHT = 16;
 /** Maximum string length for a PlacedPet.id (defends against pathologically-long layout entries). */
 export const MAX_PET_ID_LENGTH = 128;
+
+// ── Connections menu over the Godot client ───────────────────
+/** What the Connections page posts to the Godot page that framed it once its menu closed. */
+export const CONNECTIONS_CLOSED_MESSAGE = 'terrarium:connectionsClosed';
+/** Opens and closes the Connections menu over the Godot client. Godot's canvas cancels the default action of every
+ *  key it receives, Tab included, but keydown still bubbles to the window, where the launcher reads it. */
+export const CONNECTIONS_SHORTCUT = { code: 'KeyC', altKey: true, shiftKey: true } as const;
+export const CONNECTIONS_SHORTCUT_LABEL = 'Alt+Shift+C';
+/** The launcher button on the Godot page, which loads none of the office's styles: --color-bg, --color-text and
+ *  --color-border. */
+export const CONNECTIONS_LAUNCHER_BACKGROUND = '#1e1e2e';
+export const CONNECTIONS_LAUNCHER_TEXT_COLOR = 'rgba(255, 255, 255, 0.9)';
+export const CONNECTIONS_LAUNCHER_BORDER_COLOR = '#4a4a6a';
+/** Above the Godot canvas, the frame above the button. */
+export const CONNECTIONS_LAUNCHER_Z_INDEX = 10;
+export const CONNECTIONS_FRAME_Z_INDEX = 11;

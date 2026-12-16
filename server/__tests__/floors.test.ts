@@ -9,6 +9,7 @@ import type {
   MultiplexerModule,
   MultiplexerWatcher,
 } from '../../core/src/provider.js';
+import { sshDraft } from './connectionDrafts.js';
 
 let tmpHome: string;
 
@@ -67,8 +68,8 @@ describe('listFloors', () => {
     expect(
       listFloors(
         [
-          { kind: 'local', label: 'This machine' },
-          { kind: 'local', label: 'Night' },
+          { kind: 'local', provider: 'herdr', label: 'This machine' },
+          { kind: 'local', provider: 'herdr', label: 'Night' },
         ],
         'laptop',
       ),
@@ -79,10 +80,10 @@ describe('listFloors', () => {
     expect(
       listFloors(
         [
-          { kind: 'local', label: 'This machine' },
-          { kind: 'ssh', target: 'vps', label: 'VPS' },
-          { kind: 'ssh', target: 'luc@pi', label: 'Raspberry Pi' },
-          { kind: 'ssh', target: 'ssh://pi:2222', label: 'Pi again' },
+          { kind: 'local', provider: 'herdr', label: 'This machine' },
+          { kind: 'ssh', provider: 'herdr', target: 'vps', label: 'VPS' },
+          { kind: 'ssh', provider: 'herdr', target: 'luc@pi', label: 'Raspberry Pi' },
+          { kind: 'ssh', provider: 'herdr', target: 'ssh://pi:2222', label: 'Pi again' },
         ],
         'laptop',
       ),
@@ -90,6 +91,21 @@ describe('listFloors', () => {
       { id: 'local', name: 'laptop' },
       { id: sshFloor('vps'), name: 'VPS' },
       { id: sshFloor('pi'), name: 'Raspberry Pi' },
+    ]);
+  });
+
+  it('gives a connection no module watches no floor: it brings no agents', () => {
+    expect(
+      listFloors(
+        [
+          { kind: 'ssh', provider: 'claudeDesktop', target: 'studio', label: 'Studio' },
+          { kind: 'ssh', provider: 'herdr', target: 'vps', label: 'VPS' },
+        ],
+        'laptop',
+      ),
+    ).toEqual([
+      { id: 'local', name: 'laptop' },
+      { id: sshFloor('vps'), name: 'VPS' },
     ]);
   });
 });
@@ -139,8 +155,8 @@ describe('AgentRuntime floors', () => {
     const { runtime, store, connections, floorBroadcasts, showPane } = startRuntime();
     expect(runtime.floors()).toEqual([{ id: 'local', name: os.hostname() }]);
 
-    await connections.add({ label: 'Pi', kind: 'ssh', target: 'pi' });
-    await connections.add({ label: 'Pi night', kind: 'ssh', target: 'luc@pi', session: 'night' });
+    await connections.add(sshDraft('Pi', 'pi'));
+    await connections.add(sshDraft('Pi night', 'luc@pi', { session: 'night' }));
     const [, first, second] = connections.list();
     expect(floorBroadcasts()).toEqual([
       {
@@ -181,8 +197,8 @@ describe('AgentRuntime floors', () => {
 
   it('renames a floor with the connection it is named after', async () => {
     const { runtime, connections, floorBroadcasts } = startRuntime();
-    await connections.add({ label: 'VPS', kind: 'ssh', target: 'vps' });
-    connections.update(connections.list()[1].id, { label: 'Hermes box' });
+    await connections.add(sshDraft('VPS', 'vps'));
+    await connections.edit(connections.list()[1].id, sshDraft('Hermes box', 'vps'));
     expect(floorBroadcasts().at(-1)).toMatchObject({
       floors: [{ id: 'local' }, { id: sshFloor('vps'), name: 'Hermes box' }],
     });

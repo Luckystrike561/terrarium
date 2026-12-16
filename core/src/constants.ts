@@ -21,6 +21,18 @@ export const TASK_DESCRIPTION_DISPLAY_MAX_LENGTH = 40;
 // A connection label's length cap, shared by the server's validation and the webview's inputs.
 export const CONNECTION_LABEL_MAX_CHARS = 64;
 
+// A stored SSH password's length cap, shared the same way.
+export const CONNECTION_PASSWORD_MAX_CHARS = 1024;
+
+// TCP's port range, which the Connections menu holds an SSH port to.
+export const SSH_PORT_MIN = 1;
+export const SSH_PORT_MAX = 65535;
+
+// The Pixi client's build files the Godot client borrows its Connections menu from: the page holding the menu, and
+// the launcher the server inlines into the Godot export's page to open it.
+export const CONNECTIONS_PAGE_FILE = 'connections.html';
+export const GODOT_CONNECTIONS_LAUNCHER_FILE = 'godot-connections-launcher.js';
+
 // The machine the server runs on, as a floor id. The webview builds that floor before any floorsLoaded arrives.
 export const LOCAL_MACHINE_ID = 'local';
 

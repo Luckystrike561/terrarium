@@ -291,3 +291,50 @@ describe('Godot launch scene', () => {
     );
   });
 });
+
+describe('Godot Connections launcher', () => {
+  const PAGE =
+    '<!doctype html><body><canvas id="canvas"></canvas><script>const GODOT_CONFIG = {"args":[]};</script></body></html>';
+  /** `$&` would splice the matched text in, were the launcher placed with String.replace. */
+  const LAUNCHER = 'document.title = "$& launcher";';
+  const WITH_LAUNCHER =
+    '<!doctype html><body><canvas id="canvas"></canvas><script>const GODOT_CONFIG = {"args":[]};</script>' +
+    `<script type="module" data-connections-page="/pixi/connections.html">${LAUNCHER}</script></body></html>`;
+
+  beforeEach(() => {
+    writeWithCompressed(godotDir, 'index.html', PAGE);
+    fs.writeFileSync(path.join(pixiDir, 'godot-connections-launcher.js'), LAUNCHER);
+  });
+
+  it('inlines the launcher at the end of the body on every page that serves the export', async () => {
+    const { app } = await start({ rootClient: 'godot' });
+
+    for (const url of ['/godot/', '/godot/index.html', '/', '/index.html']) {
+      const page = await app.inject({ url, headers: { 'accept-encoding': 'identity' } });
+      expect(page.body).toBe(WITH_LAUNCHER);
+    }
+  });
+
+  it('launches the scene asked for beside it', async () => {
+    const { app } = await start({ godotScene: 'office3d' });
+
+    const page = await app.inject({ url: '/godot/', headers: { 'accept-encoding': 'br' } });
+    expect(zlib.brotliDecompressSync(page.rawPayload).toString()).toBe(
+      WITH_LAUNCHER.replace('"args":[]', '"args":["--","--scene=office3d"]'),
+    );
+  });
+
+  it('refuses to start when the page has no body to end', async () => {
+    writeWithCompressed(godotDir, 'index.html', GODOT_INDEX);
+
+    await expect(start()).rejects.toThrow(
+      /index\.html has no <\/body> to add the Connections launcher/,
+    );
+  });
+
+  it('refuses a launcher that would close its own script element', async () => {
+    fs.writeFileSync(path.join(pixiDir, 'godot-connections-launcher.js'), 'x = "</SCRIPT>";');
+
+    await expect(start()).rejects.toThrow(/its source holds "<\/script"/);
+  });
+});

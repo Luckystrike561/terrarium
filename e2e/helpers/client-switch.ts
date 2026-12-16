@@ -12,10 +12,21 @@ const CLI_EXIT_TIMEOUT_MS = 30_000;
 /**
  * Stands in for `dist/godot/index.html`: e2e never builds the real export, so
  * this proves which build a route serves and what it launches the engine
- * with, not that the Godot client draws.
+ * with, not that the Godot client draws. It ends its body as the export's
+ * page does, where the server adds the Connections launcher.
  */
 export const GODOT_EXPORT_STAND_IN =
-  '<!doctype html><title>Godot export stand-in</title><script>const GODOT_CONFIG = {"args":[]};</script>';
+  '<!doctype html><title>Godot export stand-in</title><body><script>const GODOT_CONFIG = {"args":[]};</script></body>';
+
+const CONNECTIONS_LAUNCHER =
+  /<script type="module" data-connections-page="\/pixi\/connections\.html">[^]*?<\/script><\/body>$/;
+
+/** A served Godot page without the Connections launcher the server adds at the end of its body. Throws when the
+ *  launcher is missing. */
+export function withoutConnectionsLauncher(page: string): string {
+  if (!CONNECTIONS_LAUNCHER.test(page)) throw new Error(`No Connections launcher in:\n${page}`);
+  return page.replace(CONNECTIONS_LAUNCHER, '</body>');
+}
 
 /**
  * Copy the repo's build into `<root>/dist`, the layout `dist/cli.js` resolves

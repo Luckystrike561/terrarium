@@ -20,7 +20,7 @@ The Claude module supports every transcript and hook format up to **Claude Code 
 
 It never parses a transcript. herdr's `agent_session` is a transcript path for pi and omp (`kind: 'path'`, compared by real path) and the CLI's own session id for every other integration. Amp, Kiro 2, Maki, Gemini CLI and Cline report none.
 
-`MultiplexerConnections` runs one `MultiplexerFeed` per enabled connection. The feed does the diffing, naming, hand-over and status mapping. herdr keeps a pane's `agent` after the agent exits, so the bridge drops panes whose title is a shell prompt (`user@host:path`).
+`MultiplexerConnections` runs one `MultiplexerFeed` per enabled `herdr` connection. The feed does the diffing, naming, hand-over and status mapping. herdr keeps a pane's `agent` after the agent exits, so the bridge drops panes whose title is a shell prompt (`user@host:path`). A connection to an application no module watches (`hermesDesktop`, `claudeDesktop`, `genericSsh`, see `isWatchedProvider`) gets no feed and no floor and lists as `unwatched`. An `ssh` endpoint carries the connection's `password` when it logs in with one, and the module passes it to `sshInvocation` (`server/src/sshLogin.ts`), which every `ssh` the server runs goes through.
 
 ## Quota sources
 
@@ -80,7 +80,7 @@ Adding an agent CLI, a multiplexer or a quota source is one subdirectory under `
 Create `server/src/providers/<id>/<id>.ts` exporting `<id>Module: MultiplexerModule`, then add it to `multiplexerModules` and give it a `MULTIPLEXER_SUMMARY` entry in `scripts/build-site.ts`.
 
 - `connect(endpoint, watcher)` reports full snapshots of live agents and its link state. An agent missing from a snapshot has ended. An unanswered poll must not report an empty list.
-- `probe(endpoint)` does one round-trip. Adding a connection probes it before saving.
+- `probe(endpoint)` does one round-trip. Adding a connection, or an edit that changes where it leads or how it logs in, probes it before saving. A connection no multiplexer watches is checked with an SSH login (`checkSshLogin`) instead.
 
 ### Quota source module
 

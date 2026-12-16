@@ -170,6 +170,12 @@ The switch is ready before the client is. A browser on another machine over plai
 
 A second, independent switch, `TERRARIUM_GODOT_SCENE`, picks the scene the export runs wherever it is served, the 2D office unless it says `office3d` (see [godot-3d.md](godot-3d.md#launching-it)).
 
+## Connections menu
+
+Both clients show one Connections menu, the webview's `ConnectionsMenu`. The Godot client does not redraw it in GDScript: a form with text fields, a password field, selects and focus order is what the DOM already does well, and a second copy would drift from the first on every change to the contract. So the webview build ships the menu alone as `connections.html` (`src/connectionsMain.tsx`, a second Vite input), and a separate library build, `vite.launcher.config.ts`, emits `godot-connections-launcher.js`, one self-contained module of about 2 kB.
+
+The server inlines that launcher at the end of the export's page wherever it serves it (`/godot/`, and `/` under `TERRARIUM_CLIENT=godot`), beside the launch scene, through `withConnectionsLauncher` in `server/src/godotLaunchPage.ts`. Inlined, it costs the first frame no request, and as a module script it runs after the page is parsed, so the engine starts as before. It does nothing on a page without `?token=`, since only a tokened socket may list or change connections. On a tokened page it adds a **Connections** button at the bottom left and listens for **Alt+Shift+C** on the window: Godot's canvas cancels the default action of the keys it takes, Tab included, but lets them bubble. Opening loads `/pixi/connections.html?token=…` in a full-window frame above the canvas, which brings its own styles and its own `/ws` socket and sends `webviewReady` with `includeAssets: false`. The engine keeps running underneath. Escape, the close button or the shortcut closes the frame (the page posts `terrarium:connectionsClosed` to its same-origin parent), and focus goes back to whatever held it before, the canvas included, so the office takes the keyboard again. `godot:check` and `godot:office3d` open the export without a token, so their frames never show the button.
+
 ## Budget
 
 |                                                | Budget      | Measured (Godot 4.7.2)                                                                                                |

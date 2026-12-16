@@ -12,6 +12,7 @@ import { Modal } from './components/ui/Modal.js';
 import { VersionIndicator } from './components/VersionIndicator.js';
 import { ZOOM_MIN } from './constants.js';
 import { hooksSubjectKey } from './hooks/serverMessages/messageContext.js';
+import { useConnections } from './hooks/useConnections.js';
 import { useExtensionMessages } from './hooks/useExtensionMessages.js';
 import { useIntroTour } from './hooks/useIntroTour.js';
 import { OfficeCanvas } from './office/components/OfficeCanvas.js';
@@ -67,10 +68,10 @@ function App() {
     hooksInfoShown,
     consentRequest,
     dismissConsentRequest,
-    connections,
-    addConnection,
     quotaMeters,
   } = useExtensionMessages(getBuilding);
+  const connectionsState = useConnections();
+  const { connections } = connectionsState;
 
   // Show migration notice once layout reset is detected
   const [migrationNoticeDismissed, setMigrationNoticeDismissed] = useState(false);
@@ -248,8 +249,7 @@ function App() {
         <ConnectionsMenu
           isOpen={isConnectionsOpen}
           onClose={() => setIsConnectionsOpen(false)}
-          connections={connections}
-          addConnection={addConnection}
+          {...connectionsState}
         />
       )}
 

@@ -533,18 +533,19 @@ describe('/ws connection messages', () => {
     socket.send(JSON.stringify({ type: 'webviewReady' }));
     expect(await list).toBeNull();
 
-    const result = waitForMessage(socket, 'connectionAddResult');
+    const result = waitForMessage(socket, 'connectionSaveResult');
     socket.send(
       JSON.stringify({
         type: 'addConnection',
         requestId: 'r1',
         label: 'Build box',
         kind: 'ssh',
+        provider: 'herdr',
         target: 'buildbox',
       }),
     );
     expect(await result).toEqual({
-      type: 'connectionAddResult',
+      type: 'connectionSaveResult',
       requestId: 'r1',
       error: 'Changing connections needs the tokened URL the server printed at startup',
     });
@@ -567,17 +568,18 @@ describe('/ws connection messages', () => {
       connections: [{ id: 'local', kind: 'local', enabled: true, state: 'connected' }],
     });
 
-    const result = waitForMessage(socket, 'connectionAddResult');
+    const result = waitForMessage(socket, 'connectionSaveResult');
     socket.send(
       JSON.stringify({
         type: 'addConnection',
         requestId: 'r2',
         label: 'Night shift',
         kind: 'local',
+        provider: 'herdr',
         session: 'night',
       }),
     );
-    expect(await result).toEqual({ type: 'connectionAddResult', requestId: 'r2' });
+    expect(await result).toEqual({ type: 'connectionSaveResult', requestId: 'r2' });
     expect(probes).toBe(1);
     const added = runtime.connections?.list()[1];
     expect(added).toMatchObject({ label: 'Night shift', session: 'night', state: 'connected' });
@@ -589,7 +591,15 @@ describe('/ws connection messages', () => {
     socket.send(JSON.stringify({ type: 'removeConnection', id: 'local' }));
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(savedConnections()).toEqual([
-      { label: 'Night shift', kind: 'local', session: 'night', id: added?.id, enabled: false },
+      {
+        label: 'Night shift',
+        kind: 'local',
+        provider: 'herdr',
+        session: 'night',
+        isDefault: false,
+        id: added?.id,
+        enabled: false,
+      },
     ]);
   });
 
@@ -604,5 +614,48 @@ describe('/ws connection messages', () => {
 
     expect(await heard).toMatchObject({ connections: [{ id: 'local', enabled: false }] });
     expect(await leaked).toBeNull();
+  });
+
+  it('stores the password an add and an edit carry, and never sends it back', async () => {
+    const firstPassword = 'fake password one';
+    const secondPassword = 'fake password two';
+    const { port, token } = await startWithHerdr();
+    const socket = await open(port, token);
+    const frames: string[] = [];
+    socket.on('message', (data: Buffer) => frames.push(data.toString()));
+    socket.send(JSON.stringify({ type: 'webviewReady' }));
+    const fields = { kind: 'ssh', provider: 'herdr', target: 'vault', auth: 'password' };
+
+    const added = waitForMessage(socket, 'connectionSaveResult');
+    socket.send(
+      JSON.stringify({
+        type: 'addConnection',
+        requestId: 'r3',
+        label: 'Vault',
+        password: firstPassword,
+        ...fields,
+      }),
+    );
+    expect(await added).toEqual({ type: 'connectionSaveResult', requestId: 'r3' });
+    const vault = runtime.connections?.list()[1];
+    const edited = waitForMessage(socket, 'connectionSaveResult');
+    socket.send(
+      JSON.stringify({
+        type: 'editConnection',
+        requestId: 'r4',
+        id: vault?.id,
+        label: 'Vault',
+        password: secondPassword,
+        ...fields,
+      }),
+    );
+    expect(await edited).toEqual({ type: 'connectionSaveResult', requestId: 'r4' });
+
+    expect(runtime.connections?.list()[1]).toMatchObject({ auth: 'password', hasPassword: true });
+    expect(frames.some((frame) => frame.includes('"hasPassword":true'))).toBe(true);
+    for (const password of [firstPassword, secondPassword]) {
+      expect(frames.join('\n')).not.toContain(password);
+      expect(JSON.stringify(savedConnections())).not.toContain(password);
+    }
   });
 });

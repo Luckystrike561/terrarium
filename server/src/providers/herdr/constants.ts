@@ -28,38 +28,6 @@ export const HERDR_SESSION_KIND_PATH = 'path';
 /** How much of an unparseable herdr reply an error message quotes. */
 export const HERDR_REPLY_EXCERPT_CHARS = 80;
 
-/** The OpenSSH client the SSH transport runs, resolved through PATH. */
-export const SSH_COMMAND = 'ssh';
-
-/** How long the remote socket lookup (one SSH round-trip) may take, connection setup included. */
-export const SSH_RESOLVE_TIMEOUT_MS = 20_000;
-
-/** Options every SSH invocation carries. BatchMode: no TTY to answer a password or host-key prompt, so authentication
- *  is the SSH agent, keys and `~/.ssh/config`, and an unknown host key fails with OpenSSH's own message.
- *  ControlPath none: a shared master from ssh_config would own the forward and outlive the `ssh` we kill, and it skips
- *  a forward it already holds without binding it again, so the next set-up never sees its socket. ControlMaster no on
- *  its own still joins an existing master. No agent or X11 forwarding: the target comes from a browser, not from the
- *  user's shell. */
-export const SSH_BASE_OPTIONS = [
-  '-T',
-  '-o',
-  'BatchMode=yes',
-  '-o',
-  'ControlMaster=no',
-  '-o',
-  'ControlPath=none',
-  '-o',
-  'ForwardAgent=no',
-  '-o',
-  'ForwardX11=no',
-  '-o',
-  'ConnectTimeout=10',
-  '-o',
-  'ServerAliveInterval=15',
-  '-o',
-  'ServerAliveCountMax=3',
-] as const;
-
 /** How long a started forward may take to bind its local socket before it counts as failed. */
 export const SSH_FORWARD_READY_TIMEOUT_MS = 15_000;
 
