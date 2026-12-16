@@ -10,10 +10,13 @@
  *   in at the door, walk the free floor without cutting a corner of
  *   furniture to the tile their seat is approached from, and sit down at a
  *   workstation each, typing, each workstation's PC on;
- * - one reads at its workstation, one asks for a permission and walks to the
- *   CTO's office, one is done and one waits for input and both walk to the
- *   break room, and each plays what that is and shows the current client's
- *   badge and bubble for it;
+ * - six of them, seated side by side, think, type and read at their
+ *   workstations, wait for input and are done and walk to the break room,
+ *   and are blocked on a permission and walk to the CTO's office: each plays
+ *   what that is and shows that state's work icon, every icon stands out
+ *   from the mint wall and the walnut floor, and they are saved at zooms 1,
+ *   2 and 3 around where the six sat, each icon the same size in the frame
+ *   at every zoom;
  * - agents at work join until they outnumber the main room's workstations
  *   by three: the office opens an extra room and fits the camera to both,
  *   under zoom 1, and the three come in at the extra room's own door and
@@ -24,7 +27,7 @@
  *   zoom 1 again;
  * - quota meters stand as jars on the coffee machine, a hovered character
  *   shows its label, and wheeled in to the frame's corner, where most
- *   characters are off the frame, no badge, bubble, label or jar leaves it;
+ *   characters are off the frame, no icon, label or jar leaves it;
  *   every character is drawn with its far body at the fitted view and with
  *   its near one wheeled in;
  * - every agent leaves and the office is empty again.
@@ -45,6 +48,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { Page } from '@playwright/test';
 
 import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
+import { CHARACTER_HIT_HALF_WIDTH } from '../../webview-ui/src/constants.js';
 import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
 import { framingFailures, type OfficeScene3D } from './office3dExpectations.js';
 import {
@@ -53,6 +57,8 @@ import {
   ctoFailures,
   detailFailures,
   expectedClip,
+  iconContrastFailures,
+  type LiveCharacter3D,
   type LiveState3D,
   overlayFailures,
   PC_ON,
@@ -60,6 +66,7 @@ import {
   settledFailures,
   trailFailures,
   walkableTiles,
+  type WorkState,
   WORKSTATION_POSE,
   type Zones,
 } from './office3dLiveExpectations.js';
@@ -87,6 +94,11 @@ const WHEEL_GESTURE_MS = 250;
 const ZOOM_STEPS = 3;
 /** Frame px the open rooms keep clear of the frame's edges at the fitted view. */
 export const FRAME_MARGIN_PX = 4;
+/** The zooms the six work states are saved at. */
+export const ICON_ZOOMS = [1, 2, 3];
+const WORK_STATE_AGENTS = 6;
+/** How far a work icon reaches from the top of its character's head, in frame px: its 3 px gap, its 13 px, and to its side. */
+const ICON_REACH_PX = 16;
 
 /** The page globals the check reaches, typed here because scripts compile without the DOM library. */
 type PageGlobals = Record<string, unknown>;
@@ -249,10 +261,23 @@ export async function seatAgents(
   return { failures: failures.map((f) => `seat: ${f}`), ids, triangles: state.triangles };
 }
 
-/** One agent reads, one asks for a permission, one is done, one waits for input. */
+/**
+ * Six agents seated side by side: one thinks, one types and one reads at
+ * their workstations, one waits for input and one is done and both walk to
+ * the break room, and one is blocked on a permission and walks to the CTO's
+ * office.
+ */
 export async function changeActivities(run: LiveRun, ids: number[]): Promise<string[]> {
-  const [reader, asker, finisher, waiter] = ids;
+  const { group, centre } = sideBySide((await readLive3D(run.page)).characters, run.frame);
+  const [thinker, typist, reader, waiter, asker, finisher] = group.map((c) => c.id);
   run.proxy.send([
+    JSON.stringify({
+      type: 'agentToolStart',
+      id: typist,
+      toolId: 'edit-1',
+      status: 'Editing main.ts',
+      toolName: WORKING_TOOL,
+    }),
     JSON.stringify({
       type: 'agentToolStart',
       id: reader,
@@ -263,7 +288,7 @@ export async function changeActivities(run: LiveRun, ids: number[]): Promise<str
     JSON.stringify({
       type: 'agentToolStart',
       id: asker,
-      toolId: 'edit-1',
+      toolId: 'edit-2',
       status: 'Editing main.ts',
       toolName: WORKING_TOOL,
     }),
@@ -271,31 +296,18 @@ export async function changeActivities(run: LiveRun, ids: number[]): Promise<str
     JSON.stringify({ type: 'agentStatus', id: finisher, status: 'waiting' }),
     JSON.stringify({ type: 'agentStatus', id: waiter, status: 'waiting', awaitingInput: true }),
   ]);
-  // The finisher's turn-end bubble runs down in 2 s, about as long as its walk
-  // to the break room, after which its badge rests: either is right on arrival.
-  const expected: Record<
-    number,
-    { activity: Activity; bubble?: string | null; badges: string[]; zone?: string }
-  > = {
-    [reader]: { activity: 'reading', bubble: null, badges: ['status-working'] },
-    [asker]: {
-      activity: 'permission',
-      bubble: 'bubble-permission',
-      badges: ['status-permission'],
-      zone: 'ctoOffice',
-    },
-    [finisher]: { activity: 'resting', badges: ['status-done', 'status-idle'], zone: 'breakRoom' },
-    [waiter]: {
-      activity: 'resting',
-      bubble: null,
-      badges: ['status-waiting-input'],
-      zone: 'breakRoom',
-    },
+  const expected: Record<number, { activity: Activity; icon: WorkState; zone?: string }> = {
+    [thinker]: { activity: 'typing', icon: 'THINKING' },
+    [typist]: { activity: 'typing', icon: 'TYPING' },
+    [reader]: { activity: 'reading', icon: 'READING' },
+    [waiter]: { activity: 'resting', icon: 'WAITING_FOR_INPUT', zone: 'breakRoom' },
+    [asker]: { activity: 'permission', icon: 'BLOCKED', zone: 'ctoOffice' },
+    [finisher]: { activity: 'resting', icon: 'DONE', zone: 'breakRoom' },
   };
   let state: LiveState3D;
   try {
-    // The badge is read from the roster when asked, but the clip only once the
-    // character has walked to where its agent now belongs: wait for both.
+    // The hook reads each icon from the roster when asked, but the clip only
+    // once the character has walked to where its agent now belongs: wait for both.
     state = await waitForLive3D(
       run.page,
       (s) =>
@@ -303,12 +315,12 @@ export async function changeActivities(run: LiveRun, ids: number[]): Promise<str
         Object.entries(expected).every(([id, want]) => {
           const character = s.characters.find((c) => c.id === Number(id));
           return (
-            want.badges.includes(character?.badge?.sprite ?? '') &&
-            character!.clip === expectedClip(character!, want.activity)
+            character?.icon?.state === want.icon &&
+            character.clip === expectedClip(character, want.activity)
           );
         }),
       SETTLE_TIMEOUT_MS,
-      'the four activities drawn and played where they belong',
+      'the six work states drawn and played where they belong',
     );
   } catch (error) {
     return [`activity: ${(error as Error).message}`];
@@ -321,15 +333,136 @@ export async function changeActivities(run: LiveRun, ids: number[]): Promise<str
       failures.push(
         `agent ${id}: ${want.activity} in zone "${character.zone}", not "${want.zone}"`,
       );
-    if (want.bubble !== undefined && (character.bubble?.sprite ?? null) !== want.bubble) {
-      failures.push(
-        `agent ${id}: bubble ${character.bubble?.sprite ?? 'none'}, ${want.activity} shows ${want.bubble}`,
-      );
-    }
   }
   failures.push(...placeFailures(state, run.scene, run.zones));
+  failures.push(...iconContrastFailures(state.iconPalette));
   failures.push(...overlayFailures('fitted view', state, run.frame));
+  failures.push(...(await saveIcons(run, state, centre)));
   return failures.map((f) => `activity: ${f}`);
+}
+
+/**
+ * The WORK_STATE_AGENTS characters whose heads lie closest together, among
+ * those whose icons all stay whole in the frame wheeled in to the last of
+ * ICON_ZOOMS around the group's centre, and that centre.
+ */
+function sideBySide(
+  characters: LiveCharacter3D[],
+  frame: { width: number; height: number },
+): { group: LiveCharacter3D[]; centre: [number, number] } {
+  const zoom = ICON_ZOOMS[ICON_ZOOMS.length - 1];
+  let best: { group: LiveCharacter3D[]; centre: [number, number] } | null = null;
+  let bestSpread = Infinity;
+  for (const middle of characters) {
+    const distance = (c: LiveCharacter3D) =>
+      Math.hypot(c.head[0] - middle.head[0], c.head[1] - middle.head[1]);
+    const group = [...characters]
+      .sort((a, b) => distance(a) - distance(b))
+      .slice(0, WORK_STATE_AGENTS);
+    const spread = distance(group[group.length - 1]);
+    const centre = [0, 1].map(
+      (axis) => group.reduce((sum, c) => sum + c.head[axis], 0) / group.length,
+    ) as [number, number];
+    const fits = group.every(({ head }) => {
+      const x = centre[0] + (head[0] - centre[0]) * zoom;
+      const y = centre[1] + (head[1] - centre[1]) * zoom;
+      return (
+        x - ICON_REACH_PX >= 0 &&
+        x + ICON_REACH_PX <= frame.width &&
+        y - ICON_REACH_PX >= 0 &&
+        y <= frame.height
+      );
+    });
+    if (fits && spread < bestSpread) {
+      best = { group, centre };
+      bestSpread = spread;
+    }
+  }
+  if (!best) throw new Error(`no ${WORK_STATE_AGENTS} agents whose icons all fit at zoom ${zoom}`);
+  return best;
+}
+
+/**
+ * Saves the six work states at each of ICON_ZOOMS, wheeled in around
+ * `centre`, where the three at work still sit, the pointer then moved off
+ * every character so no label covers them, and wheels back out around it,
+ * back to the fitted view. Every icon keeps its fitted view's size.
+ */
+async function saveIcons(
+  run: LiveRun,
+  fitted: LiveState3D,
+  centre: [number, number],
+): Promise<string[]> {
+  const failures: string[] = [];
+  const sizes = new Map(fitted.characters.map((c) => [c.id, c.icon?.rect.slice(2).join(' × ')]));
+  for (const zoom of ICON_ZOOMS) {
+    if (zoom > ICON_ZOOMS[0]) {
+      await run.page.mouse.move(centre[0] * run.stretch, centre[1] * run.stretch);
+      await run.page.mouse.wheel(0, -100);
+      await sleep(WHEEL_GESTURE_MS);
+    }
+    const zoomed = await waitForLive3D(
+      run.page,
+      (s) => s.zoom === zoom,
+      CHANGE_TIMEOUT_MS,
+      `zoom ${zoom}`,
+    );
+    const [x, y] = pointOffCharacters(zoomed, run.frame);
+    await run.page.mouse.move(x * run.stretch, y * run.stretch);
+    const state = await waitForLive3D(
+      run.page,
+      (s) => s.label === null,
+      CHANGE_TIMEOUT_MS,
+      `zoom ${zoom} without a label`,
+    );
+    await run.shoot(iconImage(zoom));
+    for (const character of state.characters) {
+      const size = character.icon?.rect.slice(2).join(' × ');
+      if (size !== sizes.get(character.id))
+        failures.push(
+          `zoom ${zoom}: agent ${character.id}'s icon is ${size}, ${sizes.get(character.id)} at the fitted view`,
+        );
+    }
+    failures.push(...overlayFailures(`zoom ${zoom}`, state, run.frame));
+  }
+  await run.page.mouse.move(centre[0] * run.stretch, centre[1] * run.stretch);
+  for (let step = 1; step < ICON_ZOOMS.length; step++) {
+    await run.page.mouse.wheel(0, 100);
+    await sleep(WHEEL_GESTURE_MS);
+  }
+  await waitForLive3D(
+    run.page,
+    (s) => s.zoom === ICON_ZOOMS[0],
+    CHANGE_TIMEOUT_MS,
+    'back to the fitted view',
+  );
+  return failures;
+}
+
+/** The file the work icons are saved to at `zoom`, beside the office's image. */
+export function iconImage(zoom: number): string {
+  return `office3d-icons-zoom${zoom}.png`;
+}
+
+/** A corner of the frame no character's hit box (OfficeOverlays3D's, the current client's at zoom 1) covers, in frame px. */
+function pointOffCharacters(
+  state: LiveState3D,
+  frame: { width: number; height: number },
+): [number, number] {
+  const halfWidth = CHARACTER_HIT_HALF_WIDTH * state.zoom;
+  const corners: Array<[number, number]> = [
+    [1, 1],
+    [frame.width - 1, 1],
+    [1, frame.height - 1],
+    [frame.width - 1, frame.height - 1],
+  ];
+  const free = corners.find(([x, y]) =>
+    state.characters.every(
+      ({ feet, head }) => Math.abs(x - feet[0]) > halfWidth || y > feet[1] || y < head[1],
+    ),
+  );
+  if (!free) throw new Error(`zoom ${state.zoom}: a character covers every corner of the frame`);
+  return free;
 }
 
 /**

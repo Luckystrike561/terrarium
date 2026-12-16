@@ -4,9 +4,9 @@ extends Node3D
 ## office manifest and the default layout, every furniture item that layout
 ## places at its cell, in its orientation and state, the entrance door on its
 ## wall, the CTO at its desk, and every agent the server reports over /ws, of
-## every floor, drawn as a character (OfficeLive3D), with its badge, bubble
-## and label and the quota jars over it (OfficeOverlays3D), in the extra
-## rooms OfficeRooms3D opens beside the room too once the roster outgrows its
+## every floor, drawn as a character (OfficeLive3D), with its work icon and
+## label and the quota jars over it (OfficeOverlays3D), in the extra rooms
+## OfficeRooms3D opens beside the room too once the roster outgrows its
 ## desks, the camera fitting the open rooms again each time one opens or
 ## closes. Lit by OfficeLight3D. The /ws transport opens once the office is
 ## on screen, so the handshake never holds up the first frame. The boot ends

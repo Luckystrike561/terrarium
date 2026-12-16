@@ -164,8 +164,8 @@ godot/                               Godot 4 client (office, characters, live ag
                                      colorize, wall_sprites, carpet_sprites, iso_sort, iso_projection,
                                      and the 3D scene: office3d.tscn + office3d.gd, office_room_3d.gd, furniture_library_3d.gd, office_light_3d.gd,
                                      office_camera_3d.gd, gltf_model.gd, character_3d.gd, scene_stats_3d.gd, scene_capture_3d.gd,
-                                     office_rooms_3d.gd + office_walkways_3d.gd + agent_seating_3d.gd + office_live_3d.gd + office_overlays_3d.gd
-                                     (live agents: the open rooms, walkways, where each agent belongs, the CTO and the characters, overlays),
+                                     office_rooms_3d.gd + office_walkways_3d.gd + agent_seating_3d.gd + office_live_3d.gd + office_overlays_3d.gd + work_icon_3d.gd
+                                     (live agents: the open rooms, walkways, where each agent belongs, the CTO and the characters, overlays, work icons),
                                      live_check_hook_3d.gd (godot:office3d's handle on them), and grid_proof3d, scale_check3d,
                                      catalogue3d, occlusion_check3d (.tscn + .gd each: its projection proof, scale check, furniture
                                      catalogue and occlusion check)

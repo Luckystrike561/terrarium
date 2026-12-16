@@ -54,12 +54,6 @@ func px_per_unit() -> float:
 	return TILE_WIDTH_PX * zoom / sqrt(2.0)
 
 
-## The whole factor sprites drawn over the office are scaled by: the zoom,
-## and never under 1, so pixel art is never shrunk.
-func sprite_scale() -> int:
-	return maxi(ZOOM_MIN, floori(zoom))
-
-
 ## Where a world point lands, in frame px from the frame's top-left corner.
 func frame_point(world: Vector3) -> Vector2:
 	var view := view_basis()
