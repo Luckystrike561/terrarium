@@ -50,6 +50,9 @@ jobs:
       - name: Check the export reproduces the committed checksums
         run: git diff --exit-code godot/web-export.sha256
 
+      - name: Run the Godot client's tests
+        run: npm run godot:test
+
       - name: Check the export in a browser against its budget
         run: npm run godot:check
 

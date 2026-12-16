@@ -1,7 +1,6 @@
 """Where the office's characters walk and where they come in: the floor
 nothing stands on, the room's door, the tile each seat is sat down on
-from, the CTO's office no agent is given a seat in, and the spots agents
-stand on once every seat is taken.
+from, the CTO's office and the break room, and the spots agents stand on.
 
 A step goes to any of the eight neighbouring tiles, a diagonal one only
 when both tiles beside it are walkable, so no step cuts a corner of
@@ -12,13 +11,20 @@ wall item hangs on, framed by wall on both sides and opening onto free
 floor outside the CTO's office: of those, the one from which the walks to
 every agent seat are shortest in total. Agents come in and leave there.
 
-A seat is sat down on from its approach tile: the walkable neighbour
-behind it, else beside it, else in front of it, else diagonally behind it.
+A room is every floor tile reachable from one of its tiles without
+stepping through a doorway, furniture ignored, as the current client bounds
+the CTO's office. The CTO's office is the room of the first executive
+chair, whose seat is the CTO's. The break room is the room of the first
+coffee machine, the one the quota jars stand on.
 
-Agents past the seat count stand on the standing spots, a lobby by the
-door: free floor no seat is approached from, outside the CTO's office and
-every doorway, nearest the door first, so the agent that waits longest
-stands where a freed seat is reached first.
+A seat is sat down on from its approach tile: the walkable neighbour
+behind it, else beside it, else in front of it, else diagonally behind it,
+inside the CTO's office for a seat in it and outside it for any other.
+
+Agents stand on the standing spots: free floor no seat is approached from,
+outside every doorway, nearest the door first, so the agent that waits
+longest stands where a freed seat is reached first. The Godot scene tells
+the spots of the CTO's office and of the break room from the others.
 """
 
 import heapq
@@ -27,7 +33,7 @@ from dataclasses import dataclass
 
 from .furniture import SURFACE_PLACEMENT, WALL_PLACEMENT
 from .layout import OfficeLayout
-from .placements import FACING_STEPS, OfficePlan
+from .placements import FACING_STEPS, OfficePlan, Seat
 
 Tile = tuple[int, int]
 
@@ -35,6 +41,8 @@ ORTHOGONAL_STEPS: tuple[Tile, ...] = ((1, 0), (-1, 0), (0, 1), (0, -1))
 DIAGONAL_STEPS: tuple[Tile, ...] = ((1, 1), (1, -1), (-1, 1), (-1, -1))
 CTO_CHAIR_ITEM = "EXEC_CHAIR"
 """The current client's CTO: the first executive chair's seat, its room the CTO's office."""
+BREAK_ROOM_ITEM = "COFFEE_MACHINE"
+"""The break room's: its room is where agents with nothing to do wait."""
 MAX_DOOR_WIDTH = 2
 """The widest gap in a wall line that is still a doorway, as the current client reads one."""
 
@@ -61,24 +69,41 @@ class Walkways:
     approaches: dict[str, Tile]
     """Seat id → the tile it is sat down on from, for every seat the door reaches."""
     reserved_seats: frozenset[str]
-    """The seats of the CTO's office, never given to an agent."""
+    """The seats of the CTO's office, never given to an agent at work."""
+    cto_seat: str | None
+    """The CTO's own seat, None when the layout has no executive chair."""
+    cto_office: frozenset[Tile]
+    break_room: frozenset[Tile]
     standing: tuple[Tile, ...]
-    """Where agents past the seat count stand, nearest the door first."""
+    """Where agents stand, nearest the door first."""
 
 
 def plan_walkways(layout: OfficeLayout, plan: OfficePlan) -> Walkways:
     free = _free_floor(layout, plan)
     reachable = _largest_region(free)
-    cto_office = _cto_office(layout, plan)
+    cto_seat = _first_seat_of(plan, CTO_CHAIR_ITEM)
+    cto_office = _room_around(layout, (cto_seat.col, cto_seat.row)) if cto_seat is not None else set()
+    break_room = _room_of_first(layout, plan, BREAK_ROOM_ITEM)
     reserved_seats = frozenset(seat.id for seat in plan.seats if (seat.col, seat.row) in cto_office)
-    approaches = {seat.id: tile for seat in plan.seats if (tile := _approach(seat.col, seat.row, seat.facing, reachable, cto_office)) is not None}
+    approaches = {
+        seat.id: tile for seat in plan.seats if (tile := _approach(seat.col, seat.row, seat.facing, reachable, cto_office, seat.id in reserved_seats)) is not None
+    }
     agent_approaches = [tile for seat_id, tile in approaches.items() if seat_id not in reserved_seats]
     door = _door(layout, plan, reachable, cto_office, agent_approaches)
     from_door = path_lengths(reachable, door.entry)
     taken = set(approaches.values()) | {door.entry}
-    spots = [tile for tile in reachable if tile not in taken and tile not in cto_office and not _is_doorway(layout, *tile)]
+    spots = [tile for tile in reachable if tile not in taken and not _is_doorway(layout, *tile)]
     spots.sort(key=lambda tile: (from_door[tile], tile[1], tile[0]))
-    return Walkways(frozenset(reachable), door, approaches, reserved_seats, tuple(spots))
+    return Walkways(
+        walkable=frozenset(reachable),
+        door=door,
+        approaches=approaches,
+        reserved_seats=reserved_seats,
+        cto_seat=cto_seat.id if cto_seat is not None else None,
+        cto_office=frozenset(cto_office),
+        break_room=frozenset(break_room),
+        standing=tuple(spots),
+    )
 
 
 def path_lengths(walkable: set[Tile] | frozenset[Tile], start: Tile) -> dict[Tile, float]:
@@ -126,26 +151,32 @@ def _largest_region(free: set[Tile]) -> set[Tile]:
     return largest
 
 
-def _approach(col: int, row: int, facing: str, reachable: set[Tile], cto_office: set[Tile]) -> Tile | None:
+def _approach(col: int, row: int, facing: str, reachable: set[Tile], cto_office: set[Tile], is_in_cto_office: bool) -> Tile | None:
     ahead = FACING_STEPS[facing]
     side = (ahead[1], ahead[0])
     behind = (-ahead[0], -ahead[1])
     for dc, dr in (behind, side, (-side[0], -side[1]), ahead, (behind[0] + side[0], behind[1] + side[1]), (behind[0] - side[0], behind[1] - side[1])):
         tile = (col + dc, row + dr)
-        if tile in reachable and tile not in cto_office:
+        if tile in reachable and (tile in cto_office) == is_in_cto_office:
             return tile
     return None
 
 
-def _cto_office(layout: OfficeLayout, plan: OfficePlan) -> set[Tile]:
-    """Every floor tile reachable from the CTO's chair without stepping
-    through a doorway, furniture ignored, as the current client bounds the
-    CTO's office. Empty when the layout has no executive chair."""
+def _first_seat_of(plan: OfficePlan, item_id: str) -> Seat | None:
     items = {placed.uid: placed.item.id for placed in plan.items}
-    chair = next((seat for seat in plan.seats if items[seat.id.split(":")[0]] == CTO_CHAIR_ITEM), None)
-    if chair is None:
-        return set()
-    room, queue = {(chair.col, chair.row)}, [(chair.col, chair.row)]
+    return next((seat for seat in plan.seats if items[seat.id.split(":")[0]] == item_id), None)
+
+
+def _room_of_first(layout: OfficeLayout, plan: OfficePlan, item_id: str) -> set[Tile]:
+    """The room of the first placement of `item_id`, empty when the layout places none."""
+    placed = next((placed for placed in plan.items if placed.item.id == item_id), None)
+    return _room_around(layout, (placed.col, placed.row)) if placed is not None else set()
+
+
+def _room_around(layout: OfficeLayout, start: Tile) -> set[Tile]:
+    """Every floor tile reachable from `start` without stepping through a
+    doorway, furniture ignored, as the current client bounds the CTO's office."""
+    room, queue = {start}, [start]
     while queue:
         col, row = queue.pop(0)
         for dc, dr in ORTHOGONAL_STEPS:

@@ -61,8 +61,12 @@ export interface OfficeScene3D {
   seats: Seat3D[];
   /** The wall tile the entrance door stands on and the floor tile before it. */
   door: { wall: [number, number]; entry: [number, number] };
-  /** Where agents past the seat count stand, nearest the door first. */
+  /** Where agents stand, nearest the door first: the CTO's office's and the break room's spots among them. */
   standing: Array<[number, number]>;
+  /** One string per row, a character per tile: `C` the CTO's office, `B` the break room, `-` neither. */
+  zones: string[];
+  /** The CTO's own seat. */
+  ctoSeat: string;
   libraryItems: string[];
   /** Item id to the height of its seat surface, in metres, as the library's models carry it. */
   librarySeatHeights: Record<string, number>;

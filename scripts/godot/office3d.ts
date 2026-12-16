@@ -17,16 +17,21 @@
  * layout at its cell, orientation and state, have every one of the current
  * client's seats posed by what stands before it (a workstation only where a
  * drawn-up chair faces a desk-height top with a keyboard on it), hold one
- * model per manifest item and frame the whole room with a margin. Then its
- * /ws runs through the check's proxy and the live agents are taken through
- * `office3dLive.ts`. It must be drawn at the canvas's own pixels with
- * antialiased edges, as direction B's reference render is, not at the
- * 640 × 360 frame scaled up. The office full of agents, one hovered, is saved as
- * docs/architecture/img/office3d.png, and six agents side by side in the six
- * work states as office3d-icons-zoom1.png, -zoom2.png and -zoom3.png. Before any agent comes in, the office
- * must hold nothing that decides what covers what other than the depth
- * buffer, its glass aside, and its empty frame must be the same, byte for
- * byte, as each frame-time browser's.
+ * model per manifest item and frame the whole room with a margin. Its CTO's
+ * office and break room must be the current client's rooms, and the CTO
+ * must type at its desk before any agent comes in. Then its /ws runs
+ * through the check's proxy and the live agents are taken through
+ * `office3dLive.ts`, and rosters of one, eight, twenty-four and forty agents
+ * through `office3dRosters.ts`, each saved as
+ * docs/architecture/img/office3d-roster-<n>.png. It must be drawn at the
+ * canvas's own pixels with antialiased edges, as direction B's reference
+ * render is, not at the 640 × 360 frame scaled up. The office full of
+ * agents, one hovered, is saved as docs/architecture/img/office3d.png, and
+ * six agents in the six work states as office3d-icons-zoom1.png, -zoom2.png
+ * and -zoom3.png. Before any agent comes in, the office must hold nothing
+ * that decides what covers what other than the depth buffer, its glass
+ * aside, and its empty frame must be the same, byte for byte, as each
+ * frame-time browser's.
  *
  * Frame time: in a browser of its own that draws as fast as it can, the
  * office's frames are timed empty and with twenty agents seated at the
@@ -90,21 +95,31 @@ import {
   checkBoot,
   checkOverlays,
   emptyTheOffice,
-  fillTheOffice,
+  FRAME_MARGIN_PX,
+  growTheOffice,
   ICON_ZOOMS,
-  leaveAWorkstation,
+  iconImage,
   type LiveRun,
   measureFrames,
+  readLive3D,
   seatAgents,
+  shrinkTheOffice,
 } from './office3dLive.js';
-import { LOUNGE_POSE, seatPoseFailures, WORKSTATION_POSE } from './office3dLiveExpectations.js';
+import {
+  ctoFailures,
+  LOUNGE_POSE,
+  officeZones,
+  seatPoseFailures,
+  WORKSTATION_POSE,
+  zoneFailures,
+} from './office3dLiveExpectations.js';
 import {
   bypassFailures,
   checkOcclusion,
-  differingPixels,
   type OcclusionCase,
   type OcclusionView,
 } from './office3dOcclusion.js';
+import { proveRosters, rosterImage, ROSTER_SIZES } from './office3dRosters.js';
 import { loadReferenceOffice } from './officeReference.js';
 import { OmpSessions } from './ompSessions.js';
 import { type Message, SERVER_TIMEOUT_MS, TransportProxy } from './transportProxy.js';
@@ -119,7 +134,6 @@ const OFFICE_IMAGE = path.join(IMAGE_DIR, 'office3d.png');
 const SCALE_IMAGE = path.join(IMAGE_DIR, 'office3d-scale.png');
 const CATALOGUE_IMAGE = path.join(IMAGE_DIR, 'office3d-catalogue.png');
 const OCCLUSION_IMAGE = path.join(IMAGE_DIR, 'office3d-occlusion.png');
-const iconImage = (zoom: number) => path.join(IMAGE_DIR, `office3d-icons-zoom${zoom}.png`);
 const ROUTE = '/godot/';
 const PROOF_HOOK = '__terrariumGridProof';
 const OFFICE_HOOK = '__terrariumOffice3d';
@@ -177,10 +191,10 @@ const NO_LOD_ARGUMENT = '--no-lod';
 const UNCAPPED_ARGS = ['--disable-gpu-vsync', '--disable-frame-rate-limit'];
 /** The frame budget: how much twenty seated agents may add to the empty office's median frame. */
 const MAX_AGENTS_FRAME_SHARE = 1 / 3;
-/** The least the room may leave between itself and each edge of the frame. */
-const FRAME_MARGIN_PX = 4;
 /** The driver warning a canvas capture can trigger: this script's own readback, not the page. */
 const READ_PIXELS_WARNING = 'GPU stall due to ReadPixels';
+/** Frame px around the CTO's head and feet its typing arms and head may reach into. */
+const CTO_REACH_PX = 12;
 /** godot:check's LAN and limits, so the 3D office is measured as the 2D one is. */
 const LAN_BYTES_PER_SECOND = (100 * 1000 * 1000) / 8;
 const LAN_LATENCY_MS = 2;
@@ -496,7 +510,7 @@ async function runOffice(
   browser: Browser,
   url: string,
   manifest: OfficeManifest,
-): Promise<{ summary: object; failures: string[]; emptyOffice: Buffer }> {
+): Promise<{ summary: object; failures: string[]; emptyOffice: EmptyOffice }> {
   const proxy = new TransportProxy();
   const { page, consoleProblems, payloadBytes } = await openExport(browser, url, null, {
     throttled: true,
@@ -512,7 +526,8 @@ async function runOffice(
   const fitted = await waitForHook<OfficeView>(page, OFFICE_HOOK);
   await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
   const { layout } = await loadReferenceOffice(DIST_ROOT, null);
-  const emptyOffice = (await captureFrame(page)).png;
+  const zones = officeZones(layout);
+  const emptyOffice = await captureEmptyOffice(page);
   const shotFailures: string[] = [];
   const run: LiveRun = {
     page,
@@ -520,6 +535,7 @@ async function runOffice(
     scene,
     layout,
     manifest,
+    zones,
     frame: GODOT_FRAME,
     stretch: STRETCH,
     screenshot: async () => {
@@ -527,20 +543,21 @@ async function runOffice(
       fs.writeFileSync(OFFICE_IMAGE, png);
       shotFailures.push(...windowDensityFailures('office3d', frame, blurredPixels));
     },
-    iconShot: async (zoom) => {
+    shoot: async (fileName) => {
       const { frame, blurredPixels, png } = await captureFrame(page);
-      fs.writeFileSync(iconImage(zoom), png);
-      shotFailures.push(
-        ...windowDensityFailures(`office3d icons at zoom ${zoom}`, frame, blurredPixels),
-      );
+      fs.writeFileSync(path.join(IMAGE_DIR, fileName), png);
+      shotFailures.push(...windowDensityFailures(fileName, frame, blurredPixels));
     },
   };
+  const live = ctoFailures(await readLive3D(page), scene).map((f) => `before any agent: ${f}`);
   const seated = await seatAgents(run);
-  const live = [...seated.failures, ...(await changeActivities(run))];
-  const overflow = await fillTheOffice(run, seated.ids);
-  const leave = await leaveAWorkstation(run, overflow.ids);
-  live.push(...overflow.failures, ...leave.failures, ...(await checkOverlays(run)));
-  live.push(...(await emptyTheOffice(run, leave.ids)));
+  live.push(...seated.failures, ...(await changeActivities(run, seated.ids)));
+  const grown = await growTheOffice(run, seated.ids);
+  const shrunk = await shrinkTheOffice(run, grown.ids);
+  live.push(...grown.failures, ...shrunk.failures, ...(await checkOverlays(run)));
+  live.push(...(await emptyTheOffice(run, shrunk.ids)));
+  const rosters = await proveRosters(run);
+  live.push(...rosters.failures);
   await page.close();
   const failures = [
     ...consoleProblems.map((problem) => `office3d: console ${problem}`),
@@ -551,6 +568,7 @@ async function runOffice(
     ...libraryFailures(scene.libraryItems, manifest).map((f) => `office3d: ${f}`),
     ...framingFailures('office3d', scene.frameBounds, GODOT_FRAME, FRAME_MARGIN_PX),
     ...bypassFailures('office3d', scene.depthBypasses, true),
+    ...zoneFailures(scene, zones).map((f) => `office3d: ${f}`),
     ...live.map((f) => `office3d: ${f}`),
   ];
   if (readyMs >= MAX_FIRST_FRAME_MS)
@@ -580,11 +598,13 @@ async function runOffice(
       laptops: scene.seats.filter((seat) => seat.laptop).length,
       door: scene.door,
       standingSpots: scene.standing.length,
+      ctoSeat: scene.ctoSeat,
       triangles: scene.triangles,
       characterTriangles: { near: scene.characterTriangles, far: scene.farCharacterTriangles },
       [`trianglesWithAgents${AGENTS_ON_SCREEN}`]: seated.triangles,
       modelLoadMs: scene.modelLoadMs,
       depthBypasses: scene.depthBypasses,
+      rosters: rosters.summary,
     },
     failures,
     emptyOffice,
@@ -602,7 +622,7 @@ async function runFrameTime(
   manifest: OfficeManifest,
   label: string,
   launchArguments: string[] | null,
-): Promise<{ summary: object; failures: string[]; emptyOffice: Buffer }> {
+): Promise<{ summary: object; failures: string[]; emptyOffice: EmptyOffice }> {
   const browser = await chromium.launch({ args: [...CHROMIUM_ARGS, ...UNCAPPED_ARGS] });
   try {
     const proxy = new TransportProxy();
@@ -618,12 +638,13 @@ async function runFrameTime(
       scene,
       layout,
       manifest,
+      zones: officeZones(layout),
       frame: GODOT_FRAME,
       stretch: STRETCH,
       screenshot: async () => {},
-      iconShot: async () => {},
+      shoot: async () => {},
     };
-    const emptyOffice = (await captureFrame(page)).png;
+    const emptyOffice = await captureEmptyOffice(page);
     const empty = await measureFrames(page);
     const seated = await seatAgents(run);
     const withAgents = await measureFrames(page);
@@ -729,15 +750,63 @@ async function runOcclusion(
   };
 }
 
-/** The empty office the same, byte for byte, on every page load that drew it. */
-function repeatedOfficeFailures(first: Buffer, others: Buffer[]): string[] {
-  const a = PNG.sync.read(first);
+/** The empty office's frame on one page load, and the canvas box the CTO, typing at its desk, moves in. */
+interface EmptyOffice {
+  png: Buffer;
+  ctoBox: CanvasBox | null;
+}
+
+interface CanvasBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+async function captureEmptyOffice(page: Page): Promise<EmptyOffice> {
+  const { png } = await captureFrame(page);
+  const { cto } = await readLive3D(page);
+  if (!cto) return { png, ctoBox: null };
+  const [left, right] = [Math.min(cto.head[0], cto.feet[0]), Math.max(cto.head[0], cto.feet[0])];
+  return {
+    png,
+    ctoBox: {
+      left: Math.floor((left - CTO_REACH_PX) * STRETCH),
+      top: Math.floor((cto.head[1] - CTO_REACH_PX) * STRETCH),
+      right: Math.ceil((right + CTO_REACH_PX) * STRETCH),
+      bottom: Math.ceil((cto.feet[1] + CTO_REACH_PX) * STRETCH),
+    },
+  };
+}
+
+/** The empty office the same, byte for byte, on every page load that drew it, but where the CTO types. */
+function repeatedOfficeFailures(first: EmptyOffice, others: EmptyOffice[]): string[] {
+  const a = PNG.sync.read(first.png);
   return others.flatMap((other, index) => {
-    const differing = differingPixels(a, PNG.sync.read(other));
+    const boxes = [first.ctoBox, other.ctoBox].filter((box) => box !== null);
+    const differing = differingOutside(a, PNG.sync.read(other.png), boxes);
     return differing > 0
       ? [`office3d: ${differing} pixels of the empty office differ on load ${index + 2}`]
       : [];
   });
+}
+
+function differingOutside(a: PNG, b: PNG, boxes: CanvasBox[]): number {
+  let differing = 0;
+  for (let y = 0; y < a.height; y++) {
+    for (let x = 0; x < a.width; x++) {
+      if (boxes.some((box) => x >= box.left && x < box.right && y >= box.top && y < box.bottom))
+        continue;
+      const i = (y * a.width + x) * 4;
+      if (
+        a.data[i] !== b.data[i] ||
+        a.data[i + 1] !== b.data[i + 1] ||
+        a.data[i + 2] !== b.data[i + 2]
+      )
+        differing++;
+    }
+  }
+  return differing;
 }
 
 /**
@@ -839,7 +908,8 @@ async function main(): Promise<void> {
     const written = [
       PROOF_IMAGE,
       OFFICE_IMAGE,
-      ...ICON_ZOOMS.map(iconImage),
+      ...ROSTER_SIZES.map((size) => path.join(IMAGE_DIR, rosterImage(size))),
+      ...ICON_ZOOMS.map((zoom) => path.join(IMAGE_DIR, iconImage(zoom))),
       SCALE_IMAGE,
       CATALOGUE_IMAGE,
       OCCLUSION_IMAGE,

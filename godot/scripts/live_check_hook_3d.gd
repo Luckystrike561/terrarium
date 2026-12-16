@@ -3,29 +3,35 @@ extends RefCounted
 
 ## The 3D scene's check's view of the live office, read when the check asks:
 ## a page function that writes, synchronously, how many agents the roster
-## holds, every agent's character (seat, standing spot, tile, posture, body,
-## clip, the tiles it walked, where its feet and the top of its head land in
-## the frame), the characters on their way out, the triangles drawn, every
-## workstation PC's state, and every overlay drawn (work icons, the label,
-## the jars), geometry in frame px, with the work icons' colours. Read on
-## request, it costs the office nothing while no one asks.
+## holds, every agent's character (room, zone, seat, standing spot, tile,
+## posture, body, clip, the tiles it walked, where its feet and the top of
+## its head land in the frame), the CTO, the characters on their way out,
+## the open rooms and where they land in the frame, the triangles drawn,
+## every workstation PC's state, and every overlay drawn (work icons, the
+## label, the jars), geometry in frame px, with the work icons' colours. Read
+## on request, it costs the office nothing while no one asks.
 
 const REQUEST_HOOK := "__terrariumOffice3dLive"
 const STATE_HOOK := "__terrariumOffice3dLiveState"
+const ZONE_NAMES := {
+	OfficeWalkways3D.Zone.NONE: "",
+	OfficeWalkways3D.Zone.CTO_OFFICE: "ctoOffice",
+	OfficeWalkways3D.Zone.BREAK_ROOM: "breakRoom",
+}
 
 var _live: OfficeLive3D
 var _overlays: OfficeOverlays3D
 var _camera: OfficeCamera3D
-var _room: OfficeRoom3D
+var _rooms: OfficeRooms3D
 ## Kept alive for as long as the page may call it.
 var _callback: JavaScriptObject
 
 
-func _init(live: OfficeLive3D, overlays: OfficeOverlays3D, camera: OfficeCamera3D, room: OfficeRoom3D) -> void:
+func _init(live: OfficeLive3D, overlays: OfficeOverlays3D, camera: OfficeCamera3D, rooms: OfficeRooms3D) -> void:
 	_live = live
 	_overlays = overlays
 	_camera = camera
-	_room = room
+	_rooms = rooms
 	_callback = JavaScriptBridge.create_callback(_publish)
 	JavaScriptBridge.get_interface("window").set(REQUEST_HOOK, _callback)
 
@@ -37,8 +43,11 @@ func _publish(_args: Array) -> void:
 		"snapshots": _live.roster.snapshots,
 		"roster": _live.roster.agents.size(),
 		"characters": _characters(),
+		"cto": _cto(),
 		"leaving": _live.leaving.size(),
-		"triangles": SceneStats3D.triangles(_room) + SceneStats3D.triangles(_live),
+		"rooms": _open_rooms(),
+		"frameBounds": SceneStats3D.frame_bounds(_camera, _rooms.corners()),
+		"triangles": SceneStats3D.triangles(_rooms) + SceneStats3D.triangles(_live),
 		"screens": _screens(),
 		"hovered": _overlays.hovered_id if _overlays.hovered_id >= 0 else null,
 		"label": _label(),
@@ -49,21 +58,56 @@ func _publish(_args: Array) -> void:
 	JavaScriptBridge.eval("window.%s = %s" % [STATE_HOOK, JSON.stringify(state, "", false, true)])
 
 
+func _open_rooms() -> Array:
+	var rooms := []
+	for index in _rooms.rooms.size():
+		var walkways := _rooms.walkways[index]
+		var region := walkways.region
+		rooms.append({
+			"origin": [region.position.x, region.position.y],
+			"size": [region.size.x, region.size.y],
+			"door": {"wall": [walkways.wall.x, walkways.wall.y], "entry": [walkways.entry.x, walkways.entry.y]},
+			"walkable": _rooms.rooms[index].walkways.walkable,
+		})
+	return rooms
+
+
+func _cto() -> Variant:
+	var cto := _live.cto
+	if cto == null:
+		return null
+	return {
+		"tile": [cto.tile.x, cto.tile.y],
+		"posture": Character3D.Posture.keys()[cto.posture],
+		"clip": cto.current_clip(),
+		"detail": Character3D.Detail.keys()[cto.detail],
+		"root": _vector(cto.position),
+		"feet": _point(_camera.frame_point(cto.global_position)),
+		"head": _point(_camera.frame_point(cto.head_top())),
+	}
+
+
 func _characters() -> Array:
 	var characters := []
 	for id in _live.placements:
 		var placement := _live.placements[id]
 		var character := placement.character
 		var agent: AgentRoster.Agent = _live.roster.agents.get(id)
+		var place := placement.place
+		var seat := place.seat
 		var trail := []
 		for tile in character.trail:
 			trail.append([tile.x, tile.y])
 		characters.append({
 			"id": id,
-			"seat": placement.seat.id if placement.seat != null else null,
-			"pose": placement.seat.pose if placement.seat != null else null,
-			"seatRoot": _vector(placement.seat.transform.origin) if placement.seat != null else null,
-			"spot": [placement.spot.x, placement.spot.y] if placement.seat == null else null,
+			"room": place.room,
+			"zone": ZONE_NAMES[_rooms.walkways[place.room].zone_of(place.tile())],
+			"seat": seat.id if seat != null else null,
+			"pose": seat.pose if seat != null else null,
+			"keyboard": seat.keyboard if seat != null else "",
+			"seatRoot": _vector(seat.transform.origin) if seat != null else null,
+			"spot": [place.spot.x, place.spot.y] if seat == null else null,
+			"destination": [place.destination().x, place.destination().y],
 			"tile": [character.tile.x, character.tile.y],
 			"posture": Character3D.Posture.keys()[character.posture],
 			"detail": Character3D.Detail.keys()[character.detail],
@@ -101,14 +145,15 @@ static func _channels(color: Color) -> Array:
 
 func _screens() -> Dictionary:
 	var screens := {}
-	for index in _room.placements.size():
-		var placement: Dictionary = _room.placements[index]
-		if placement.state.is_empty():
-			continue
-		for part in _room.models[index].get_children():
-			var state: String = part.get_meta("extras", {}).get(FurnitureLibrary3D.STATE_KEY, "")
-			if not state.is_empty() and part.visible:
-				screens[placement.uid] = state
+	for room in _rooms.rooms:
+		for index in room.placements.size():
+			var placement: Dictionary = room.placements[index]
+			if placement.state.is_empty():
+				continue
+			for part in room.models[index].get_children():
+				var state: String = part.get_meta("extras", {}).get(FurnitureLibrary3D.STATE_KEY, "")
+				if not state.is_empty() and part.visible:
+					screens[placement.uid] = state
 	return screens
 
 

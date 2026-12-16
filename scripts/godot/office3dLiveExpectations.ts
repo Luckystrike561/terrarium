@@ -4,13 +4,22 @@
  * their own rather than from what Blender wrote into the room: where a
  * character may walk (floor no floor item stands on), how it walks (a step
  * to one of the eight neighbouring tiles, a diagonal one only past two
- * walkable tiles), which seats have a keyboard before them, what a character
- * plays for what its agent does, that no overlay leaves the frame, and that
- * every work icon stands out from the mint wall and the walnut floor.
+ * walkable tiles), which seats have a keyboard before them, where each agent
+ * belongs (at a workstation at work, in the CTO's office with a permission
+ * request, in the break room otherwise, the CTO alone at its desk), what a
+ * character plays for what its agent does, that no overlay leaves the frame,
+ * and that every work icon stands out from the mint wall and the walnut
+ * floor. An extra room is not in the layout: a character in one is held to
+ * the walkable floor the room reports.
  */
 import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
+import { computeOfficeTiles, findCtoSeatId } from '../../webview-ui/src/office/engine/ctoOffice.js';
+import {
+  layoutToSeats,
+  layoutToTileMap,
+} from '../../webview-ui/src/office/layout/layoutSerializer.js';
 import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
-import type { OfficeScene3D, Seat3D } from './office3dExpectations.js';
+import type { FrameBounds, OfficeScene3D, Seat3D } from './office3dExpectations.js';
 
 /** A seat with a keyboard before it, the 3D room's marker says. */
 export const WORKSTATION_POSE = 'desk';
@@ -24,6 +33,10 @@ export const CLIPS = {
   raisingHand: 'raise_hand',
   standing: 'idle',
 } as const;
+/** The state a workstation's PC shows while its agent sits at it at work, and the CTO's always. */
+export const PC_ON = 'on';
+/** The item whose room is the break room, where the quota jars stand. */
+const BREAK_ROOM_ITEM_PREFIX = 'COFFEE_MACHINE';
 const KEYBOARD_CLIPS: readonly string[] = [CLIPS.typing, CLIPS.reading];
 const DESKS_CATEGORY = 'desks';
 const PC_ITEM = 'PC';
@@ -78,10 +91,18 @@ const GLYPH_CONTRAST = 4.5;
 /** One character as `LiveCheckHook3D` publishes it. */
 export interface LiveCharacter3D {
   id: number;
+  /** The index of the open room its place is in: 0 for the main room. */
+  room: number;
+  /** The zone its place is in: `ctoOffice`, `breakRoom`, or "" for neither. */
+  zone: string;
   seat: string | null;
   pose: string | null;
+  /** The PC its seat types on, "" for none. */
+  keyboard: string;
   seatRoot: [number, number, number] | null;
   spot: [number, number] | null;
+  /** The tile it walks to: its seat's approach or its spot. */
+  destination: [number, number];
   tile: [number, number];
   posture: string;
   /** Which body it is drawn with: `FAR` below zoom 2, `NEAR` from it on. */
@@ -103,6 +124,15 @@ export interface LiveCharacter3D {
 /** [x, y, width, height] in frame px. */
 export type Rect = [number, number, number, number];
 
+/** An open room, its tiles in the office's grid. */
+export interface Room3D {
+  origin: [number, number];
+  size: [number, number];
+  door: { wall: [number, number]; entry: [number, number] };
+  /** One string of `0` and `1` per row of the room, from its origin. */
+  walkable: string[];
+}
+
 /** `LiveCheckHook3D`'s state. */
 export interface LiveState3D {
   frames: number;
@@ -111,8 +141,23 @@ export interface LiveState3D {
   /** How many agents the roster holds, of every floor: the office draws a character for each. */
   roster: number;
   characters: LiveCharacter3D[];
+  /** The CTO, at its desk: no agent of the roster. */
+  cto: {
+    tile: [number, number];
+    posture: string;
+    clip: string;
+    /** Which body it is drawn with, as every character's. */
+    detail: 'NEAR' | 'FAR';
+    root: [number, number, number];
+    feet: [number, number];
+    head: [number, number];
+  } | null;
   leaving: number;
-  /** Triangles the room and its characters draw. */
+  /** The open rooms, the main room first. */
+  rooms: Room3D[];
+  /** Where the open rooms land in the frame at the current view. */
+  frameBounds: FrameBounds;
+  /** Triangles the rooms and their characters draw. */
   triangles: number;
   screens: Record<string, string>;
   hovered: number | null;
@@ -137,7 +182,9 @@ export const NEAR_ZOOM = 2;
 /** Every character drawn with the body the zoom needs. */
 export function detailFailures(label: string, state: LiveState3D): string[] {
   const expected = state.zoom >= NEAR_ZOOM ? 'NEAR' : 'FAR';
-  const wrong = state.characters.filter((character) => character.detail !== expected);
+  const wrong = [...state.characters, ...(state.cto ? [state.cto] : [])].filter(
+    (character) => character.detail !== expected,
+  );
   return wrong.length > 0
     ? [`${label}: ${wrong.length} characters drawn ${wrong[0].detail} at zoom ${state.zoom}`]
     : [];
@@ -173,21 +220,38 @@ export function walkableTiles(layout: OfficeLayout, manifest: OfficeManifest): T
   return walkable;
 }
 
+/** The tiles of `room` a character may walk on, in the office's grid: the
+ * layout's free floor for the main room, the floor the room reports for an
+ * extra room, which the layout does not hold. */
+export function walkableIn(room: Room3D, index: number, mainWalkable: TileSet): TileSet {
+  if (index === 0) return mainWalkable;
+  const walkable: TileSet = new Set();
+  room.walkable.forEach((cells, row) => {
+    for (let col = 0; col < cells.length; col++) {
+      if (cells[col] === '1') walkable.add(tileKey(room.origin[0] + col, room.origin[1] + row));
+    }
+  });
+  return walkable;
+}
+
 /** Every step of `trail` to a neighbouring walkable tile, a diagonal one past
- * two walkable tiles, from the door's entry to the tile its seat is
- * approached from or to its standing spot. */
+ * two walkable tiles, from the entry of the door of the room its place is in
+ * to the tile its seat is approached from or to its standing spot. */
 export function trailFailures(
   character: LiveCharacter3D,
+  state: LiveState3D,
   scene: OfficeScene3D,
-  walkable: TileSet,
+  mainWalkable: TileSet,
 ): string[] {
   const label = `agent ${character.id}`;
   const failures: string[] = [];
   const trail = character.trail;
   if (trail.length === 0) return [`${label}: walked no tile`];
-  const [entryCol, entryRow] = scene.door.entry;
+  const room = state.rooms[character.room];
+  const walkable = walkableIn(room, character.room, mainWalkable);
+  const [entryCol, entryRow] = room.door.entry;
   if (trail[0][0] !== entryCol || trail[0][1] !== entryRow) {
-    failures.push(`${label}: came in at ${trail[0]}, not at the door's ${scene.door.entry}`);
+    failures.push(`${label}: came in at ${trail[0]}, not at its room's door ${room.door.entry}`);
   }
   for (const [index, [col, row]] of trail.entries()) {
     if (!walkable.has(tileKey(col, row)))
@@ -211,33 +275,104 @@ export function trailFailures(
   }
   const destination = destinationOf(character, scene);
   const [lastCol, lastRow] = trail[trail.length - 1];
-  if (destination && (lastCol !== destination[0] || lastRow !== destination[1])) {
+  if (lastCol !== destination[0] || lastRow !== destination[1]) {
     failures.push(`${label}: walked to ${lastCol},${lastRow}, not to ${destination}`);
   }
   return failures;
 }
 
-function destinationOf(character: LiveCharacter3D, scene: OfficeScene3D): [number, number] | null {
+/** Where a character walks to: its spot, its main room seat's approach as
+ * the layout's seat gives it, or what an extra room reports. */
+function destinationOf(character: LiveCharacter3D, scene: OfficeScene3D): [number, number] {
   if (character.spot) return character.spot;
-  return scene.seats.find((seat) => seat.id === character.seat)?.approach ?? null;
+  return scene.seats.find((seat) => seat.id === character.seat)?.approach ?? character.destination;
 }
 
-/** Desks belong to whoever is working them: once the office settles, no
- * agent at work sits on a lounge seat or stands while an agent that is done
- * or waits for input holds a workstation. */
-export function deskFailures(state: LiveState3D): string[] {
-  const settled = state.characters.filter((character) => !character.moving);
-  const idleAtDesks = settled.filter(
-    (character) => character.pose === WORKSTATION_POSE && character.active === false,
-  );
-  const workingElsewhere = settled.filter(
-    (character) =>
-      character.pose !== WORKSTATION_POSE && character.active === true && character.wait === 'NONE',
-  );
-  if (idleAtDesks.length === 0 || workingElsewhere.length === 0) return [];
-  return [
-    `agents ${workingElsewhere.map((c) => c.id).join(', ')} work away from a keyboard while agents ${idleAtDesks.map((c) => c.id).join(', ')}, not active, hold workstations`,
-  ];
+/** The CTO's office and the break room of the main room, as the current
+ * client bounds a room: every floor tile reached from the CTO's chair, or
+ * from the first coffee machine, without stepping through a doorway. */
+export interface Zones {
+  ctoSeat: string;
+  ctoOffice: TileSet;
+  breakRoom: TileSet;
+}
+
+export function officeZones(layout: OfficeLayout): Zones {
+  const seats = layoutToSeats(layout.furniture);
+  const tileMap = layoutToTileMap(layout);
+  const ctoSeatId = findCtoSeatId(seats, new Map(layout.furniture.map((f) => [f.uid, f.type])));
+  const ctoSeat = ctoSeatId ? seats.get(ctoSeatId) : undefined;
+  const machine = layout.furniture.find((f) => f.type.startsWith(BREAK_ROOM_ITEM_PREFIX));
+  if (!ctoSeat) return { ctoSeat: '', ctoOffice: new Set(), breakRoom: new Set() };
+  const breakRoom = machine
+    ? computeOfficeTiles(tileMap, { ...ctoSeat, seatCol: machine.col, seatRow: machine.row })
+    : new Set<string>();
+  return { ctoSeat: ctoSeat.uid, ctoOffice: computeOfficeTiles(tileMap, ctoSeat), breakRoom };
+}
+
+/** The zones the room reports, one character a tile (`C` the CTO's office,
+ * `B` the break room), against the current client's rooms. */
+export function zoneFailures(scene: OfficeScene3D, zones: Zones): string[] {
+  const failures: string[] = [];
+  if (scene.ctoSeat !== zones.ctoSeat)
+    failures.push(`the CTO's seat is ${scene.ctoSeat}, the current client's ${zones.ctoSeat}`);
+  scene.zones.forEach((cells, row) => {
+    for (let col = 0; col < cells.length; col++) {
+      const tile = tileKey(col, row);
+      const expected = zones.ctoOffice.has(tile) ? 'C' : zones.breakRoom.has(tile) ? 'B' : '-';
+      if (cells[col] !== expected)
+        failures.push(`tile ${tile} is in zone ${cells[col]}, not ${expected}`);
+    }
+  });
+  return failures;
+}
+
+/** Where every settled agent belongs: at work at a workstation outside the
+ * CTO's office, with a permission request in the CTO's office, done or
+ * waiting for input in the break room off any workstation, no one on the
+ * CTO's seat and no seat or spot held twice. */
+export function placeFailures(state: LiveState3D, scene: OfficeScene3D, zones: Zones): string[] {
+  const failures: string[] = [];
+  const held = new Map<string, number>();
+  const seats = new Map(scene.seats.map((seat) => [seat.id, seat]));
+  for (const character of state.characters) {
+    const where = character.seat ?? `${character.spot}`;
+    const label = `agent ${character.id} at ${where}`;
+    const holder = held.get(where);
+    if (holder !== undefined) failures.push(`${label}, which agent ${holder} holds too`);
+    held.set(where, character.id);
+    if (character.seat === zones.ctoSeat) failures.push(`${label}, the CTO's own seat`);
+    if (character.moving) continue;
+    const seat = character.seat === null ? undefined : seats.get(character.seat);
+    const tile = seat ? tileKey(seat.col, seat.row) : tileKey(...character.destination);
+    const inCtoOffice = character.room === 0 && zones.ctoOffice.has(tile);
+    const inBreakRoom = character.room === 0 && zones.breakRoom.has(tile);
+    const atDesk = character.pose === WORKSTATION_POSE && !inCtoOffice;
+    if (character.wait === 'PERMISSION_REQUEST') {
+      if (!inCtoOffice) failures.push(`${label}: asks for a permission outside the CTO's office`);
+    } else if (character.active && character.wait === 'NONE') {
+      if (!atDesk) failures.push(`${label}: at work away from a workstation`);
+    } else if (!inBreakRoom || atDesk) {
+      failures.push(`${label}: idle outside the break room or at a workstation`);
+    }
+  }
+  return failures;
+}
+
+/** The CTO at its desk, typing, and never one of the roster's characters. */
+export function ctoFailures(state: LiveState3D, scene: OfficeScene3D): string[] {
+  const seat = scene.seats.find((candidate) => candidate.id === scene.ctoSeat);
+  if (!state.cto || !seat) return ['no CTO at its desk'];
+  const failures: string[] = [];
+  if (state.cto.posture !== 'SEATED' || state.cto.clip !== CLIPS.typing)
+    failures.push(
+      `the CTO is ${state.cto.posture} playing ${state.cto.clip}, not typing at its desk`,
+    );
+  const gap = Math.hypot(state.cto.root[0] - seat.col - 0.5, state.cto.root[2] - seat.row - 0.5);
+  if (gap > 1) failures.push(`the CTO stands ${gap.toFixed(2)} m off its seat ${seat.id}`);
+  if (seat.keyboard && state.screens[seat.keyboard] !== PC_ON)
+    failures.push(`the CTO's PC ${seat.keyboard} is ${state.screens[seat.keyboard]}`);
+  return failures;
 }
 
 /** Every seat posed by what stands before it: a workstation only where a

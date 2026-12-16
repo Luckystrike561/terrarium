@@ -32,11 +32,13 @@ const WALK := "walk"
 const IDLE := "idle"
 ## The figure's glTF extras, written by Blender on its armature: the ground
 ## its walk covers per cycle and the cycle's length, so walking at their
-## ratio keeps the feet from sliding, and its outfits, each a shirt, hair
-## and skin colour, the first being the one its materials are named after.
+## ratio keeps the feet from sliding, its outfits, each a shirt, hair and
+## skin colour, the first being the one its materials are named after, and
+## the CTO's, which no agent's outfit is.
 const WALK_UNITS_KEY := "walk_units_per_cycle"
 const WALK_CYCLE_KEY := "walk_cycle_s"
 const OUTFITS_KEY := "outfits"
+const CTO_OUTFIT_KEY := "cto_outfit"
 const HEAD_BONE := "head"
 ## Blender names the far body after the near one, with this added.
 const FAR_BODY_SUFFIX := "_far"
@@ -152,19 +154,30 @@ static func facing_of(step: Vector2i) -> float:
 ## on screen need: the light falls on them exactly as on the figure's own
 ## materials.
 static func outfits_of(model: Node3D) -> Array[Dictionary]:
+	var outfits: Array = extras_of(model).get(OUTFITS_KEY, [])
+	var dressed: Array[Dictionary] = []
+	for outfit: Array in (outfits if not outfits.is_empty() else [[]]):
+		dressed.append(_dressed(model, outfit))
+	return dressed
+
+
+## The CTO's outfit, as `outfits_of` builds one, or empty when the figure names none.
+static func cto_outfit_of(model: Node3D) -> Dictionary:
+	var outfit: Array = extras_of(model).get(CTO_OUTFIT_KEY, [])
+	return _dressed(model, outfit) if not outfit.is_empty() else {}
+
+
+static func _dressed(model: Node3D, outfit: Array) -> Dictionary:
 	var bodies := bodies_of(model)
 	var outfits: Array = extras_of(model).get(OUTFITS_KEY, [])
 	var worn: Array = outfits[0] if not outfits.is_empty() else []
-	var dressed: Array[Dictionary] = []
-	for outfit: Array in (outfits if not outfits.is_empty() else [[]]):
-		var colors := {}
-		for part in outfit.size():
-			colors[worn[part]] = Color(outfit[part])
-		var meshes: Dictionary[Detail, ArrayMesh] = {}
-		for body_detail: Detail in bodies:
-			meshes[body_detail] = _merged(bodies[body_detail].mesh as ArrayMesh, colors)
-		dressed.append(meshes)
-	return dressed
+	var colors := {}
+	for part in outfit.size():
+		colors[worn[part]] = Color(outfit[part])
+	var meshes: Dictionary[Detail, ArrayMesh] = {}
+	for body_detail: Detail in bodies:
+		meshes[body_detail] = _merged(bodies[body_detail].mesh as ArrayMesh, colors)
+	return meshes
 
 
 ## `mesh`'s surfaces as one, each surface's colour, or its material's name's
