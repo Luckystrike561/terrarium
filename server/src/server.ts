@@ -11,6 +11,9 @@ import {
   SERVER_JSON_DIR,
   SERVER_JSON_NAME,
   SERVER_REGISTRY_PROTOCOL_VERSION,
+  SERVER_TOKEN_ENV,
+  SERVER_TOKEN_MIN_LENGTH,
+  SERVER_TOKEN_PATTERN,
   SERVERS_DIR,
 } from './constants.js';
 import type { GodotScene } from './godotLaunchPage.js';
@@ -23,6 +26,19 @@ export type { ServerConfig } from './serverConfig.js';
 
 /** Callback invoked when a hook event is received from a provider's hook script. */
 type HookEventCallback = (providerId: string, event: Record<string, unknown>) => void;
+
+/** The pinned token when SERVER_TOKEN_ENV is set, so the printed URL survives a restart, else a fresh one per start.
+ *  The error never quotes the value: the token is printed only in the startup URL line. */
+function resolveServerToken(pinned: string | undefined): string {
+  if (pinned === undefined) return crypto.randomUUID();
+  if (pinned.length < SERVER_TOKEN_MIN_LENGTH || !SERVER_TOKEN_PATTERN.test(pinned)) {
+    throw new Error(
+      `${SERVER_TOKEN_ENV} is set but is not a usable token: it needs at least ${SERVER_TOKEN_MIN_LENGTH} characters, ` +
+        `each a letter, a digit, '-', '_', '.' or '~'. Unset it to get a random token on every start.`,
+    );
+  }
+  return pinned;
+}
 
 /**
  * Terrarium server: receives hook events, broadcasts state via WebSocket,
@@ -68,6 +84,8 @@ export class TerrariumServer {
     assetCache?: AssetCache;
     onSetHooksEnabled?: SetHooksEnabledSideEffect;
   }): Promise<ServerConfig> {
+    const token = resolveServerToken(process.env[SERVER_TOKEN_ENV]);
+
     // Port-aware reuse: only reuse an existing registry entry when the caller
     // passed an explicit port that matches it. With no explicit port (the
     // ephemeral default), always start fresh. Prune dead entries first so a
@@ -84,7 +102,6 @@ export class TerrariumServer {
     }
 
     // Start our own server
-    const token = crypto.randomUUID();
     const store = options?.store;
 
     const { app, port } = await createHttpServer({

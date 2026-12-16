@@ -133,6 +133,8 @@ TERRARIUM_GODOT_SCENE=office3d node dist/cli.js --provider herdr,omp
 
 Anyone who can reach the server can watch the office. Changing hook installation and adding, editing or removing connections is allowed only for a browser that opened the URL with its `?token=`. Treat that URL as a secret: it works from anywhere the server is reachable, and it lands in browser history and the server's request log.
 
+The server mints a new random token on every start, so a restart or a redeploy breaks a bookmarked URL, and **Connections** then sticks on "Loading connections". Set `TERRARIUM_TOKEN` to pin it: the printed URL stays the same across restarts. It takes at least 32 characters, each a letter, a digit, `-`, `_`, `.` or `~` (`openssl rand -hex 32` makes one). Any other value, empty included, is refused at startup, with a message that names the variable but never the value. In Kubernetes, feed it from a Secret (`env[].valueFrom.secretKeyRef`), and in Docker with `-e TERRARIUM_TOKEN`. Unset, the server behaves as before.
+
 ## Connections
 
 With the herdr module, **Connections** lists every connection the office knows, with its live state, the default first, and lets you add, edit, turn off or remove one. In the Pixi client it is on the bottom plank. In the Godot client, 2D or 3D, a **Connections** button sits at the bottom left of a page opened with the `?token=` URL, and **Alt+Shift+C** opens and closes the same menu over the office. **Escape** closes it and hands the keyboard back to the office. A character from any connection but the default session carries its label (`api @Build box`).

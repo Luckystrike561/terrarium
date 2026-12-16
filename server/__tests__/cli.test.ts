@@ -50,9 +50,13 @@ async function stopChild(child: ReturnType<typeof spawn>): Promise<void> {
 }
 
 /** Run the real bundled CLI as a subprocess, returns exit code + output. */
-function runCli(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function runCli(
+  args: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn('node', [CLI_BUNDLE, ...args], {
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 5000,
     });
@@ -237,6 +241,7 @@ describe('dist/cli.js entry-point guard', () => {
     body: (ctx: { output: () => string; port: number }) => Promise<void>,
     host = '127.0.0.1',
     extraArgs: string[] = [],
+    extraEnv: NodeJS.ProcessEnv = {},
   ): Promise<void> {
     const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-cli-workspace-'));
     const port = await getFreePort();
@@ -245,7 +250,7 @@ describe('dist/cli.js entry-point guard', () => {
       [CLI_BUNDLE, '--port', port.toString(), '--host', host, ...extraArgs],
       {
         cwd: workspaceDir,
-        env: { ...process.env, HOME: tmpHome, USERPROFILE: tmpHome },
+        env: { ...process.env, HOME: tmpHome, USERPROFILE: tmpHome, ...extraEnv },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
@@ -310,6 +315,67 @@ describe('dist/cli.js entry-point guard', () => {
       expect(response.status).toBe(200);
       expect(await response.text()).toContain('<div id="root">');
     });
+  });
+
+  // A pod restart must not cost the operator the URL they bookmarked, and the
+  // token reaches the log only in the one URL line.
+  itBuilt('prints and serves the TERRARIUM_TOKEN token, logging it only once', async () => {
+    const pinnedToken = 'pinned-token_0123456789.abcdefghijklmnop~';
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-cli-pinned-'));
+    await runCliServer(
+      tmpHome,
+      async ({ output }) => {
+        await waitForCondition(() => URL_LINE.test(output()));
+
+        expect(printedUrl(output()).searchParams.get('token')).toBe(pinnedToken);
+        expect(mintedToken(tmpHome)).toBe(pinnedToken);
+        expect(output().split(pinnedToken)).toHaveLength(2);
+      },
+      '127.0.0.1',
+      [],
+      { TERRARIUM_TOKEN: pinnedToken },
+    );
+  });
+
+  itBuilt('prints a different random token on each start without TERRARIUM_TOKEN', async () => {
+    const tokens: Array<string | null> = [];
+    for (const run of ['first', 'second']) {
+      const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), `pxl-cli-random-${run}-`));
+      await runCliServer(
+        tmpHome,
+        async ({ output }) => {
+          await waitForCondition(() => URL_LINE.test(output()));
+          tokens.push(printedUrl(output()).searchParams.get('token'));
+        },
+        '127.0.0.1',
+        [],
+        { TERRARIUM_TOKEN: undefined },
+      );
+    }
+
+    expect(tokens[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(tokens[1]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(tokens[1]).not.toBe(tokens[0]);
+  });
+
+  itBuilt('refuses to start on an invalid TERRARIUM_TOKEN, naming the variable', async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-cli-badtoken-'));
+    const invalidToken = 'too-short';
+    try {
+      const { code, stdout, stderr } = await runCli([], {
+        ...process.env,
+        HOME: tmpHome,
+        USERPROFILE: tmpHome,
+        TERRARIUM_TOKEN: invalidToken,
+      });
+
+      expect(code).toBe(1);
+      expect(stderr).toContain('TERRARIUM_TOKEN is set but is not a usable token');
+      expect(stdout + stderr).not.toContain(invalidToken);
+      expect(stdout).not.toContain('Terrarium server running at');
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
   });
 
   // `--host 0.0.0.0` is a BIND target, not an address to browse to: printing

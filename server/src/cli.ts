@@ -32,6 +32,8 @@ import {
   MIN_PORT,
   OFFICE_CLIENTS,
   ROOT_CLIENT_ENV,
+  SERVER_TOKEN_ENV,
+  SERVER_TOKEN_MIN_LENGTH,
 } from './constants.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
 import type { GodotScene } from './godotLaunchPage.js';
@@ -132,7 +134,9 @@ Options:
 Environment:
   ${ROOT_CLIENT_ENV}      Client the root route serves: ${OFFICE_CLIENTS.join(' or ')} (default: ${DEFAULT_ROOT_CLIENT}).
                         Each client stays on its own route: /pixi/, and /godot/ once exported
-  ${GODOT_SCENE_ENV} Scene the Godot export launches into: ${GODOT_SCENES.join(' or ')} (default: ${DEFAULT_GODOT_SCENE})`);
+  ${GODOT_SCENE_ENV} Scene the Godot export launches into: ${GODOT_SCENES.join(' or ')} (default: ${DEFAULT_GODOT_SCENE})
+  ${SERVER_TOKEN_ENV}       Token the printed URL carries, at least ${SERVER_TOKEN_MIN_LENGTH} URL-safe characters, so the URL
+                        survives a restart (default: a random token on every start)`);
       process.exit(0);
     }
   }
