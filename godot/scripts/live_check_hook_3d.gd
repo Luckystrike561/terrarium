@@ -6,9 +6,9 @@ extends RefCounted
 ## holds, every agent's character (seat, standing spot, tile, posture, body,
 ## clip, the tiles it walked, where its feet and the top of its head land in
 ## the frame), the characters on their way out, the triangles drawn, every
-## workstation PC's state, and every overlay drawn (bubbles, badges, the
-## label, the jars), geometry in frame px. Read on request, it costs the
-## office nothing while no one asks.
+## workstation PC's state, and every overlay drawn (work icons, the label,
+## the jars), geometry in frame px, with the work icons' colours. Read on
+## request, it costs the office nothing while no one asks.
 
 const REQUEST_HOOK := "__terrariumOffice3dLive"
 const STATE_HOOK := "__terrariumOffice3dLiveState"
@@ -44,6 +44,7 @@ func _publish(_args: Array) -> void:
 		"label": _label(),
 		"jars": _jars(),
 		"hasArt": _overlays.has_art(),
+		"iconPalette": _icon_palette(),
 	}
 	JavaScriptBridge.eval("window.%s = %s" % [STATE_HOOK, JSON.stringify(state, "", false, true)])
 
@@ -75,16 +76,27 @@ func _characters() -> Array:
 			"head": _point(_camera.frame_point(character.head_top())),
 			"active": agent.is_active if agent != null else null,
 			"wait": AgentRoster.Wait.keys()[agent.wait] if agent != null else null,
-			"bubble": _overlay(OfficeOverlays.bubble_of(agent) if agent != null else "", _overlays.bubble_rects.get(id)),
-			"badge": _overlay(OfficeOverlays.badge_of(agent) if agent != null else "", _overlays.badge_rects.get(id)),
+			"icon": _icon(agent, _overlays.icon_rects.get(id)),
 		})
 	return characters
 
 
-func _overlay(sprite_name: String, rect: Variant) -> Variant:
-	if sprite_name.is_empty() or rect == null:
+func _icon(agent: AgentRoster.Agent, rect: Variant) -> Variant:
+	if agent == null or rect == null:
 		return null
-	return {"sprite": sprite_name, "rect": _rect(rect)}
+	var state := WorkIcon3D.state_of(agent, _live.roster.reading_tools)
+	return {"state": WorkIcon3D.State.keys()[state], "rect": _rect(rect)}
+
+
+static func _icon_palette() -> Dictionary:
+	var fills := {}
+	for state: WorkIcon3D.State in WorkIcon3D.FILLS:
+		fills[WorkIcon3D.State.keys()[state]] = _channels(WorkIcon3D.FILLS[state])
+	return {"ink": _channels(WorkIcon3D.INK), "fills": fills}
+
+
+static func _channels(color: Color) -> Array:
+	return [color.r8, color.g8, color.b8]
 
 
 func _screens() -> Dictionary:
