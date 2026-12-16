@@ -1,22 +1,29 @@
 class_name OfficeLive3D
 extends Node
 
-## The 3D office's live state: every agent the runtime reports, of every
-## floor, drawn as a character of the room. The room is the whole office,
-## not one floor of the building the current client stacks: the server often
-## runs where no agent does (a container reaching every agent over SSH), so
-## its own floor alone would leave the room empty. An agent that joins is given
-## a seat by AgentSeating3D, or a standing spot by the door once every seat
-## is taken. Its character comes in at the door, walks to the tile its seat
-## is approached from, sits down and plays what its agent does; one that
-## leaves stands up, walks back to the door and fades out. The agents of the
-## first snapshot were in the office before it was drawn, so they appear on
-## their seats. An agent at work on a lounge seat or a standing spot moves
-## to a workstation as soon as one is free, else takes the workstation of an
-## agent that is done or waits for input, which moves to the seat or spot it
-## leaves: desks belong to whoever is working them, as the current client
-## hands them out. One standing takes any seat that frees: no agent types
-## anywhere but at a keyboard.
+## The 3D office's live state: the CTO, and every agent the runtime reports,
+## of every floor, drawn as a character of the office's rooms. The rooms are
+## the whole office, not one floor of the building the current client
+## stacks: the server often runs where no agent does (a container reaching
+## every agent over SSH), so its own floor alone would leave them empty.
+##
+## The CTO is no agent: it sits at its desk in the CTO's office from the
+## first frame on, typing, its PC on, whoever the roster holds. It never
+## walks, never takes a seat an agent may have and is never in the roster.
+##
+## AgentSeating3D says where each agent belongs by what it needs: at a
+## workstation while it works, in the CTO's office while it holds a
+## permission request, in the break room while it is done or waits for
+## input. Whenever what it needs changes, its character goes there at once:
+## it stands up if seated and walks, and between two rooms it walks out at
+## one room's door, fades, and comes in at the other's. Before the roster
+## outgrows the workstations of the open rooms, OfficeRooms3D opens an extra
+## room for it, and closes the last one once the roster fits without it and
+## no one is in it. An agent that joins comes in at the door of the room its
+## place is in, walks there and sits down or stands; one that leaves walks
+## back out at the door of the room it is in and fades out. The agents of
+## the first snapshot were in the office before it was drawn, so they appear
+## where they belong.
 ##
 ## | What the agent does               | At a workstation | On a lounge seat | Standing   |
 ## | --------------------------------- | ---------------- | ---------------- | ---------- |
@@ -29,8 +36,8 @@ extends Node
 ## at it at work, as the current client turns on what an agent at work faces.
 
 ## The first snapshot was drawn: how many agents it held, and how many
-## characters the office drew for them, fewer only when every seat and
-## standing spot is taken.
+## characters the office drew for them, fewer only when every place an
+## agent may be given is taken.
 signal first_snapshot_drawn(agents: int, characters: int)
 
 const TYPE := "type"
@@ -53,6 +60,8 @@ var roster := AgentRoster.new()
 var placements: Dictionary[int, Placement] = {}
 ## Characters of agents gone, on their way out.
 var leaving: Array[Character3D] = []
+## The CTO at its desk, or null when the main room has no CTO's office.
+var cto: Character3D
 ## From this zoom on characters are drawn with the near body.
 var near_zoom := NEAR_ZOOM
 ## Which body every character is drawn with.
@@ -63,9 +72,10 @@ var detail := Character3D.Detail.NEAR:
 			placement.character.detail = value
 		for character in leaving:
 			character.detail = value
+		if cto != null:
+			cto.detail = value
 
-var _room: OfficeRoom3D
-var _walkways: OfficeWalkways3D
+var _rooms: OfficeRooms3D
 var _seating: AgentSeating3D
 var _template: Node3D
 var _outfits: Array[Dictionary] = []
@@ -78,30 +88,35 @@ var _screens: Dictionary[String, String] = {}
 var _has_logged_full_office := false
 
 
-## Where an agent's character sits or stands, and the character.
+## Where an agent's character belongs and the character.
 class Placement:
 	var agent_id: int
-	## The seat it sits on or walks to, or null when it stands on `spot`.
-	var seat: OfficeRoom3D.Seat
-	var spot: Vector2i
+	## Where it sits or stands, or is on its way to.
+	var place: AgentSeating3D.Place
 	var character: Character3D
 	## Bumped whenever it sets off somewhere: a step of an older journey is not taken.
 	var journey := 0
-	## Whether it is on its way to its seat or spot, sitting down or standing up.
+	## Whether it is on its way to its place, sitting down or standing up.
 	var is_moving := false
+	## The seat its character sits on, or is sitting down on, null while it stands.
+	var sat_on: OfficeRoom3D.Seat
+	## The workstation it last worked at, which it goes back to when that is free.
+	var last_desk_id := ""
+	## Whether it is walking out of one room to come in at another: it goes
+	## on to wherever its place is once it has faded out.
+	var is_changing_rooms := false
 
 
-func _init(room: OfficeRoom3D, walkways: OfficeWalkways3D, seating: AgentSeating3D, template: Node3D) -> void:
+func _init(rooms: OfficeRooms3D, seating: AgentSeating3D, template: Node3D) -> void:
 	name = "Live"
-	_room = room
-	_walkways = walkways
+	_rooms = rooms
 	_seating = seating
 	_template = template
 	_outfits = Character3D.outfits_of(template)
 
 
 ## Draws every character with the body the camera's zoom needs.
-func show_zoom(zoom: int, _origin_px: Vector2i) -> void:
+func show_zoom(zoom: float, _origin_px: Vector2i) -> void:
 	detail = Character3D.Detail.NEAR if zoom >= near_zoom else Character3D.Detail.FAR
 
 
@@ -136,15 +151,17 @@ func _sync() -> void:
 	for id: int in placements.keys():
 		if not roster.agents.has(id):
 			_send_out(placements[id])
+	_open_rooms_for(roster.agents.size())
+	var taken := _taken()
 	for agent in roster.agents.values():
 		if not placements.has(agent.id):
-			_bring_in(agent)
+			_bring_in(agent, taken)
 	var is_first_snapshot := roster.snapshots > 0 and not _has_drawn_snapshot
 	if is_first_snapshot:
 		_has_drawn_snapshot = true
-	var taken := _taken_seat_ids()
-	for placement in _at_work_first():
-		_move_up(placement, taken)
+	for placement in _by_need():
+		_replace(placement, taken)
+	_close_unused_rooms()
 	for placement in placements.values():
 		_show_activity(placement)
 	_show_screens()
@@ -152,29 +169,74 @@ func _sync() -> void:
 		first_snapshot_drawn.emit(roster.agents.size(), placements.size())
 
 
-func _bring_in(agent: AgentRoster.Agent) -> void:
+## Seats the CTO at its desk, typing, its PC on. The office seats it once
+## its first frame is drawn, so compiling the figure's materials never holds
+## that frame up, and before any agent comes in.
+func seat_cto() -> void:
+	if cto != null:
+		return
+	var seat := _rooms.main().seat_of(_rooms.main_walkways().cto_seat_id)
+	if seat == null:
+		return
+	cto = Character3D.new(_template.duplicate() as Node3D, seat.tile)
+	var outfit := Character3D.cto_outfit_of(_template)
+	if not outfit.is_empty():
+		cto.dress(outfit)
+	cto.name = "CTO"
+	cto.detail = detail
+	add_child(cto)
+	cto.seat_at(seat.transform, TYPE)
+	if not seat.keyboard.is_empty():
+		_rooms.show_state(seat.keyboard, PC_ON)
+
+
+## Opens extra rooms until the open rooms have a workstation for each of `agents`.
+func _open_rooms_for(agents: int) -> void:
+	while _seating.desks() < agents and _rooms.can_open_room():
+		if not _rooms.open_room():
+			return
+
+
+## Closes the last extra room while the roster fits the rooms before it and no one is in it.
+func _close_unused_rooms() -> void:
+	while _rooms.rooms.size() > 1:
+		var last := _rooms.rooms.size() - 1
+		if _seating.desks() - _seating.desks_in(last) < roster.agents.size() or _is_in_use(last):
+			return
+		_rooms.close_last_room()
+
+
+func _is_in_use(room_index: int) -> bool:
+	for placement in placements.values():
+		if placement.place.room == room_index or _rooms.index_at(placement.character.tile) == room_index:
+			return true
+	return leaving.any(func(character: Character3D) -> bool: return _rooms.index_at(character.tile) == room_index)
+
+
+func _bring_in(agent: AgentRoster.Agent, taken: AgentSeating3D.Taken) -> void:
 	var placement := Placement.new()
 	placement.agent_id = agent.id
-	placement.seat = _seating.pick_seat(agent.seat_id, _areas_of(agent), _taken_seat_ids())
-	if placement.seat == null:
-		var spot: Variant = _seating.pick_spot(_taken_spots())
-		if spot == null:
-			if not _has_logged_full_office:
-				print("[Godot] every seat and standing spot is taken: agent %d is not drawn" % agent.id)
-				_has_logged_full_office = true
-			return
-		placement.spot = spot
-	placement.character = _spawn(agent)
+	var place := _seating.pick(AgentSeating3D.need_of(agent), _preferred(agent, placement), _areas_of(agent), taken)
+	if place == null:
+		place = _seating.pick_lobby_spot(taken)
+	if place == null:
+		if not _has_logged_full_office:
+			print("[Godot] every place an agent may be given is taken: agent %d is not drawn" % agent.id)
+			_has_logged_full_office = true
+		return
+	taken.hold(place)
+	placement.place = place
+	placement.character = _spawn(agent, _rooms.walkways[place.room].entry)
 	placements[agent.id] = placement
 	if _has_drawn_snapshot:
-		_walk_in(placement)
+		_come_in(placement)
 	else:
 		_appear(placement)
 
 
-func _spawn(agent: AgentRoster.Agent) -> Character3D:
+func _spawn(agent: AgentRoster.Agent, start: Vector2i) -> Character3D:
 	var phase_sec := fmod(_spawned * PHASE_STEP, 1.0) * PHASE_CYCLE_SEC
-	var character := Character3D.new(_template.duplicate() as Node3D, _walkways.entry, phase_sec)
+	var character := Character3D.new(_template.duplicate() as Node3D, start, phase_sec)
 	if not _outfits.is_empty():
 		character.dress(_outfits[(agent.palette if agent.palette >= 0 else _spawned) % _outfits.size()])
 	_spawned += 1
@@ -183,33 +245,114 @@ func _spawn(agent: AgentRoster.Agent) -> Character3D:
 	return character
 
 
-## Puts an agent of the first snapshot where it already was.
+## Puts an agent of the first snapshot where it belongs at once.
 func _appear(placement: Placement) -> void:
 	var agent: AgentRoster.Agent = roster.agents[placement.agent_id]
-	if placement.seat != null:
-		placement.character.seat_at(placement.seat.transform, _seated_clip(agent, placement.seat))
+	var seat := placement.place.seat
+	if seat != null:
+		placement.character.seat_at(seat.transform, _seated_clip(agent, seat))
+		placement.character.tile = seat.approach
+		placement.sat_on = seat
 		return
-	placement.character.position = Character3D.tile_centre(placement.spot)
-	placement.character.tile = placement.spot
-	placement.character.face(_into_room())
+	placement.character.position = Character3D.tile_centre(placement.place.spot)
+	placement.character.tile = placement.place.spot
+	placement.character.face(_into_room(placement.place.room))
 
 
-## Brings the character in at the door, faded in, and walks it to its seat or spot.
-func _walk_in(placement: Placement) -> void:
+## Brings the character in at the door of the room its place is in, faded
+## in, and walks it to its place.
+func _come_in(placement: Placement) -> void:
+	var walkways := _rooms.walkways[placement.place.room]
 	var character := placement.character
-	character.position = _walkways.threshold.origin
-	character.tile = _walkways.wall
-	character.face(_into_room())
+	character.position = walkways.threshold.origin
+	character.tile = walkways.wall
+	character.face(_into_room(placement.place.room))
 	character.fade_in()
-	var route: Array[Vector2i] = [_walkways.entry]
-	route.append_array(_walkways.route(_walkways.entry, _destination(placement)))
-	_set_off(placement, route)
-
-
-## Walks `placement`'s character along `route` and settles it at its seat or spot.
-func _set_off(placement: Placement, route: Array[Vector2i]) -> void:
+	var route: Array[Vector2i] = [walkways.entry]
+	route.append_array(walkways.route(walkways.entry, placement.place.destination()))
 	placement.journey += 1
 	placement.is_moving = true
+	_walk(placement, route)
+
+
+## Moves the agent somewhere `need` fits when where it is does not, or onto
+## a seat that freed when it stands where it fits, keeping `taken` up to date.
+func _replace(placement: Placement, taken: AgentSeating3D.Taken) -> void:
+	var agent: AgentRoster.Agent = roster.agents[placement.agent_id]
+	var need := AgentSeating3D.need_of(agent)
+	var current := placement.place
+	var preferred := _preferred(agent, placement)
+	var areas := _areas_of(agent)
+	if _seating.fits(current, need):
+		if need == AgentSeating3D.Need.WORK:
+			placement.last_desk_id = current.seat.id
+		if current.seat == null:
+			var seat := _seating.pick_seat(need, preferred, areas, taken)
+			if seat != null:
+				_move(placement, seat, taken)
+		return
+	taken.release(current)
+	var next := _seating.pick(need, preferred, areas, taken)
+	if next == null and not _seating.is_lobby_spot(current):
+		next = _seating.pick_lobby_spot(taken)
+	if next == null:
+		taken.hold(current)
+		return
+	_move(placement, next, taken)
+
+
+## Sends the agent's character to `next`, which `taken` then holds.
+func _move(placement: Placement, next: AgentSeating3D.Place, taken: AgentSeating3D.Taken) -> void:
+	taken.release(placement.place)
+	taken.hold(next)
+	placement.place = next
+	placement.journey += 1
+	placement.is_moving = true
+	if not placement.is_changing_rooms:
+		_head_on(placement, placement.journey)
+
+
+## Takes the character a step closer to its place: it waits for a sit or a
+## stand under way to end, stands up if seated, and walks there, or to the
+## door of the room it is in when its place is in another.
+func _head_on(placement: Placement, journey: int) -> void:
+	if placement.journey != journey or placements.get(placement.agent_id) != placement:
+		return
+	var character := placement.character
+	var again := func() -> void: _head_on(placement, journey)
+	match character.posture:
+		Character3D.Posture.SITTING_DOWN:
+			character.seated.connect(again, CONNECT_ONE_SHOT)
+			return
+		Character3D.Posture.STANDING_UP:
+			character.stood.connect(again, CONNECT_ONE_SHOT)
+			return
+		Character3D.Posture.SEATED:
+			if placement.place.seat == placement.sat_on:
+				_settle(placement)
+				return
+			character.stood.connect(again, CONNECT_ONE_SHOT)
+			character.stand_up(placement.sat_on.approach)
+			placement.sat_on = null
+			return
+	var from := character.step_under_way()
+	var room := _rooms.index_at(from)
+	var route: Array[Vector2i] = []
+	if character.is_walking():
+		route.append(from)
+	var walkways := _rooms.walkways[room]
+	if room == placement.place.room:
+		route.append_array(walkways.route(from, placement.place.destination()))
+		_walk(placement, route)
+		return
+	placement.is_changing_rooms = true
+	route.append_array(walkways.route(from, walkways.entry))
+	character.arrived.connect(func() -> void: _leave_room(placement), CONNECT_ONE_SHOT)
+	character.walk(route)
+
+
+## Walks `placement`'s character along `route` and settles it at its place.
+func _walk(placement: Placement, route: Array[Vector2i]) -> void:
 	var journey := placement.journey
 	placement.character.arrived.connect(func() -> void: _arrive(placement, journey), CONNECT_ONE_SHOT)
 	placement.character.walk(route)
@@ -218,122 +361,72 @@ func _set_off(placement: Placement, route: Array[Vector2i]) -> void:
 func _arrive(placement: Placement, journey: int) -> void:
 	if placement.journey != journey or placements.get(placement.agent_id) != placement:
 		return
-	if placement.seat == null:
-		placement.is_moving = false
-		placement.character.face(_into_room())
-		_is_dirty = true
+	var seat := placement.place.seat
+	if seat == null:
+		placement.character.face(_into_room(placement.place.room))
+		_settle(placement)
 		return
 	# A message this frame can take the agent out of the roster before the
 	# next sync sends its character out: it does not sit down then.
 	var agent: AgentRoster.Agent = roster.agents.get(placement.agent_id)
 	if agent == null:
 		return
+	placement.sat_on = seat
 	placement.character.seated.connect(func() -> void: _sit(placement, journey), CONNECT_ONE_SHOT)
-	placement.character.sit_down(placement.seat.transform, _seated_clip(agent, placement.seat))
+	placement.character.sit_down(seat.transform, _seated_clip(agent, seat))
 
 
 func _sit(placement: Placement, journey: int) -> void:
 	if placement.journey == journey:
-		placement.is_moving = false
-		_is_dirty = true
+		_settle(placement)
 
 
-## Moves an agent at work off a lounge seat or a standing spot onto a free
-## workstation, else onto the workstation of an agent not active, and a
-## standing agent onto any seat that frees, keeping `taken` up to date.
-func _move_up(placement: Placement, taken: Dictionary) -> void:
-	if placement.is_moving or (placement.seat != null and placement.seat.is_workstation()):
+func _settle(placement: Placement) -> void:
+	placement.is_moving = false
+	_is_dirty = true
+
+
+## Fades the character out at the door it walked to, then brings it in at
+## the door of the room its place is in now, unless its agent left meanwhile.
+func _leave_room(placement: Placement) -> void:
+	var character := placement.character
+	character.face(_into_room(_rooms.index_at(character.tile)) + PI)
+	character.faded.connect(func() -> void: _enter_room(placement), CONNECT_ONE_SHOT)
+	character.fade_out()
+
+
+func _enter_room(placement: Placement) -> void:
+	placement.is_changing_rooms = false
+	if placements.get(placement.agent_id) != placement:
+		leaving.erase(placement.character)
+		placement.character.queue_free()
 		return
-	var agent: AgentRoster.Agent = roster.agents[placement.agent_id]
-	var seat: OfficeRoom3D.Seat = null
-	if placement.seat == null:
-		seat = _seating.pick_seat(agent.seat_id, _areas_of(agent), taken)
-	elif _is_at_work(agent):
-		seat = _seating.pick_workstation(_areas_of(agent), taken)
-	if _is_at_work(agent) and (seat == null or not seat.is_workstation()):
-		var idle := _idle_at_workstation()
-		if idle != null:
-			_take_workstation(placement, idle, seat, taken)
-			return
-	if seat == null:
-		return
-	var from := _destination(placement)
-	var was_seated := placement.seat != null
-	if was_seated:
-		taken.erase(placement.seat.id)
-	taken[seat.id] = true
-	placement.seat = seat
-	_relocate(placement, from, was_seated)
+	_come_in(placement)
 
 
-## Hands the workstation of `idle` to `placement`, whose agent is at work.
-## `idle` moves to `free_seat` when there is one, else to the seat or spot
-## `placement` leaves.
-func _take_workstation(placement: Placement, idle: Placement, free_seat: OfficeRoom3D.Seat, taken: Dictionary) -> void:
-	var workstation := idle.seat
-	var from := _destination(placement)
-	var was_seated := placement.seat != null
-	if free_seat != null:
-		taken[free_seat.id] = true
-		idle.seat = free_seat
-	else:
-		idle.seat = placement.seat
-		idle.spot = placement.spot
-	placement.seat = workstation
-	_relocate(idle, workstation.approach, true)
-	_relocate(placement, from, was_seated)
-
-
-## Walks `placement`'s character from `from`, standing up there first when
-## it sat, to its seat or spot.
-func _relocate(placement: Placement, from: Vector2i, was_seated: bool) -> void:
-	var route := _walkways.route(from, _destination(placement))
-	if not was_seated:
-		_set_off(placement, route)
-		return
-	placement.journey += 1
-	placement.is_moving = true
-	var journey := placement.journey
-	var walk_over := func() -> void:
-		if placement.journey == journey:
-			_set_off(placement, route)
-	placement.character.stood.connect(walk_over, CONNECT_ONE_SHOT)
-	placement.character.stand_up(from)
-
-
-## A placement seated at a workstation whose agent is done or waits for input, or null.
-func _idle_at_workstation() -> Placement:
-	for placement in placements.values():
-		if placement.is_moving or placement.seat == null or not placement.seat.is_workstation():
-			continue
-		if not roster.agents[placement.agent_id].is_active:
-			return placement
-	return null
-
-
-## Every placement, those of agents at work first, so they reach the
-## workstations before an agent that needs none takes one.
-func _at_work_first() -> Array[Placement]:
-	var at_work: Array[Placement] = []
-	var others: Array[Placement] = []
-	for placement in placements.values():
-		if _is_at_work(roster.agents[placement.agent_id]):
-			at_work.append(placement)
-		else:
-			others.append(placement)
-	at_work.append_array(others)
-	return at_work
+## Every placement, those of agents at work first, then those with a
+## permission request, so each reaches its place before an agent that needs
+## it less takes a lobby spot.
+func _by_need() -> Array[Placement]:
+	var ordered: Array[Placement] = []
+	for need in [AgentSeating3D.Need.WORK, AgentSeating3D.Need.PERMISSION, AgentSeating3D.Need.REST]:
+		for placement in placements.values():
+			if AgentSeating3D.need_of(roster.agents[placement.agent_id]) == need:
+				ordered.append(placement)
+	return ordered
 
 
 ## Takes `placement` out of the office: its character stands up if seated,
-## walks to the door and fades out there.
+## walks to the door of the room it is in and fades out there.
 func _send_out(placement: Placement) -> void:
 	placements.erase(placement.agent_id)
 	placement.journey += 1
 	var character := placement.character
 	leaving.append(character)
-	_leave(character, placement.seat.approach if placement.seat != null else character.tile)
 	_is_dirty = true
+	if placement.is_changing_rooms:
+		return
+	_leave(character, placement.sat_on.approach if placement.sat_on != null else character.tile)
 
 
 func _leave(character: Character3D, approach: Vector2i) -> void:
@@ -348,24 +441,27 @@ func _leave(character: Character3D, approach: Vector2i) -> void:
 			character.stand_up(approach)
 		Character3D.Posture.WALKING:
 			var step := character.step_under_way()
+			var walkways := _rooms.walkways[_rooms.index_at(step)]
 			var route: Array[Vector2i] = [step]
-			route.append_array(_walkways.route(step, _walkways.entry))
+			route.append_array(walkways.route(step, walkways.entry))
 			_walk_out(character, route)
 		_:
-			_walk_out(character, _walkways.route(character.tile, _walkways.entry))
+			var walkways := _rooms.walkways[_rooms.index_at(character.tile)]
+			_walk_out(character, walkways.route(character.tile, walkways.entry))
 
 
-## Walks `character` along `route`, which ends in front of the door, and fades it out there.
+## Walks `character` along `route`, which ends in front of a door, and fades it out there.
 func _walk_out(character: Character3D, route: Array[Vector2i]) -> void:
 	character.arrived.connect(func() -> void: _fade_away(character), CONNECT_ONE_SHOT)
 	character.walk(route)
 
 
 func _fade_away(character: Character3D) -> void:
-	character.face(_into_room() + PI)
+	character.face(_into_room(_rooms.index_at(character.tile)) + PI)
 	var gone := func() -> void:
 		leaving.erase(character)
 		character.queue_free()
+		_is_dirty = true
 	character.faded.connect(gone, CONNECT_ONE_SHOT)
 	character.fade_out()
 
@@ -374,8 +470,9 @@ func _show_activity(placement: Placement) -> void:
 	if placement.is_moving:
 		return
 	var agent: AgentRoster.Agent = roster.agents[placement.agent_id]
-	if placement.seat != null:
-		placement.character.play(_seated_clip(agent, placement.seat))
+	var seat := placement.place.seat
+	if seat != null:
+		placement.character.play(_seated_clip(agent, seat))
 	else:
 		placement.character.play(RAISE_HAND if agent.wait == AgentRoster.Wait.PERMISSION_REQUEST else Character3D.IDLE)
 
@@ -384,17 +481,19 @@ func _show_activity(placement: Placement) -> void:
 ## every other one back to the state the layout places it in.
 func _show_screens() -> void:
 	var on: Dictionary[String, bool] = {}
-	for placement in placements.values():
-		var seat: OfficeRoom3D.Seat = placement.seat
+	for placement: Placement in placements.values():
+		var seat := placement.place.seat
 		if seat != null and not seat.keyboard.is_empty() and not placement.is_moving and _is_at_work(roster.agents[placement.agent_id]):
 			on[seat.keyboard] = true
-	for seat in _seating.seats():
+	var shown: Dictionary[String, String] = {}
+	for seat in _seating.agent_seats():
 		if seat.keyboard.is_empty():
 			continue
-		var state := PC_ON if on.has(seat.keyboard) else _room.placed_state(seat.keyboard)
+		var state := PC_ON if on.has(seat.keyboard) else _rooms.placed_state(seat.keyboard)
+		shown[seat.keyboard] = state
 		if _screens.get(seat.keyboard, "") != state:
-			_screens[seat.keyboard] = state
-			_room.show_state(seat.keyboard, state)
+			_rooms.show_state(seat.keyboard, state)
+	_screens = shown
 
 
 ## The seated clip `agent` plays on `seat`: no clip types or reads but at a workstation.
@@ -406,34 +505,26 @@ func _seated_clip(agent: AgentRoster.Agent, seat: OfficeRoom3D.Seat) -> String:
 	return READ if roster.reading_tools.has(agent.tool_name) else TYPE
 
 
-## The yaw that faces into the room from the door.
-func _into_room() -> float:
-	return _walkways.threshold.basis.get_euler().y
+## The yaw that faces into room `room_index` from its door.
+func _into_room(room_index: int) -> float:
+	return _rooms.walkways[room_index].threshold.basis.get_euler().y
 
 
 static func _is_at_work(agent: AgentRoster.Agent) -> bool:
 	return agent.is_active and agent.wait == AgentRoster.Wait.NONE
 
 
-func _destination(placement: Placement) -> Vector2i:
-	return placement.seat.approach if placement.seat != null else placement.spot
+## The seats an agent goes back to first: its saved seat, then the workstation it last worked at.
+static func _preferred(agent: AgentRoster.Agent, placement: Placement) -> PackedStringArray:
+	return PackedStringArray([agent.seat_id, placement.last_desk_id])
 
 
 func _areas_of(agent: AgentRoster.Agent) -> PackedStringArray:
 	return roster.area_mappings.get(agent.folder_name, PackedStringArray())
 
 
-func _taken_seat_ids() -> Dictionary:
-	var taken := {}
+func _taken() -> AgentSeating3D.Taken:
+	var taken := AgentSeating3D.Taken.new()
 	for placement in placements.values():
-		if placement.seat != null:
-			taken[placement.seat.id] = true
-	return taken
-
-
-func _taken_spots() -> Dictionary:
-	var taken := {}
-	for placement in placements.values():
-		if placement.seat == null:
-			taken[placement.spot] = true
+		taken.hold(placement.place)
 	return taken

@@ -11,7 +11,8 @@ extends CanvasLayer
 ## as keeps it whole in the frame, the 2D overlays' rule for the label: none
 ## ever leaves the frame, a character's off it included. Badges and bubbles
 ## are the current client's sprites, scaled by the whole zoom as the 2D office
-## scales them, so at zoom 1 they read at their own size, and the label and
+## scales them (by 1 under zoom 1, where the office is fitted with extra
+## rooms open), so at zoom 1 they read at their own size, and the label and
 ## the jars keep their size in frame px at every zoom.
 
 ## Over the room, which draws in the default layer 0.
@@ -128,13 +129,13 @@ func _draw_bubbles_and_badges() -> void:
 			var bubble := _show_sprite(_bubble_sprites, _bubbles, id, OfficeOverlays.bubble_of(agent))
 			if bubble != null:
 				bubble.modulate.a = OfficeOverlays.bubble_alpha(agent)
-				var size := Vector2i(bubble.texture.get_size()) * _camera.zoom
-				bubble_rects[id] = _place(bubble, Vector2i(roundi(head.x) - size.x / 2, roundi(head.y) - BUBBLE_GAP_PX * _camera.zoom - size.y), size)
+				var size := Vector2i(bubble.texture.get_size()) * _camera.sprite_scale()
+				bubble_rects[id] = _place(bubble, Vector2i(roundi(head.x) - size.x / 2, roundi(head.y) - BUBBLE_GAP_PX * _camera.sprite_scale() - size.y), size)
 			else:
 				bubble_rects.erase(id)
 			var badge := _show_sprite(_badge_sprites, _badges, id, OfficeOverlays.badge_of(agent))
-			var badge_size := Vector2i(badge.texture.get_size()) * _camera.zoom
-			var centre := Vector2i(roundi(head.x) + BADGE_RIGHT_PX * _camera.zoom, roundi(head.y))
+			var badge_size := Vector2i(badge.texture.get_size()) * _camera.sprite_scale()
+			var centre := Vector2i(roundi(head.x) + BADGE_RIGHT_PX * _camera.sprite_scale(), roundi(head.y))
 			badge_rects[id] = _place(badge, centre - badge_size / 2, badge_size)
 	for sprites in [_bubble_sprites, _badge_sprites]:
 		for id: int in sprites.keys():
@@ -151,7 +152,7 @@ func _draw_bubbles_and_badges() -> void:
 func _place(sprite: Sprite2D, top_left: Vector2i, size: Vector2i) -> Rect2i:
 	var placed := Rect2i(_slid_into_frame(top_left, size), size)
 	sprite.position = Vector2(placed.position)
-	sprite.scale = Vector2.ONE * _camera.zoom
+	sprite.scale = Vector2.ONE * _camera.sprite_scale()
 	return placed
 
 
@@ -210,7 +211,7 @@ func _draw_label() -> void:
 	_label.clock_sec = _clock_sec
 	if _label.agent != null:
 		var head := _camera.frame_point(placement.character.head_top())
-		_label.anchor = Vector2i(roundi(head.x), roundi(head.y) - LABEL_GAP_PX * _camera.zoom)
+		_label.anchor = Vector2i(roundi(head.x), roundi(head.y) - LABEL_GAP_PX * _camera.sprite_scale())
 	_label.queue_redraw()
 
 

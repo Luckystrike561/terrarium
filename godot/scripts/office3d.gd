@@ -3,18 +3,21 @@ extends Node3D
 ## The 3D office in direction B, live: the room Blender generated from the
 ## office manifest and the default layout, every furniture item that layout
 ## places at its cell, in its orientation and state, the entrance door on its
-## wall, and every agent the server reports over /ws, of every floor, drawn
-## as a character (OfficeLive3D), with its badge, bubble and label and the
-## quota jars over it (OfficeOverlays3D). Lit by OfficeLight3D. The /ws
-## transport opens once the office is on screen, so the handshake never holds
-## up the first frame. The boot ends when the first snapshot of the agents is
-## drawn: how many agents it held and how many characters were drawn for them
-## are logged, and the page is marked with both.
+## wall, the CTO at its desk, and every agent the server reports over /ws, of
+## every floor, drawn as a character (OfficeLive3D), with its badge, bubble
+## and label and the quota jars over it (OfficeOverlays3D), in the extra
+## rooms OfficeRooms3D opens beside the room too once the roster outgrows its
+## desks, the camera fitting the open rooms again each time one opens or
+## closes. Lit by OfficeLight3D. The /ws transport opens once the office is
+## on screen, so the handshake never holds up the first frame. The boot ends
+## when the first snapshot of the agents is drawn: how many agents it held
+## and how many characters were drawn for them are logged, and the page is
+## marked with both.
 ##
 ## With `--capture=<png>` (a desktop run, hosted in a viewport of the size the
 ## image should be, as style_b/office_view.tscn does) the office holds a
-## roster of its own instead of the server's: an agent on every seat an agent
-## may be given, at work, reading, done or asking for a permission in turn,
+## roster of its own instead of the server's: an agent for every workstation
+## of the room, at work, reading, done or asking for a permission in turn,
 ## so the image shows every pose a seat takes. Every clip is frozen at a fixed
 ## moment and the frame saved, and the run quits.
 
@@ -33,6 +36,7 @@ const BOOT_HOOK := "__terrariumOffice3dBoot"
 const ROOM_MODEL := "res://models/room.glb"
 const FURNITURE_MODEL := "res://models/furniture.glb"
 const CHARACTER_MODEL := "res://models/character.glb"
+const EXTRA_ROOM_MODEL := OfficeRooms3D.EXTRA_ROOM_MODEL
 
 ## Draws every character with its near body at every zoom, the far body
 ## never: how the 3D scene's check measures what the far body saves.
@@ -49,7 +53,7 @@ const CAPTURE_ACTIVITIES: Array[String] = ["type", "type", "read", "done", "type
 ## Milliseconds each model took to read and build, by file.
 var _model_load_ms := {}
 var _capture := ""
-var _room: OfficeRoom3D
+var _rooms: OfficeRooms3D
 var _live: OfficeLive3D
 var _overlays: OfficeOverlays3D
 ## Holds the check's page function for as long as the page lives.
@@ -72,33 +76,37 @@ func _ready() -> void:
 	if library == null:
 		return
 	started = Time.get_ticks_usec()
-	_room = OfficeRoom3D.open(ROOM_MODEL, library)
+	var room := OfficeRoom3D.open(ROOM_MODEL, library)
 	_note_load(ROOM_MODEL, started)
-	if _room == null:
+	if room == null:
 		return
-	add_child(_room)
 	started = Time.get_ticks_usec()
 	var worker := GltfModel.instantiate(CHARACTER_MODEL)
 	_note_load(CHARACTER_MODEL, started)
-	var walkways := OfficeWalkways3D.of(_room)
+	var walkways := OfficeWalkways3D.of(room)
 	if worker == null or walkways == null:
+		room.free()
 		return
+	_rooms = OfficeRooms3D.new(room, walkways, library)
+	add_child(_rooms)
 	var random := RandomNumberGenerator.new()
 	if _capture.is_empty():
 		random.randomize()
 	else:
 		random.seed = CAPTURE_SEED
-	var seating := AgentSeating3D.new(_room, walkways, random)
-	_live = OfficeLive3D.new(_room, walkways, seating, worker)
+	var seating := AgentSeating3D.new(_rooms, random)
+	_live = OfficeLive3D.new(_rooms, seating, worker)
 	if OS.get_cmdline_user_args().has(NO_LOD_ARGUMENT):
-		_live.near_zoom = OfficeCamera3D.ZOOM_MIN
+		_live.near_zoom = 0
 	add_child(_live)
 	_live.first_snapshot_drawn.connect(_end_boot)
 	_camera.view_changed.connect(_live.show_zoom)
-	_camera.fit(SceneStats3D.corners(_room))
-	_overlays = OfficeOverlays3D.new(_live, _camera, _room)
+	_camera.fit(_rooms.corners())
+	_rooms.changed.connect(func() -> void: _camera.fit(_rooms.corners()))
+	_overlays = OfficeOverlays3D.new(_live, _camera, _rooms.main())
 	add_child(_overlays)
 	if not _capture.is_empty():
+		_live.seat_cto()
 		await _capture_office(seating)
 		return
 	_camera.view_changed.connect(_publish_view)
@@ -107,7 +115,13 @@ func _ready() -> void:
 		JavaScriptBridge.eval("performance.mark('%s')" % READY_MARK)
 		_publish_view(_camera.zoom, _camera.origin_px)
 		_publish_scene(library, worker, walkways)
-		_check_hook = LiveCheckHook3D.new(_live, _overlays, _camera, _room)
+		_check_hook = LiveCheckHook3D.new(_live, _overlays, _camera, _rooms)
+	_live.seat_cto()
+	# The extra room is opened only for a roster larger than the room's
+	# workstations, so its model is fetched after the first frame, before the
+	# feed whose first snapshot may need it.
+	if not await GltfModel.fetch(self, [EXTRA_ROOM_MODEL]):
+		return
 	var feed := OfficeFeed.new()
 	feed.name = "Feed"
 	feed.message_received.connect(_live.apply)
@@ -130,7 +144,7 @@ func _end_boot(agents: int, characters: int) -> void:
 	JavaScriptBridge.eval("performance.mark('%s')" % ROSTER_MARK)
 
 
-func _publish_view(zoom: int, origin_px: Vector2i) -> void:
+func _publish_view(zoom: float, origin_px: Vector2i) -> void:
 	if not OS.has_feature("web"):
 		return
 	var view := {"zoom": zoom, "originX": origin_px.x, "originY": origin_px.y}
@@ -138,14 +152,15 @@ func _publish_view(zoom: int, origin_px: Vector2i) -> void:
 
 
 func _publish_scene(library: FurnitureLibrary3D, worker: Node3D, walkways: OfficeWalkways3D) -> void:
+	var room := _rooms.main()
 	var bodies := Character3D.bodies_of(worker)
 	var placements := []
-	for index in _room.placements.size():
-		var placement: Dictionary = _room.placements[index].duplicate()
-		placement["yawDeg"] = rad_to_deg(_room.models[index].basis.get_euler().y)
+	for index in room.placements.size():
+		var placement: Dictionary = room.placements[index].duplicate()
+		placement["yawDeg"] = rad_to_deg(room.models[index].basis.get_euler().y)
 		placements.append(placement)
 	var seats := []
-	for seat in _room.seats:
+	for seat in room.seats:
 		seats.append({
 			"id": seat.id,
 			"col": seat.tile.x,
@@ -158,7 +173,7 @@ func _publish_scene(library: FurnitureLibrary3D, worker: Node3D, walkways: Offic
 			"approach": [seat.approach.x, seat.approach.y] if seat.has_approach else null,
 			"rootHeight": seat.transform.origin.y,
 			"yawDeg": rad_to_deg(seat.transform.basis.get_euler().y),
-			"laptop": _room.props.has(seat.id),
+			"laptop": room.props.has(seat.id),
 		})
 	var standing := []
 	for spot in walkways.standing:
@@ -168,6 +183,8 @@ func _publish_scene(library: FurnitureLibrary3D, worker: Node3D, walkways: Offic
 		"seats": seats,
 		"door": {"wall": [walkways.wall.x, walkways.wall.y], "entry": [walkways.entry.x, walkways.entry.y]},
 		"standing": standing,
+		"zones": room.walkways.get("zones", []),
+		"ctoSeat": walkways.cto_seat_id,
 		"libraryItems": library.item_ids(),
 		"librarySeatHeights": library.seat_heights(),
 		"librarySeatPulls": library.seat_pulls(),
@@ -175,7 +192,7 @@ func _publish_scene(library: FurnitureLibrary3D, worker: Node3D, walkways: Offic
 		"triangles": SceneStats3D.triangles(self),
 		"characterTriangles": SceneStats3D.mesh_triangles(bodies[Character3D.Detail.NEAR].mesh as ArrayMesh),
 		"farCharacterTriangles": SceneStats3D.mesh_triangles(bodies[Character3D.Detail.FAR].mesh as ArrayMesh),
-		"frameBounds": SceneStats3D.frame_bounds(_camera, SceneStats3D.corners(_room)),
+		"frameBounds": SceneStats3D.frame_bounds(_camera, _rooms.corners()),
 		"depthBypasses": SceneStats3D.depth_bypasses(self),
 	}
 	JavaScriptBridge.eval("window.%s = %s" % [SCENE_HOOK, JSON.stringify(scene)])
@@ -200,15 +217,19 @@ func _note_load(path: String, started_usec: int) -> void:
 	_model_load_ms[path.get_file()] = (Time.get_ticks_usec() - started_usec) / 1000.0
 
 
-## Seats an agent of the office's own roster on every seat an agent may be
-## given, waits for them to sit, freezes every clip and saves the frame.
+## Brings in an agent of the office's own roster for every workstation of
+## the room, waits for every one to reach where it belongs, freezes every
+## clip and saves the frame.
 func _capture_office(seating: AgentSeating3D) -> void:
-	for message in _capture_roster(seating.seats().size()):
+	for message in _capture_roster(seating.desks()):
 		_live.apply(message)
 	await get_tree().process_frame
-	await get_tree().process_frame
+	while _live.placements.values().any(func(placement: OfficeLive3D.Placement) -> bool: return placement.is_moving):
+		await get_tree().process_frame
 	for placement in _live.placements.values():
 		placement.character.freeze()
+	if _live.cto != null:
+		_live.cto.freeze()
 	_live.set_process(false)
 	await SceneCapture3D.save(get_viewport(), _capture)
 
