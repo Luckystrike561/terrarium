@@ -13,11 +13,12 @@ RUN npm run package
 
 # The Godot web export, like dist/, is the same on every platform. The pinned editor and the web template it reads
 # are hash-checked by the export script and stay in this stage and its cache mount, never in a layer the runtime
-# copies. Comparing the checksums with the committed ones ships only the export the repository vouches for.
+# copies. Comparing the checksums with the committed ones ships only the export the repository vouches for. Every
+# .mjs is copied, not a list of the ones export.mjs imports today, so a module it starts importing is never left out.
 FROM --platform=$BUILDPLATFORM node:22.23.3-trixie-slim AS godot
 WORKDIR /app
 COPY package.json ./
-COPY scripts/godot/export.mjs scripts/godot/pin.mjs scripts/godot/zip.mjs scripts/godot/
+COPY scripts/godot/*.mjs scripts/godot/
 COPY godot/ godot/
 RUN --mount=type=cache,id=terrarium-godot,target=/app/.cache/godot \
   cp godot/web-export.sha256 /tmp/committed.sha256 \
