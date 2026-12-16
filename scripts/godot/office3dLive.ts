@@ -2,23 +2,26 @@
  * The 3D office's live agents end to end, for `npm run godot:office3d`. The
  * page's /ws runs through the check's proxy, which sends agents and what
  * they do as the server would, and LiveCheckHook3D tells what the office
- * draws for them:
+ * draws for them. Before any agent comes in, the CTO types at its desk in
+ * the CTO's office, its PC on, and it never becomes one of the characters.
+ * Then:
  *
  * - twenty agents, every other one on another machine's floor, join and come
  *   in at the door, walk the free floor without cutting a corner of
  *   furniture to the tile their seat is approached from, and sit down at a
  *   workstation each, typing, each workstation's PC on;
- * - one reads, one asks for a permission, one is done and one waits for
- *   input, and each plays what that is and shows the current client's badge
- *   and bubble for it;
- * - agents join until every seat is taken and two more: the last
- *   workstations, then the lounge seats, where an agent at work sits and
- *   never types, then the standing spots by the door, in order; the agent
- *   that is done and the one that waits for input hand their workstations
- *   to agents at work and rest where those were;
- * - an agent at a workstation leaves: it walks out at the door and fades,
- *   an agent at work moves from a lounge seat to the freed workstation and a
- *   standing one takes the freed lounge seat;
+ * - one reads at its workstation, one asks for a permission and walks to the
+ *   CTO's office, one is done and one waits for input and both walk to the
+ *   break room, and each plays what that is and shows the current client's
+ *   badge and bubble for it;
+ * - agents at work join until they outnumber the main room's workstations
+ *   by three: the office opens an extra room and fits the camera to both,
+ *   under zoom 1, and the three come in at the extra room's own door and
+ *   type at its workstations;
+ * - those three and enough others leave for the roster to fit the main
+ *   room's workstations again: the three walk out at the extra room's door,
+ *   which closes once they are gone, and the camera fits the main room at
+ *   zoom 1 again;
  * - quota meters stand as jars on the coffee machine, a hovered character
  *   shows its label, and wheeled in to the frame's corner, where most
  *   characters are off the frame, no badge, bubble, label or jar leaves it;
@@ -30,7 +33,8 @@
  * the production roster's shape (twenty-four agents, every one done but the
  * last): the handshake carries no asset message ahead of the agents, the
  * page's boot record counts all of them applied and spawned, and once settled
- * the one at work types at a workstation and every other rests.
+ * the one at work types at a workstation and every other rests in the break
+ * room.
  *
  * Every read of the office, in every step, fails the run the moment it draws
  * fewer characters than the roster it received. Frame times are sampled from
@@ -42,21 +46,22 @@ import type { Page } from '@playwright/test';
 
 import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
 import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
-import type { OfficeScene3D } from './office3dExpectations.js';
+import { framingFailures, type OfficeScene3D } from './office3dExpectations.js';
 import {
   type Activity,
   CLIPS,
-  type LiveCharacter3D,
-  type LiveState3D,
-  LOUNGE_POSE,
-  deskFailures,
+  ctoFailures,
   detailFailures,
   expectedClip,
+  type LiveState3D,
   overlayFailures,
+  PC_ON,
+  placeFailures,
   settledFailures,
   trailFailures,
   walkableTiles,
   WORKSTATION_POSE,
+  type Zones,
 } from './office3dLiveExpectations.js';
 import type { Message, TransportProxy } from './transportProxy.js';
 
@@ -67,13 +72,12 @@ export const AGENTS_ON_SCREEN = 20;
 const FIRST_AGENT_ID = 9001;
 /** The floors the seated agents are on in turn, the server's own and a connection's: the one room draws both. */
 const MACHINE_IDS = ['local', 'another-machine'];
-/** Agents past the seat count, who stand. */
-const STANDING_AGENTS = 2;
+/** Agents at work past the main room's workstations, who take the extra room's. */
+const EXTRA_ROOM_AGENTS = 3;
 const READING_TOOL = 'Read';
 const WORKING_TOOL = 'Edit';
-const PC_ON = 'on';
 /** Walking in from the door to the farthest seat at 1.5 m a second, sitting, with room to spare. */
-const SETTLE_TIMEOUT_MS = 90_000;
+export const SETTLE_TIMEOUT_MS = 90_000;
 const CHANGE_TIMEOUT_MS = 5_000;
 const POLL_MS = 100;
 /** How long the frame time is sampled for. */
@@ -81,6 +85,8 @@ export const FRAME_SAMPLE_MS = 5_000;
 /** Wheel gestures are events more than the camera's 150 ms apart. */
 const WHEEL_GESTURE_MS = 250;
 const ZOOM_STEPS = 3;
+/** Frame px the open rooms keep clear of the frame's edges at the fitted view. */
+export const FRAME_MARGIN_PX = 4;
 
 /** The page globals the check reaches, typed here because scripts compile without the DOM library. */
 type PageGlobals = Record<string, unknown>;
@@ -122,11 +128,15 @@ export interface LiveRun {
   scene: OfficeScene3D;
   layout: OfficeLayout;
   manifest: OfficeManifest;
+  /** The main room's CTO's office and break room, as the current client bounds them. */
+  zones: Zones;
   frame: { width: number; height: number };
   /** How many screen px a frame px spans. */
   stretch: number;
   /** Saves the canvas as the office's image. */
   screenshot: () => Promise<void>;
+  /** Saves the canvas as `fileName` beside the office's image. */
+  shoot: (fileName: string) => Promise<void>;
 }
 
 /** The live office as the page draws it, which never holds fewer characters than the roster it received. */
@@ -147,7 +157,7 @@ export async function readLive3D(page: Page): Promise<LiveState3D> {
   return live;
 }
 
-async function waitForLive3D(
+export async function waitForLive3D(
   page: Page,
   accept: (state: LiveState3D) => boolean,
   timeoutMs: number,
@@ -192,10 +202,17 @@ export async function measureFrames(page: Page, durationMs = FRAME_SAMPLE_MS): P
   return { frames: intervals.length, medianMs, p95Ms };
 }
 
-const settled = (count: number) => (state: LiveState3D) =>
+export const settled = (count: number) => (state: LiveState3D) =>
   state.characters.length === count &&
   state.characters.every((c) => !c.moving) &&
   state.leaving === 0;
+
+/** The workstations of the main room an agent at work may be given. */
+export function mainRoomDesks(scene: OfficeScene3D): number {
+  return scene.seats.filter(
+    (seat) => seat.pose === WORKSTATION_POSE && !seat.reserved && seat.approach !== null,
+  ).length;
+}
 
 /** Twenty agents in at the door and seated, typing, and the triangles the office then draws. */
 export async function seatAgents(
@@ -223,13 +240,12 @@ export async function seatAgents(
   const walkable = walkableTiles(run.layout, run.manifest);
   const failures: string[] = [];
   for (const character of state.characters) {
-    failures.push(...trailFailures(character, run.scene, walkable));
+    failures.push(...trailFailures(character, state, run.scene, walkable));
     failures.push(...settledFailures(character, 'typing'));
-    if (character.pose !== WORKSTATION_POSE)
-      failures.push(`agent ${character.id}: given ${character.seat} with a workstation free`);
   }
-  failures.push(...seatUseFailures(state, run.scene));
+  failures.push(...placeFailures(state, run.scene, run.zones));
   failures.push(...screenFailures(state, run.scene));
+  failures.push(...ctoFailures(state, run.scene));
   return { failures: failures.map((f) => `seat: ${f}`), ids, triangles: state.triangles };
 }
 
@@ -255,28 +271,44 @@ export async function changeActivities(run: LiveRun, ids: number[]): Promise<str
     JSON.stringify({ type: 'agentStatus', id: finisher, status: 'waiting' }),
     JSON.stringify({ type: 'agentStatus', id: waiter, status: 'waiting', awaitingInput: true }),
   ]);
-  const expected: Record<number, { activity: Activity; bubble: string | null; badge: string }> = {
-    [reader]: { activity: 'reading', bubble: null, badge: 'status-working' },
-    [asker]: { activity: 'permission', bubble: 'bubble-permission', badge: 'status-permission' },
-    [finisher]: { activity: 'resting', bubble: 'bubble-waiting', badge: 'status-done' },
-    [waiter]: { activity: 'resting', bubble: null, badge: 'status-waiting-input' },
+  // The finisher's turn-end bubble runs down in 2 s, about as long as its walk
+  // to the break room, after which its badge rests: either is right on arrival.
+  const expected: Record<
+    number,
+    { activity: Activity; bubble?: string | null; badges: string[]; zone?: string }
+  > = {
+    [reader]: { activity: 'reading', bubble: null, badges: ['status-working'] },
+    [asker]: {
+      activity: 'permission',
+      bubble: 'bubble-permission',
+      badges: ['status-permission'],
+      zone: 'ctoOffice',
+    },
+    [finisher]: { activity: 'resting', badges: ['status-done', 'status-idle'], zone: 'breakRoom' },
+    [waiter]: {
+      activity: 'resting',
+      bubble: null,
+      badges: ['status-waiting-input'],
+      zone: 'breakRoom',
+    },
   };
   let state: LiveState3D;
   try {
-    // The hook reads each badge from the roster when asked, but a clip changes
-    // only on the office's next sync, a frame later: wait for both.
+    // The badge is read from the roster when asked, but the clip only once the
+    // character has walked to where its agent now belongs: wait for both.
     state = await waitForLive3D(
       run.page,
       (s) =>
+        settled(ids.length)(s) &&
         Object.entries(expected).every(([id, want]) => {
           const character = s.characters.find((c) => c.id === Number(id));
           return (
-            character?.badge?.sprite === want.badge &&
-            character.clip === expectedClip(character, want.activity)
+            want.badges.includes(character?.badge?.sprite ?? '') &&
+            character!.clip === expectedClip(character!, want.activity)
           );
         }),
-      CHANGE_TIMEOUT_MS,
-      'the four activities drawn and played',
+      SETTLE_TIMEOUT_MS,
+      'the four activities drawn and played where they belong',
     );
   } catch (error) {
     return [`activity: ${(error as Error).message}`];
@@ -285,33 +317,35 @@ export async function changeActivities(run: LiveRun, ids: number[]): Promise<str
   for (const [id, want] of Object.entries(expected)) {
     const character = state.characters.find((c) => c.id === Number(id))!;
     failures.push(...settledFailures(character, want.activity));
-    if ((character.bubble?.sprite ?? null) !== want.bubble) {
+    if (want.zone !== undefined && character.zone !== want.zone)
       failures.push(
-        `agent ${id}: bubble ${character.bubble?.sprite ?? 'none'}, ${want.activity} shows ${want.bubble ?? 'none'}`,
+        `agent ${id}: ${want.activity} in zone "${character.zone}", not "${want.zone}"`,
+      );
+    if (want.bubble !== undefined && (character.bubble?.sprite ?? null) !== want.bubble) {
+      failures.push(
+        `agent ${id}: bubble ${character.bubble?.sprite ?? 'none'}, ${want.activity} shows ${want.bubble}`,
       );
     }
   }
+  failures.push(...placeFailures(state, run.scene, run.zones));
   failures.push(...overlayFailures('fitted view', state, run.frame));
   return failures.map((f) => `activity: ${f}`);
 }
 
 /**
- * Agents join until every seat is taken and STANDING_AGENTS more. The agents
- * left done or waiting for input yield their workstations to agents at work
- * and move to the lounge seats or standing spots those leave.
+ * Agents at work join until they outnumber the main room's workstations by
+ * EXTRA_ROOM_AGENTS: an extra room opens, the camera fits both rooms under
+ * zoom 1, and the agents past the main room's workstations come in at the
+ * extra room's door and type at its workstations.
  */
-export async function fillTheOffice(
+export async function growTheOffice(
   run: LiveRun,
   ids: number[],
 ): Promise<{ failures: string[]; ids: number[] }> {
-  const agentSeats = run.scene.seats.filter((seat) => !seat.reserved && seat.approach !== null);
-  const workstations = agentSeats.filter((seat) => seat.pose === WORKSTATION_POSE).length;
-  const yielding = (await readLive3D(run.page)).characters.filter(
-    (c) => c.pose === WORKSTATION_POSE && c.active === false,
-  );
-  const yieldedSeats = new Set(yielding.map((c) => c.seat));
+  const before = await readLive3D(run.page);
+  const atWork = before.characters.filter((c) => c.active && c.wait === 'NONE').length;
   const joining = Array.from(
-    { length: agentSeats.length + STANDING_AGENTS - ids.length },
+    { length: mainRoomDesks(run.scene) - atWork + EXTRA_ROOM_AGENTS },
     (_, index) => FIRST_AGENT_ID + ids.length + index,
   );
   run.proxy.send(
@@ -320,88 +354,72 @@ export async function fillTheOffice(
     ),
   );
   const all = [...ids, ...joining];
-  // An agent at work settles on a lounge seat or a spot a frame before it
-  // sets off for a workstation it takes over: settled alone can be a frame early.
-  const state = await waitForLive3D(
-    run.page,
-    (s) => settled(all.length)(s) && deskFailures(s).length === 0,
-    SETTLE_TIMEOUT_MS,
-    'every seat taken and the workstations with the agents at work',
-  );
-  const failures: string[] = [];
-  const joined = state.characters.filter((c) => joining.includes(c.id));
-  const atWorkstations = joined.filter((c) => c.pose === WORKSTATION_POSE).length;
-  const free = workstations - ids.length;
-  if (atWorkstations !== free + yielding.length) {
-    failures.push(
-      `${atWorkstations} of the agents joining took a workstation, ${free} were free and ${yielding.length} held by agents not active`,
-    );
-  }
-  const walkable = walkableTiles(run.layout, run.manifest);
-  for (const character of joined) {
-    // One that took over a workstation walked there from where it first settled, not from the door.
-    if (!yieldedSeats.has(character.seat))
-      failures.push(...trailFailures(character, run.scene, walkable));
-    failures.push(...settledFailures(character, 'typing'));
-  }
-  for (const { id } of yielding) {
-    const character = state.characters.find((c) => c.id === id)!;
-    if (character.pose === WORKSTATION_POSE)
-      failures.push(`agent ${id}: not active, kept its workstation`);
-    failures.push(...settledFailures(character, 'resting'));
-  }
-  const standing = state.characters.filter((c) => c.seat === null);
-  const firstSpots = run.scene.standing
-    .slice(0, STANDING_AGENTS)
-    .map(([col, row]) => `${col},${row}`)
-    .sort();
-  const spots = standing.map((c) => `${c.spot![0]},${c.spot![1]}`).sort();
-  if (JSON.stringify(spots) !== JSON.stringify(firstSpots)) {
-    failures.push(
-      `standing on ${spots.join(' ')}, the first spots by the door are ${firstSpots.join(' ')}`,
-    );
-  }
-  failures.push(...seatUseFailures(state, run.scene));
-  failures.push(...overlayFailures('full office', state, run.frame));
-  return { failures: failures.map((f) => `overflow: ${f}`), ids: all };
-}
-
-/** A workstation's agent leaves: it walks out, an agent at work on a lounge seat moves up, a standing one sits. */
-export async function leaveAWorkstation(
-  run: LiveRun,
-  ids: number[],
-): Promise<{ failures: string[]; ids: number[] }> {
-  const before = await readLive3D(run.page);
-  const leaver = before.characters.find(
-    (c) => c.pose === WORKSTATION_POSE && c.clip === CLIPS.typing,
-  )!;
-  const lounging = new Set(
-    before.characters.filter((c) => c.pose === LOUNGE_POSE).map((c) => c.id),
-  );
-  const standing = new Set(before.characters.filter((c) => c.seat === null).map((c) => c.id));
-  run.proxy.send([JSON.stringify({ type: 'agentClosed', id: leaver.id })]);
-  const left = ids.filter((id) => id !== leaver.id);
   let state: LiveState3D;
   try {
     state = await waitForLive3D(
       run.page,
-      (s) =>
-        settled(left.length)(s) &&
-        s.characters.filter((c) => c.seat === null).length === STANDING_AGENTS - 1,
+      (s) => settled(all.length)(s) && s.rooms.length === 2,
       SETTLE_TIMEOUT_MS,
-      'the office settled after an agent left',
+      'an extra room open and every agent where it belongs',
     );
   } catch (error) {
-    return { failures: [`leave: ${(error as Error).message}`], ids: left };
+    return { failures: [`grow: ${(error as Error).message}`], ids: all };
   }
   const failures: string[] = [];
-  const movedUp = state.characters.find((c) => lounging.has(c.id) && c.pose === WORKSTATION_POSE);
-  if (!movedUp) failures.push('no agent at work moved from a lounge seat to the freed workstation');
-  else failures.push(...settledFailures(movedUp, 'typing'));
-  const sat = state.characters.find((c) => standing.has(c.id) && c.seat !== null);
-  if (!sat) failures.push('no standing agent took the freed lounge seat');
-  failures.push(...seatUseFailures(state, run.scene));
-  return { failures: failures.map((f) => `leave: ${f}`), ids: left };
+  const walkable = walkableTiles(run.layout, run.manifest);
+  const inExtraRoom = state.characters.filter((c) => c.room === 1);
+  if (inExtraRoom.length !== EXTRA_ROOM_AGENTS)
+    failures.push(
+      `${inExtraRoom.length} agents in the extra room, ${EXTRA_ROOM_AGENTS} at work past the main room's desks`,
+    );
+  for (const character of state.characters.filter((c) => joining.includes(c.id))) {
+    failures.push(...trailFailures(character, state, run.scene, walkable));
+    failures.push(...settledFailures(character, 'typing'));
+  }
+  if (state.zoom >= 1) failures.push(`two rooms open, fitted at zoom ${state.zoom}`);
+  failures.push(...framingFailures('two rooms', state.frameBounds, run.frame, FRAME_MARGIN_PX));
+  failures.push(...placeFailures(state, run.scene, run.zones));
+  failures.push(...screenFailures(state, run.scene));
+  failures.push(...ctoFailures(state, run.scene));
+  failures.push(...overlayFailures('two rooms', state, run.frame));
+  return { failures: failures.map((f) => `grow: ${f}`), ids: all };
+}
+
+/**
+ * The extra room's agents leave, and enough agents at work in the main room
+ * for the roster to fit its workstations: they walk out at the door of the
+ * room they are in, the extra room closes once it is empty and the camera
+ * fits the main room at zoom 1 again.
+ */
+export async function shrinkTheOffice(
+  run: LiveRun,
+  ids: number[],
+): Promise<{ failures: string[]; ids: number[] }> {
+  const before = await readLive3D(run.page);
+  const inExtraRoom = before.characters.filter((c) => c.room === 1).map((c) => c.id);
+  const typingInMain = before.characters
+    .filter((c) => c.room === 0 && c.clip === CLIPS.typing)
+    .map((c) => c.id);
+  const surplus = Math.max(ids.length - mainRoomDesks(run.scene) - inExtraRoom.length, 0);
+  const leaving = [...inExtraRoom, ...typingInMain.slice(0, surplus)];
+  run.proxy.send(leaving.map((id) => JSON.stringify({ type: 'agentClosed', id })));
+  const left = ids.filter((id) => !leaving.includes(id));
+  let state: LiveState3D;
+  try {
+    state = await waitForLive3D(
+      run.page,
+      (s) => settled(left.length)(s) && s.rooms.length === 1,
+      SETTLE_TIMEOUT_MS,
+      'the extra room closed once its agents left',
+    );
+  } catch (error) {
+    return { failures: [`shrink: ${(error as Error).message}`], ids: left };
+  }
+  const failures: string[] = [];
+  if (state.zoom !== 1) failures.push(`the main room alone fitted at zoom ${state.zoom}`);
+  failures.push(...placeFailures(state, run.scene, run.zones));
+  failures.push(...screenFailures(state, run.scene));
+  return { failures: failures.map((f) => `shrink: ${f}`), ids: left };
 }
 
 /** Quota jars, a hovered label, and every overlay inside the frame wheeled in to its corner. */
@@ -437,7 +455,8 @@ export async function checkOverlays(run: LiveRun): Promise<string[]> {
     CHANGE_TIMEOUT_MS,
     'two jars drawn',
   );
-  const hovered = state.characters.find((c) => c.feet[1] - c.head[1] > 0 && c.seat !== null)!;
+  const hovered = state.characters.find((c) => c.feet[1] - c.head[1] > 0 && c.seat !== null);
+  if (!hovered) return [`overlays: no seated character to hover among ${state.characters.length}`];
   await run.page.mouse.move(
     hovered.feet[0] * run.stretch,
     ((hovered.feet[1] + hovered.head[1]) / 2) * run.stretch,
@@ -481,12 +500,17 @@ export async function checkOverlays(run: LiveRun): Promise<string[]> {
   return failures.map((f) => `overlays: ${f}`);
 }
 
-/** Every agent leaves, and the office is empty. */
+/** Every agent leaves, and the office is empty, the CTO still at its desk. */
 export async function emptyTheOffice(run: LiveRun, ids: number[]): Promise<string[]> {
   run.proxy.send(ids.map((id) => JSON.stringify({ type: 'agentClosed', id })));
   try {
-    await waitForLive3D(run.page, settled(0), SETTLE_TIMEOUT_MS, 'the office empty');
-    return [];
+    const state = await waitForLive3D(
+      run.page,
+      (s) => settled(0)(s) && s.rooms.length === 1,
+      SETTLE_TIMEOUT_MS,
+      'the office empty',
+    );
+    return ctoFailures(state, run.scene).map((f) => `empty: ${f}`);
   } catch (error) {
     return [`empty: ${(error as Error).message}`];
   }
@@ -497,7 +521,7 @@ export async function emptyTheOffice(run: LiveRun, ids: number[]): Promise<strin
  * page opened: the handshake carried no asset message ahead of the agents,
  * the boot record counts every agent applied and a character spawned for
  * each, and once the office settles every one is drawn, the one at work
- * typing at a workstation and every other resting.
+ * typing at a workstation and every other resting in the break room.
  */
 export async function checkBoot(run: BootRun): Promise<string[]> {
   const failures: string[] = [];
@@ -517,9 +541,13 @@ export async function checkBoot(run: BootRun): Promise<string[]> {
   try {
     state = await waitForLive3D(
       run.page,
-      (s) => settled(run.agents)(s) && deskFailures(s).length === 0,
+      (s) =>
+        settled(run.agents)(s) &&
+        s.characters.every((c) =>
+          c.id === working ? c.pose === WORKSTATION_POSE : c.zone === 'breakRoom',
+        ),
       SETTLE_TIMEOUT_MS,
-      `${run.agents} agents drawn and settled`,
+      `${run.agents} agents drawn and settled where they belong`,
     );
   } catch (error) {
     return [...failures, (error as Error).message].map((f) => `boot: ${f}`);
@@ -540,38 +568,24 @@ function workingAgentOf(messages: Message[], folder: string): number | undefined
   return id === undefined ? undefined : Number(id);
 }
 
-/** No seat held twice, none in the CTO's office, none the door does not reach. */
-function seatUseFailures(state: LiveState3D, scene: OfficeScene3D): string[] {
+/** Every PC of every open room on exactly while an agent sits at it at work, the CTO's always. */
+export function screenFailures(state: LiveState3D, scene: OfficeScene3D): string[] {
   const failures: string[] = [];
-  const seats = new Map(scene.seats.map((seat) => [seat.id, seat]));
-  const held = new Map<string, number>();
-  for (const character of state.characters) {
-    if (character.seat === null) continue;
-    const seat = seats.get(character.seat);
-    if (!seat || seat.reserved || seat.approach === null)
-      failures.push(`agent ${character.id} on ${character.seat}, which no agent is given`);
-    const holder = held.get(character.seat);
-    if (holder !== undefined)
-      failures.push(`agents ${holder} and ${character.id} both on ${character.seat}`);
-    held.set(character.seat, character.id);
-  }
-  return failures;
-}
-
-/** Every workstation PC on exactly while its agent sits at it at work. */
-function screenFailures(state: LiveState3D, scene: OfficeScene3D): string[] {
-  const failures: string[] = [];
+  const ctoKeyboard = scene.seats.find((seat) => seat.id === scene.ctoSeat)?.keyboard ?? '';
+  const keyboards = new Set([
+    ...scene.seats.map((seat) => seat.keyboard),
+    ...state.characters.map((c) => c.keyboard),
+  ]);
   const working = new Set(
     state.characters
-      .filter((c: LiveCharacter3D) => c.clip === CLIPS.typing || c.clip === CLIPS.reading)
-      .map((c) => c.seat),
+      .filter((c) => !c.moving && (c.clip === CLIPS.typing || c.clip === CLIPS.reading))
+      .map((c) => c.keyboard),
   );
-  for (const seat of scene.seats) {
-    if (!seat.keyboard || seat.reserved) continue;
-    const isOn = state.screens[seat.keyboard] === PC_ON;
-    if (isOn !== working.has(seat.id))
+  for (const [uid, screen] of Object.entries(state.screens)) {
+    if (uid === '' || uid === ctoKeyboard || !keyboards.has(uid)) continue;
+    if ((screen === PC_ON) !== working.has(uid))
       failures.push(
-        `${seat.keyboard} is ${state.screens[seat.keyboard]} with ${working.has(seat.id) ? 'an' : 'no'} agent at work at ${seat.id}`,
+        `${uid} is ${screen} with ${working.has(uid) ? 'an' : 'no'} agent at work at it`,
       );
   }
   return failures;
