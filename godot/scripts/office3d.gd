@@ -119,9 +119,9 @@ func _ready() -> void:
 	_live.seat_cto()
 	# The extra room is opened only for a roster larger than the room's
 	# workstations, so its model is fetched after the first frame, before the
-	# feed whose first snapshot may need it.
-	if not await GltfModel.fetch(self, [EXTRA_ROOM_MODEL]):
-		return
+	# feed whose first snapshot may need it. Without it the office still
+	# shows its agents, in the rooms it can open.
+	await GltfModel.fetch(self, [EXTRA_ROOM_MODEL])
 	var feed := OfficeFeed.new()
 	feed.name = "Feed"
 	feed.message_received.connect(_live.apply)

@@ -20,7 +20,7 @@ extends Node
 ## outgrows the workstations of the open rooms, OfficeRooms3D opens an extra
 ## room for it, and closes the last one once the roster fits without it and
 ## no one is in it. An agent that joins comes in at the door of the room its
-## place is in, walks there and sits down or stands; one that leaves walks
+## place is in, walks there and sits down or stands. One that leaves walks
 ## back out at the door of the room it is in and fades out. The agents of
 ## the first snapshot were in the office before it was drawn, so they appear
 ## where they belong.
