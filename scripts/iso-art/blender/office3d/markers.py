@@ -17,8 +17,10 @@ node's `extras` metadata:
   room (wall and entry: the [col, row] of the wall tile and of the floor
   tile in front of it),
 - `Walkways`: where characters walk (cols, rows, walkable: one string of
-  `0` and `1` per row, and standing: the [col, row] of every standing spot,
-  nearest the door first).
+  `0` and `1` per row, zones: one string per row, `C` on a tile of the
+  CTO's office, `B` on one of the break room, `-` on any other, standing:
+  the [col, row] of every standing spot, nearest the door first, and
+  cto_seat: the CTO's own seat's id, empty when the layout has none).
 """
 
 import math
@@ -39,6 +41,9 @@ DOOR = "Door"
 WALKWAYS = "Walkways"
 WALKABLE = "1"
 BLOCKED = "0"
+CTO_OFFICE_ZONE = "C"
+BREAK_ROOM_ZONE = "B"
+NO_ZONE = "-"
 
 
 def add_plan_markers(plan: OfficePlan) -> list[bpy.types.Object]:
@@ -82,9 +87,23 @@ def add_seat_markers(layout: OfficeLayout, sitters: list[Sitter], walkways: Walk
     door_yaw = math.degrees(math.atan2(door.inward[0], door.inward[1]))
     markers.append(_marker(DOOR, door_face, door_yaw, {"wall": list(door.wall), "entry": list(door.entry)}))
     rows = ["".join(WALKABLE if (col, row) in walkways.walkable else BLOCKED for col in range(layout.cols)) for row in range(layout.rows)]
-    extras = {"cols": layout.cols, "rows": layout.rows, "walkable": rows, "standing": [list(tile) for tile in walkways.standing]}
+    zones = ["".join(_zone(walkways, (col, row)) for col in range(layout.cols)) for row in range(layout.rows)]
+    extras = {
+        "cols": layout.cols,
+        "rows": layout.rows,
+        "walkable": rows,
+        "zones": zones,
+        "standing": [list(tile) for tile in walkways.standing],
+        "cto_seat": walkways.cto_seat or "",
+    }
     markers.append(_marker(WALKWAYS, grid_to_world(0, 0), 0.0, extras))
     return markers
+
+
+def _zone(walkways: Walkways, tile: tuple[int, int]) -> str:
+    if tile in walkways.cto_office:
+        return CTO_OFFICE_ZONE
+    return BREAK_ROOM_ZONE if tile in walkways.break_room else NO_ZONE
 
 
 def placement_matrix(placed: PlacedItem) -> Matrix:

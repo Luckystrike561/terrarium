@@ -122,6 +122,10 @@ OFFICE_OUTFITS = (
 hair and skin into the others, so a full office is not one worker cloned
 while every worker draws the same mesh."""
 
+CTO_OUTFIT = Outfit(palette.CHARCOAL, palette.TROUSERS, palette.PANEL_LIGHT, palette.SKIN)
+"""The CTO's dark suit and grey hair, which no agent's outfit wears, so no
+agent ever looks like the CTO."""
+
 
 @dataclass(frozen=True, slots=True)
 class Detail:

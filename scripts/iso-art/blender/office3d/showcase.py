@@ -36,7 +36,7 @@ class ShowcaseError(ValueError):
 def scale_check_layout(manifest: OfficeManifest) -> OfficeLayout:
     cols, rows = SCALE_CHECK_SIZE
     furniture = [PlacedFurniture(f"scale-{index}", frame, col, row) for index, (frame, col, row) in enumerate(SCALE_CHECK_FURNITURE)]
-    return _layout(manifest, cols, rows, furniture, with_walls=False)
+    return grid_layout(manifest, cols, rows, furniture, with_walls=False)
 
 
 def catalogue_layout(manifest: OfficeManifest) -> OfficeLayout:
@@ -75,7 +75,7 @@ def catalogue_layout(manifest: OfficeManifest) -> OfficeLayout:
             surfaces += [(shelf_col + dc, shelf_row + dr) for dr in range(variant.footprint_rows) for dc in range(variant.footprint_cols)]
         shelf_col += variant.footprint_cols + FLOOR_GAP_TILES
         shelf_depth = max(shelf_depth, variant.footprint_rows + FLOOR_GAP_TILES)
-    return _layout(manifest, cols, rows, furniture, with_walls=True)
+    return grid_layout(manifest, cols, rows, furniture, with_walls=True)
 
 
 def _shown_variant(item: FurnitureItem, orientation: str | None) -> tuple[str, FurnitureVariant]:
@@ -89,7 +89,7 @@ def _shown_variant(item: FurnitureItem, orientation: str | None) -> tuple[str, F
     return next((frame, variant) for frame, variant in shown if variant.state == last_state)
 
 
-def _layout(manifest: OfficeManifest, cols: int, rows: int, furniture: list[PlacedFurniture], with_walls: bool) -> OfficeLayout:
+def grid_layout(manifest: OfficeManifest, cols: int, rows: int, furniture: list[PlacedFurniture], with_walls: bool) -> OfficeLayout:
     tiles, colors = [], []
     for row in range(rows):
         for col in range(cols):

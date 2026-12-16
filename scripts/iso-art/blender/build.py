@@ -1,7 +1,7 @@
 """Builds the 3D office's models in direction B and exports them as glTF for
 the Godot client.
 
-    blender -b --factory-startup -P scripts/iso-art/blender/build.py -- [--stages furniture,character,room,scale,catalogue] [--layout PATH]
+    blender -b --factory-startup -P scripts/iso-art/blender/build.py -- [--stages furniture,character,room,extra_room,scale,catalogue] [--layout PATH]
 
 `furniture` builds every item of the office manifest by its archetype and
 the laptop a workstation with no PC calls for, bakes their occlusion one by
@@ -9,8 +9,9 @@ one, saves sources/furniture.blend and exports godot/models/furniture.glb.
 `character` builds the 6.5-head figure, bakes it, keys `walk`, `idle` and
 `raise_hand`, solves its seated pose against a desk keyboard, typing on it
 (`type`) and reading with its hands on it (`read`), and its rest, hands on
-its thighs (`sit`) or one raised (`sit_raise_hand`), saves
-sources/character.blend and exports godot/models/character.glb. `room`
+its thighs (`sit`) or one raised (`sit_raise_hand`), names the agents'
+outfits and the CTO's, saves sources/character.blend and exports
+godot/models/character.glb. `room`
 generates the shell from the manifest and a layout (the bundled default
 layout unless --layout names another), refuses a shell whose parts overlap,
 lays out where characters walk and sets the entrance door on the wall,
@@ -19,7 +20,9 @@ on its seat's cushion and a workstation's hands on its keys, on every frame
 of every seated clip the seat plays, bakes the shell with every item and
 laptop standing in it, and exports godot/models/room.glb with the markers
 that place the furniture, the seats, their laptops, the door and the
-walkways: the layout is its source, so it has no .blend. `scale` and
+walkways: the layout is its source, so it has no .blend. `extra_room` does
+the same for the workroom of desk pods the scene opens beside the office
+once its roster outgrows its desks, into extra_room.glb. `scale` and
 `catalogue` do the same, with no one living in them, for the scale check's
 and the catalogue's layouts into scale.glb and catalogue.glb. Prints each
 stage's timings, counts, sizes and proofs as one JSON line.
@@ -44,7 +47,8 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from office3d.clips import READ, SIT, SIT_RAISE_HAND, TYPE  # noqa: E402
 from office3d.contact_proof import SeatContact, prove_contacts  # noqa: E402
 from office3d.ergonomics import keyboard_target  # noqa: E402
-from office3d.figure import FAR, FIGURE_RIG, OFFICE_HEAD_RATIO, OFFICE_OUTFITS, build_body, build_figure, proportions  # noqa: E402
+from office3d.extra_room import extra_room_layout  # noqa: E402
+from office3d.figure import CTO_OUTFIT, FAR, FIGURE_RIG, OFFICE_HEAD_RATIO, OFFICE_OUTFITS, build_body, build_figure, proportions  # noqa: E402
 from office3d.figure_motion import WALK_CYCLE_SECONDS, bake_raised_hand, bake_walk_and_idle, walk_stride_m  # noqa: E402
 from office3d.furniture import SURFACE_PLACEMENT, WALL_PLACEMENT, LibraryItem, bake_library, build_library  # noqa: E402
 from office3d.gltf import export_glb  # noqa: E402
@@ -72,7 +76,7 @@ DEFAULT_LAYOUT_PATTERN = re.compile(r"^default-layout-(\d+)\.json$")
 SOURCES_DIR = SCRIPT_DIR / "sources"
 CHARACTER_SOURCE = SOURCES_DIR / "character.blend"
 MODELS_DIR = REPO_ROOT / "godot/models"
-STAGES = ("furniture", "character", "room", "scale", "catalogue")
+STAGES = ("furniture", "character", "room", "extra_room", "scale", "catalogue")
 
 FURNITURE_BAKE = OcclusionBake(distance_units=0.35, strength=0.65)
 """Direction B's contact occlusion: soft, short, no sun's shadow, so nothing goes crisp or black."""
@@ -139,6 +143,7 @@ def stage_character(_manifest: OfficeManifest, _layout: Path) -> dict[str, objec
     armature["walk_units_per_cycle"] = round(walk_stride_m(body), 4)
     armature["walk_cycle_s"] = WALK_CYCLE_SECONDS
     armature["outfits"] = [[outfit.shirt, outfit.hair, outfit.skin] for outfit in OFFICE_OUTFITS]
+    armature["cto_outfit"] = [CTO_OUTFIT.shirt, CTO_OUTFIT.hair, CTO_OUTFIT.skin]
     metrics = {
         "triangles": triangle_count(mesh),
         "far_triangles": triangle_count(far),
@@ -189,6 +194,10 @@ def stage_room(manifest: OfficeManifest, layout_path: Path) -> dict[str, object]
     layout = load_layout(layout_path, manifest.void_tile, manifest.wall_tile)
     source = str(layout_path.relative_to(REPO_ROOT)) if layout_path.is_relative_to(REPO_ROOT) else str(layout_path)
     return {"layout": source, **_furnished_room(manifest, layout, "room", lived_in=True)}
+
+
+def stage_extra_room(manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
+    return _furnished_room(manifest, extra_room_layout(manifest), "extra_room", lived_in=True)
 
 
 def stage_scale(manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
@@ -305,6 +314,9 @@ def _walkways_summary(sitters: list[Sitter], walkways: Walkways) -> dict[str, ob
         "walkable_tiles": len(walkways.walkable),
         "standing_spots": len(walkways.standing),
         "reserved_seats": sorted(walkways.reserved_seats),
+        "cto_seat": walkways.cto_seat,
+        "cto_office_tiles": len(walkways.cto_office),
+        "break_room_tiles": len(walkways.break_room),
         "agent_seats": {pose: sum(1 for sitter in agent_seats if sitter.pose == pose) for pose in sorted({sitter.pose for sitter in sitters})},
         "agent_seats_unreached": sorted(sitter.seat.id for sitter in agent_seats if sitter.seat.id not in walkways.approaches),
         "workstations_by_keyboard": {"pc": sum(1 for sitter in agent_seats if sitter.keyboard_uid), "laptop": sum(1 for sitter in agent_seats if sitter.pose == DESK_POSE and not sitter.keyboard_uid)},
@@ -348,6 +360,7 @@ STAGE_RUNNERS: dict[str, Callable[[OfficeManifest, Path], dict[str, object]]] = 
     "furniture": stage_furniture,
     "character": stage_character,
     "room": stage_room,
+    "extra_room": stage_extra_room,
     "scale": stage_scale,
     "catalogue": stage_catalogue,
 }
