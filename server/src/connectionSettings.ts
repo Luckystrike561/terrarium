@@ -133,7 +133,7 @@ function isOneOf<T extends string>(values: readonly T[], value: unknown): value 
   return typeof value === 'string' && (values as readonly string[]).includes(value);
 }
 
-/** Validate the fields of a client's addConnection or editConnection, or of a stored entry. */
+/** Validate the fields of a client's addConnection, editConnection or checkConnection, or of a stored entry. */
 export function parseConnectionFields(
   raw: Record<string, unknown>,
 ): ConnectionFields | { error: string } {
@@ -167,7 +167,8 @@ export function parseConnectionFields(
   return { label, kind, provider, target, session, auth, isDefault };
 }
 
-/** Validate a client's addConnection or editConnection. A password is taken only by a password login. */
+/** Validate a client's addConnection, editConnection or checkConnection. A password is taken only by a password
+ *  login. */
 export function parseConnectionDraft(
   raw: Record<string, unknown>,
 ): ConnectionDraft | { error: string } {

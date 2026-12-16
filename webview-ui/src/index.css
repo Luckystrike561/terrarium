@@ -11,7 +11,6 @@
 :root {
   /* Core palette */
   --color-bg: #1e1e2e;
-  --color-bg-dark: #181828;
   --color-bg-thumb: #2a2a3a;
   --color-border: #4a4a6a;
   --color-accent: #6030ff;
@@ -45,11 +44,29 @@
   --color-wood-dark: #4f3018;
   --color-brass: #e0b95a;
   --color-metal: #a7adb9;
-  --color-metal-dark: #5a5f6b;
   --color-paper: #f1e6c8;
   --color-paper-dark: #e2d2a8;
   --color-paper-line: #d6c49b;
   --color-ink: #2b2433;
+
+  /* Direction B, the 3D office's matte palette. Only the Connections menu wears it (the .style-b classes below), so
+     the pixel HUD keeps its own. */
+  --color-b-mint: #8fcf98;
+  --color-b-walnut: #8b5a36;
+  --color-b-oak: #c98e5d;
+  --color-b-charcoal: #333537;
+  --color-b-glass: #a9c7c3;
+  --color-b-teal: #4dc5b3;
+  --color-b-cream: #e7dcc5;
+  --color-b-panel: #7f8d9e;
+  --color-b-panel-light: #96a2b3;
+  --color-b-red: #a23e39;
+  --color-b-surface: color-mix(in srgb, var(--color-b-cream) 45%, white);
+  --color-b-field: color-mix(in srgb, var(--color-b-cream) 18%, white);
+  --color-b-ink-muted: color-mix(in srgb, var(--color-b-charcoal) 74%, transparent);
+  --font-b:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --radius-b: 6px;
 
   /* Shadow */
   --shadow-pixel: 2px 2px 0px #0a0a14;
@@ -80,7 +97,6 @@
 
   /* Colors — reference :root vars so editors show swatches */
   --color-bg: var(--color-bg);
-  --color-bg-dark: var(--color-bg-dark);
   --color-bg-thumb: var(--color-bg-thumb);
   --color-border: var(--color-border);
   --color-accent: var(--color-accent);
@@ -104,7 +120,6 @@
   --color-wood-dark: var(--color-wood-dark);
   --color-brass: var(--color-brass);
   --color-metal: var(--color-metal);
-  --color-metal-dark: var(--color-metal-dark);
   --color-paper: var(--color-paper);
   --color-paper-dark: var(--color-paper-dark);
   --color-paper-line: var(--color-paper-line);
@@ -156,10 +171,6 @@
     );
   }
 
-  .metal-clip {
-    @apply bg-metal border-2 border-metal-dark rounded-none shadow-pixel;
-  }
-
   /* Memo paper. Re-points the palette variables so the shared ghost Button
      renders as ink on paper unchanged. */
   .paper-sheet {
@@ -177,26 +188,284 @@
     animation: pixel-pulse 1.5s ease-in-out infinite;
   }
 
-  /* Pixel-style thin scrollbar utility — used by the Area card folder list
-     where the mapped-folder count can exceed the card height. */
-  .pixel-scrollbar::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+  /* Direction B surfaces: flat and matte, a subtle radius, a system sans-serif in place of the pixel font. The
+     component layer outranks the base layer's pixel font on every element. */
+  .style-b,
+  .style-b * {
+    font-family: var(--font-b);
+    letter-spacing: normal;
   }
-  .pixel-scrollbar::-webkit-scrollbar-track {
-    background: var(--color-bg-dark);
+
+  .style-b {
+    color: var(--color-b-charcoal);
+    font-size: 15px;
+    line-height: 1.4;
   }
-  .pixel-scrollbar::-webkit-scrollbar-thumb {
-    background: var(--color-border);
-    border-radius: 0;
+
+  .style-b-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: color-mix(in srgb, var(--color-b-charcoal) 45%, transparent);
   }
-  .pixel-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: var(--color-accent);
+
+  .style-b-dialog {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    z-index: 51;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    width: min(560px, calc(100vw - 32px));
+    max-height: calc(100vh - 48px);
+    overflow: hidden;
+    background: var(--color-b-cream);
+    border-radius: 10px;
+    box-shadow: 0 18px 48px color-mix(in srgb, var(--color-b-charcoal) 40%, transparent);
+    outline: none;
   }
-  /* Firefox fallback */
-  .pixel-scrollbar {
+
+  .style-b-dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 16px 14px 20px;
+    background: var(--color-b-walnut);
+    color: var(--color-b-cream);
+  }
+
+  .style-b-dialog-title {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 650;
+  }
+
+  .style-b-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 18px 20px 20px;
+    overflow-y: auto;
     scrollbar-width: thin;
-    scrollbar-color: var(--color-border) var(--color-bg-dark);
+    scrollbar-color: var(--color-b-panel-light) transparent;
+  }
+
+  .style-b-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px;
+    background: var(--color-b-surface);
+    border: 1px solid color-mix(in srgb, var(--color-b-panel-light) 55%, transparent);
+    border-radius: var(--radius-b);
+  }
+
+  .style-b-card-title {
+    font-size: 16px;
+    font-weight: 650;
+  }
+
+  .style-b-muted {
+    color: var(--color-b-ink-muted);
+    font-size: 13px;
+  }
+
+  .style-b code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  .style-b-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 14px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--color-b-charcoal);
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--color-b-charcoal) 35%, transparent);
+    border-radius: var(--radius-b);
+    cursor: pointer;
+  }
+
+  .style-b-button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-b-glass) 55%, transparent);
+  }
+
+  .style-b-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .style-b-button-primary {
+    background: var(--color-b-teal);
+    border-color: var(--color-b-teal);
+  }
+
+  .style-b-button-primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-b-teal) 82%, var(--color-b-charcoal));
+  }
+
+  .style-b-button-quiet {
+    border-color: transparent;
+    color: var(--color-b-ink-muted);
+  }
+
+  .style-b-button-quiet:hover:not(:disabled) {
+    color: var(--color-b-charcoal);
+  }
+
+  .style-b-button-close {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    font-size: 20px;
+    line-height: 1;
+    color: var(--color-b-cream);
+    border-color: transparent;
+  }
+
+  .style-b-button-close:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-b-cream) 18%, transparent);
+  }
+
+  .style-b-dialog :focus-visible,
+  .style-b-segment:has(input:focus-visible) {
+    outline: 2px solid var(--color-b-teal);
+    outline-offset: 2px;
+  }
+
+  .style-b-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-b-ink-muted);
+  }
+
+  .style-b-input {
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    font-size: 15px;
+    font-weight: 400;
+    color: var(--color-b-charcoal);
+    background: var(--color-b-field);
+    border: 1px solid var(--color-b-panel-light);
+    border-radius: var(--radius-b);
+  }
+
+  .style-b-input::placeholder {
+    color: var(--color-b-panel);
+  }
+
+  .style-b-input:focus-visible {
+    border-color: var(--color-b-teal);
+    outline-offset: 0;
+  }
+
+  .style-b-checkbox {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--color-b-teal);
+  }
+
+  .style-b-segmented {
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    gap: 3px;
+    padding: 3px;
+    margin: 0;
+    background: color-mix(in srgb, var(--color-b-glass) 45%, transparent);
+    border: 0;
+    border-radius: 8px;
+  }
+
+  .style-b-segment {
+    position: relative;
+    padding: 6px 10px;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: center;
+    color: var(--color-b-ink-muted);
+    border-radius: var(--radius-b);
+    cursor: pointer;
+  }
+
+  /* The radio covers its whole segment, transparent, so a click anywhere on it picks it. */
+  .style-b-segment input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .style-b-segment:has(input:checked) {
+    color: var(--color-b-charcoal);
+    background: var(--color-b-surface);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--color-b-charcoal) 25%, transparent);
+  }
+
+  .style-b-chip {
+    flex-shrink: 0;
+    padding: 2px 10px;
+    font-size: 12px;
+    font-weight: 650;
+    border-radius: 999px;
+    background: var(--color-b-panel-light);
+  }
+
+  .style-b-chip[data-state='connected'] {
+    background: var(--color-b-mint);
+  }
+
+  .style-b-chip[data-state='connecting'],
+  .style-b-chip[data-state='reconnecting'] {
+    background: var(--color-b-oak);
+  }
+
+  .style-b-chip[data-state='error'] {
+    background: var(--color-b-red);
+    color: var(--color-b-cream);
+  }
+
+  .style-b-badge {
+    padding: 1px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-b-charcoal);
+    background: color-mix(in srgb, var(--color-b-teal) 55%, transparent);
+    border-radius: 999px;
+  }
+
+  .style-b-notice {
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 14px;
+    border-radius: var(--radius-b);
+    overflow-wrap: anywhere;
+  }
+
+  .style-b-notice-error {
+    color: var(--color-b-red);
+    background: color-mix(in srgb, var(--color-b-red) 10%, transparent);
+    border-left: 3px solid var(--color-b-red);
+  }
+
+  .style-b-notice-success {
+    background: color-mix(in srgb, var(--color-b-mint) 45%, transparent);
+    border-left: 3px solid color-mix(in srgb, var(--color-b-mint) 70%, var(--color-b-charcoal));
   }
 }
 

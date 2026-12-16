@@ -110,13 +110,9 @@ export class MultiplexerConnections implements ModuleHandle {
   async add(draft: ConnectionDraft): Promise<string | undefined> {
     const duplicateError = this.duplicateError(draft.fields);
     if (duplicateError) return duplicateError;
-    const password = draft.fields.auth === 'password' ? draft.password : undefined;
+    const password = this.passwordOf(draft);
     if (draft.fields.auth === 'password' && password === undefined) return 'Enter the SSH password';
-    const added: ConnectionSettings = {
-      ...draft.fields,
-      id: crypto.randomBytes(CONNECTION_ID_BYTES).toString('hex'),
-      enabled: true,
-    };
+    const added: ConnectionSettings = { ...draft.fields, id: newConnectionId(), enabled: true };
     const checkError = await this.check(added, password);
     if (checkError) return checkError;
     const racedError = this.duplicateError(draft.fields);
@@ -125,6 +121,23 @@ export class MultiplexerConnections implements ModuleHandle {
     this.startConnection(added);
     this.notify();
     return undefined;
+  }
+
+  /**
+   * Reach a draft the way saving it would, and save nothing: the form's login test. `id` names the connection being
+   * edited, whose stored password stands in when the draft brings none. Resolves with why it was not reached, or
+   * undefined.
+   */
+  async checkDraft(draft: ConnectionDraft, id?: string): Promise<string | undefined> {
+    if (id !== undefined && !this.settings.some((connection) => connection.id === id)) {
+      return `No connection ${id}`;
+    }
+    const password = this.passwordOf(draft, id);
+    if (draft.fields.auth === 'password' && password === undefined) return 'Enter the SSH password';
+    return await this.check(
+      { ...draft.fields, id: id ?? newConnectionId(), enabled: true },
+      password,
+    );
   }
 
   /**
@@ -137,8 +150,7 @@ export class MultiplexerConnections implements ModuleHandle {
     if (!current) return `No connection ${id}`;
     const duplicateError = this.duplicateError(draft.fields, id);
     if (duplicateError) return duplicateError;
-    const password =
-      draft.fields.auth === 'password' ? (draft.password ?? this.passwords.get(id)) : undefined;
+    const password = this.passwordOf(draft, id);
     if (draft.fields.auth === 'password' && password === undefined) return 'Enter the SSH password';
     const edited: ConnectionSettings = { ...draft.fields, id, enabled: current.enabled };
     const isReachChanged =
@@ -201,6 +213,13 @@ export class MultiplexerConnections implements ModuleHandle {
       (existing) => existing.id !== exceptId && isSameServer(existing, fields),
     );
     return duplicate && `Already connected to that server as "${duplicate.label}"`;
+  }
+
+  /** The password a draft logs in with: the one it brings, else the stored one of the connection it edits. None
+   *  unless it logs in with a password. */
+  private passwordOf(draft: ConnectionDraft, id?: string): string | undefined {
+    if (draft.fields.auth !== 'password') return undefined;
+    return draft.password ?? (id === undefined ? undefined : this.passwords.get(id));
   }
 
   /** Reach the connection as it would run: probe its multiplexers, or log in when none watches it. */
@@ -311,6 +330,10 @@ function withDefault(
       ? connection
       : { ...connection, isDefault: false },
   );
+}
+
+function newConnectionId(): string {
+  return crypto.randomBytes(CONNECTION_ID_BYTES).toString('hex');
 }
 
 function endpointOf(

@@ -16,18 +16,20 @@ import {
   CONNECTIONS_SHORTCUT_LABEL,
 } from './constants.js';
 
+/** Direction B, as the menu it opens: matte charcoal, cream text, a teal edge, a subtle radius and the system font the
+ *  browser gives a button, never the pixel one. */
 const BUTTON_STYLE: Partial<CSSStyleDeclaration> = {
   position: 'fixed',
-  left: '8px',
-  bottom: '8px',
+  left: '12px',
+  bottom: '12px',
   zIndex: String(CONNECTIONS_LAUNCHER_Z_INDEX),
-  padding: '4px 10px',
-  fontFamily: "'FS Pixel Sans', sans-serif",
+  padding: '7px 14px',
   fontSize: '14px',
+  fontWeight: '600',
   color: CONNECTIONS_LAUNCHER_TEXT_COLOR,
   background: CONNECTIONS_LAUNCHER_BACKGROUND,
-  border: `2px solid ${CONNECTIONS_LAUNCHER_BORDER_COLOR}`,
-  borderRadius: '0',
+  border: `1px solid ${CONNECTIONS_LAUNCHER_BORDER_COLOR}`,
+  borderRadius: '6px',
   cursor: 'pointer',
 };
 

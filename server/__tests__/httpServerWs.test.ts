@@ -658,4 +658,39 @@ describe('/ws connection messages', () => {
       expect(JSON.stringify(savedConnections())).not.toContain(password);
     }
   });
+
+  it('checks a draft for a tokened client only, answers on its socket, and saves nothing', async () => {
+    const password = 'fake check password';
+    const { port, token } = await startWithHerdr();
+    const draft = {
+      type: 'checkConnection',
+      label: 'Vault',
+      kind: 'ssh',
+      provider: 'herdr',
+      target: 'ops@vault',
+      auth: 'password',
+      password,
+    };
+
+    const viewer = await open(port);
+    const refused = waitForMessage(viewer, 'connectionCheckResult');
+    viewer.send(JSON.stringify({ ...draft, requestId: 'c1' }));
+    expect(await refused).toEqual({
+      type: 'connectionCheckResult',
+      requestId: 'c1',
+      error: 'Changing connections needs the tokened URL the server printed at startup',
+    });
+    expect(probes).toBe(0);
+
+    const owner = await open(port, token);
+    const frames: string[] = [];
+    owner.on('message', (data: Buffer) => frames.push(data.toString()));
+    const checked = waitForMessage(owner, 'connectionCheckResult');
+    owner.send(JSON.stringify({ ...draft, requestId: 'c2' }));
+    expect(await checked).toEqual({ type: 'connectionCheckResult', requestId: 'c2' });
+    expect(probes).toBe(1);
+    expect(runtime.connections?.list()).toHaveLength(1);
+    expect(frames.join('\n')).not.toContain(password);
+    expect(fs.existsSync(path.join(tmpBase, '.terrarium', 'connection-secrets.json'))).toBe(false);
+  });
 });

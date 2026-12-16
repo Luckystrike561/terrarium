@@ -38,6 +38,7 @@ export type ServerMessage =
   | AreaMappingsLoaded
   | ConnectionsLoaded
   | ConnectionSaveResult
+  | ConnectionCheckResult
   | FloorsLoaded
   | QuotaUpdate;
 
@@ -51,6 +52,7 @@ export type ClientMessage =
   | SaveAreaMappings
   | AddConnection
   | EditConnection
+  | CheckConnection
   | UpdateConnection
   | RemoveConnection;
 
@@ -326,6 +328,12 @@ export interface ConnectionSaveResult {
   error?: string;
 }
 
+export interface ConnectionCheckResult {
+  type: 'connectionCheckResult';
+  requestId: string;
+  error?: string;
+}
+
 export interface FloorsLoaded {
   type: 'floorsLoaded';
   floors: Floor[];
@@ -417,6 +425,20 @@ export interface EditConnection {
   type: 'editConnection';
   requestId: string;
   id: string;
+  label: string;
+  kind: ConnectionKind;
+  provider: ConnectionProvider;
+  target?: string;
+  session?: string;
+  auth?: ConnectionAuth;
+  password?: string;
+  isDefault?: boolean;
+}
+
+export interface CheckConnection {
+  type: 'checkConnection';
+  requestId: string;
+  id?: string;
   label: string;
   kind: ConnectionKind;
   provider: ConnectionProvider;

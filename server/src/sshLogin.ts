@@ -87,16 +87,17 @@ export async function checkSshLogin(login: SshLogin): Promise<string | undefined
   }
 }
 
-/** The last line `ssh` wrote to stderr, or what kept it from running. */
+/** The last line `ssh` wrote to stderr, or what kept it from running. Never execFile's own message, which carries the
+ *  whole command line. */
 export function describeSshFailure(err: SshExecError, target: string): string {
-  if (err.code === 'ENOENT') return describeSpawnError(err.code);
+  if (typeof err.code === 'string') return describeSpawnError(err.code);
   if (err.killed) return `ssh to ${target} did not answer within ${SSH_COMMAND_TIMEOUT_MS} ms`;
   const lastLine = (err.stderr ?? '')
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
     .at(-1);
-  return lastLine ?? `ssh to ${target} failed: ${err.message}`;
+  return lastLine ?? `ssh to ${target} exited with code ${err.code}`;
 }
 
 export function describeSpawnError(code: string | number | undefined): string {

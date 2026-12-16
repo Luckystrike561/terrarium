@@ -391,6 +391,69 @@ describe('connection passwords', () => {
   });
 });
 
+describe('checking a draft without saving it', () => {
+  it('reaches a new connection with the password it brings, and saves nothing', async () => {
+    const { mux, logins, connections } = setUp();
+
+    expect(
+      await connections.checkDraft(
+        sshDraft('Vault', 'ops@vault', { auth: 'password' }, FAKE_PASSWORD),
+      ),
+    ).toBeUndefined();
+    expect(
+      await connections.checkDraft(
+        sshDraft('Shell', 'ops@vault', { provider: 'genericSsh', auth: 'password' }, FAKE_PASSWORD),
+      ),
+    ).toBeUndefined();
+
+    expect(mux.probed).toMatchObject([{ target: 'ops@vault', password: FAKE_PASSWORD }]);
+    expect(logins).toEqual([{ target: 'ops@vault', password: FAKE_PASSWORD }]);
+    expect(connections.list()).toHaveLength(1);
+    expect(fs.existsSync(terrariumFile('config.json'))).toBe(false);
+    expect(fs.existsSync(terrariumFile('connection-secrets.json'))).toBe(false);
+  });
+
+  it('logs in with the stored password of the connection it edits, and never stores the one it was given', async () => {
+    const { mux, connections } = setUp();
+    await connections.add(sshDraft('Vault', 'vault', { auth: 'password' }, FAKE_PASSWORD));
+    const id = connections.list()[1].id;
+
+    expect(
+      await connections.checkDraft(sshDraft('Vault', 'vault', { auth: 'password' }), id),
+    ).toBeUndefined();
+    expect(mux.probed.at(-1)).toMatchObject({ password: FAKE_PASSWORD });
+
+    expect(
+      await connections.checkDraft(
+        sshDraft('Vault', 'vault', { auth: 'password' }, 'another fake password'),
+        id,
+      ),
+    ).toBeUndefined();
+    expect(mux.probed.at(-1)).toMatchObject({ password: 'another fake password' });
+    expect(JSON.parse(fs.readFileSync(terrariumFile('connection-secrets.json'), 'utf8'))).toEqual({
+      [id]: FAKE_PASSWORD,
+    });
+
+    expect(await connections.checkDraft(sshDraft('Vault', 'vault'), id)).toBeUndefined();
+    expect(mux.probed.at(-1)).toMatchObject({ password: undefined });
+    expect(connections.list()[1]).toMatchObject({ auth: 'password', hasPassword: true });
+  });
+
+  it('returns the error that would keep the connection from being saved', async () => {
+    const { connections } = setUp({ probeError: () => 'Host key verification failed.' });
+
+    expect(await connections.checkDraft(sshDraft('Vault', 'vault'))).toBe(
+      'Host key verification failed.',
+    );
+    expect(await connections.checkDraft(sshDraft('Vault', 'vault', { auth: 'password' }))).toBe(
+      'Enter the SSH password',
+    );
+    expect(await connections.checkDraft(sshDraft('Vault', 'vault'), 'gone')).toBe(
+      'No connection gone',
+    );
+  });
+});
+
 describe('connections no module watches', () => {
   it('logs in over SSH instead of probing herdr, starts no link, and reads as unwatched', async () => {
     const { mux, logins, connections } = setUp();

@@ -14,7 +14,7 @@ vi.mock('os', async () => {
   return { ...actual, homedir: () => tmpHome };
 });
 
-const { checkSshLogin, sshInvocation } = await import('../src/sshLogin.js');
+const { checkSshLogin, describeSshFailure, sshInvocation } = await import('../src/sshLogin.js');
 const { probeOverSsh } = await import('../src/providers/herdr/herdrSsh.js');
 
 const FAKE_SSH = path.join(__dirname, '../../e2e/fixtures/fake-ssh.cjs');
@@ -55,6 +55,26 @@ describe('sshInvocation', () => {
   });
 });
 
+describe('describeSshFailure', () => {
+  it("names ssh's own last line, or its exit code, never the command line it ran", () => {
+    const commandLine = 'Command failed: ssh -T -o BatchMode=yes -- buildbox true';
+    const failed = (stderr: string) => Object.assign(new Error(commandLine), { code: 255, stderr });
+
+    expect(
+      describeSshFailure(
+        failed(
+          'Warning: Permanently added buildbox\nops@buildbox: Permission denied (password).\n',
+        ),
+        'buildbox',
+      ),
+    ).toBe('ops@buildbox: Permission denied (password).');
+    expect(describeSshFailure(failed(''), 'buildbox')).toBe('ssh to buildbox exited with code 255');
+    expect(
+      describeSshFailure(Object.assign(new Error(commandLine), { code: 'EACCES' }), 'buildbox'),
+    ).toBe('ssh failed to start (EACCES)');
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('SSH logins (fake OpenSSH client)', () => {
   let binDir: string;
   let remoteHome: string;
@@ -73,6 +93,7 @@ describe.skipIf(process.platform === 'win32')('SSH logins (fake OpenSSH client)'
       JSON.stringify({
         buildbox: { home: remoteHome },
         vault: { home: remoteHome, password: FAKE_PASSWORD },
+        stranger: { home: remoteHome, password: FAKE_PASSWORD, unknownHostKey: true },
       }),
     );
   });
@@ -97,6 +118,27 @@ describe.skipIf(process.platform === 'win32')('SSH logins (fake OpenSSH client)'
     expect(await checkSshLogin({ target: 'vault', sshCommand: sshCommand() })).toBe(
       'vault: Permission denied (publickey,password).',
     );
+  });
+
+  it('refuses an unknown host key at once, never answering its yes/no question with the password', async () => {
+    expect(
+      await checkSshLogin({
+        target: 'stranger',
+        password: FAKE_PASSWORD,
+        sshCommand: sshCommand(),
+      }),
+    ).toBe('Host key verification failed.');
+    expect(await checkSshLogin({ target: 'stranger', sshCommand: sshCommand() })).toBe(
+      'Host key verification failed.',
+    );
+  });
+
+  it('runs ssh with the password nowhere in its arguments', async () => {
+    await checkSshLogin({ target: 'vault', password: FAKE_PASSWORD, sshCommand: sshCommand() });
+
+    const argv = fs.readFileSync(path.join(binDir, 'fake-ssh-argv.log'), 'utf8');
+    expect(argv).toContain('vault');
+    expect(argv).not.toContain(FAKE_PASSWORD);
   });
 
   it('reaches a herdr behind a password login', async () => {

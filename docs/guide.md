@@ -143,11 +143,17 @@ Each connection has a label, what runs there, and where:
 - **herdr over SSH**: herdr on another machine, plus an optional session name. Its agents join the office.
 - **Hermes desktop**, **Claude desktop** or **Generic SSH** over SSH: saved once the SSH login works, and listed as _Not watched_. No module reads those applications over SSH yet, so they bring no agents and no floor.
 
-An SSH connection takes a host (a name, an address or a `~/.ssh/config` alias), an optional user and port, and a login: **SSH agent or key** leaves authentication to OpenSSH, **Password** answers the password prompt for you. Shell metacharacters are refused. **Default connection** marks one connection as the default: choosing another clears it.
+**Add SSH host** opens the short path: a label, the host (a name, an address or a `~/.ssh/config` alias), an optional user and port, the login, what runs there (**Runs**) and whether it is the default. **SSH agent or key** leaves authentication to OpenSSH. **Password** asks for the SSH password and answers the password prompt for you. **Test login** logs in (and, for herdr, asks it for a `ping`) without saving anything, and **Add** saves only once that check passes. A failed check shows the last line `ssh` printed (`Host key verification failed.` for a host missing from `known_hosts`, `Permission denied (publickey,password).` for a wrong password). **Add local session** adds another herdr session on this machine. Shell metacharacters are refused. **Default connection** marks one connection as the default: choosing another clears it.
+
+![The Connections menu listing three connections: this machine, a herdr host logged in with a password, and a generic SSH host](media/connections-list.png)
+
+![The form adding an SSH host with a user, a port and a password login, its login tested](media/connections-add.png)
+
+![The form refusing a wrong password with the sentence ssh printed](media/connections-error.png)
 
 A connection is saved only once it was reached: herdr answers a `ping`, any other application's SSH login succeeds. Connections live in `~/.terrarium/config.json` and reconnect on their own. A password lives apart from them, in `~/.terrarium/connection-secrets.json` (mode `0600`), and never goes back to the browser: the menu shows only _Password set_, and leaving the password empty when editing keeps the stored one. Switching the login to the SSH agent, or removing the connection, forgets it.
 
-SSH connections run `ssh -N -L` to forward the remote socket to an owner-only socket under `~/.terrarium/herdr/`. They need `ssh` on `PATH`, herdr on the remote, Unix-socket forwarding allowed by sshd (OpenSSH's default) and a POSIX `sh` there. The host key must be in `known_hosts` (run `ssh <target>` once). An agent or key login runs in batch mode, so it must already work through your agent, keys and `~/.ssh/config`. A password login hands the password to `ssh` through `SSH_ASKPASS` (a small program at `~/.terrarium/ssh-askpass`), never on the command line. Remote agents show status only: their transcripts are on the other machine.
+SSH connections run `ssh -N -L` to forward the remote socket to an owner-only socket under `~/.terrarium/herdr/`. They need `ssh` on `PATH`, herdr on the remote, Unix-socket forwarding allowed by sshd (OpenSSH's default) and a POSIX `sh` there. The host key must be in `known_hosts` (run `ssh <target>` once). An agent or key login runs in batch mode, so it must already work through your agent, keys and `~/.ssh/config`. A password login hands the password to `ssh` through `SSH_ASKPASS` (a small program at `~/.terrarium/ssh-askpass`), never on the command line, and checks the host key strictly whatever your `~/.ssh/config` says: an unknown host is refused, never accepted, so the password only goes to a host you have verified. Remote agents show status only: their transcripts are on the other machine.
 
 ### Floors
 

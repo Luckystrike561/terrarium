@@ -295,11 +295,11 @@ export const CONNECTIONS_CLOSED_MESSAGE = 'terrarium:connectionsClosed';
  *  key it receives, Tab included, but keydown still bubbles to the window, where the launcher reads it. */
 export const CONNECTIONS_SHORTCUT = { code: 'KeyC', altKey: true, shiftKey: true } as const;
 export const CONNECTIONS_SHORTCUT_LABEL = 'Alt+Shift+C';
-/** The launcher button on the Godot page, which loads none of the office's styles: --color-bg, --color-text and
- *  --color-border. */
-export const CONNECTIONS_LAUNCHER_BACKGROUND = '#1e1e2e';
-export const CONNECTIONS_LAUNCHER_TEXT_COLOR = 'rgba(255, 255, 255, 0.9)';
-export const CONNECTIONS_LAUNCHER_BORDER_COLOR = '#4a4a6a';
+/** The launcher button on the Godot page, which loads none of the office's styles: the Connections menu's direction B
+ *  charcoal, cream and teal (--color-b-charcoal, --color-b-cream and --color-b-teal). */
+export const CONNECTIONS_LAUNCHER_BACKGROUND = '#333537';
+export const CONNECTIONS_LAUNCHER_TEXT_COLOR = '#e7dcc5';
+export const CONNECTIONS_LAUNCHER_BORDER_COLOR = '#4dc5b3';
 /** Above the Godot canvas, the frame above the button. */
 export const CONNECTIONS_LAUNCHER_Z_INDEX = 10;
 export const CONNECTIONS_FRAME_Z_INDEX = 11;

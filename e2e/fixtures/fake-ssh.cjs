@@ -3,9 +3,12 @@
 // Stands in for the OpenSSH client at its process boundary: same argv, same exit codes, the same stderr lines for
 // the failures the server reports. Hosts are read from fake-ssh-hosts.json next to this script:
 //   { "<target>": { "home": "/remote/home", "env": { "HERDR_SESSION": "..." }, "refuse": "Permission denied ...",
-//                   "password": "..." } }
+//                   "password": "...", "unknownHostKey": true } }
 // A host with a password lets in only a password login that asks SSH_ASKPASS for it, as OpenSSH does without a TTY.
+// A host with an unknown host key is refused under strict checking or batch mode, and otherwise its key is put to
+// askpass as OpenSSH's yes/no question, asked again until the answer is yes, no or empty.
 // A remote path is a path on this machine, so "remote" herdr is any socket the test serves under that home.
+// Every run appends its argv, as one JSON line, to fake-ssh-argv.log next to this script.
 
 const fs = require('fs');
 const net = require('net');
@@ -14,8 +17,11 @@ const { spawnSync } = require('child_process');
 
 const HOSTS_FILE = path.join(__dirname, 'fake-ssh-hosts.json');
 const PID_LOG = path.join(__dirname, 'fake-ssh-pids.log');
+const ARGV_LOG = path.join(__dirname, 'fake-ssh-argv.log');
 const OPTIONS_WITH_VALUE = new Set(['-o', '-L', '-p', '-i', '-F']);
 const SSH_FAILURE_EXIT_CODE = 255;
+const HOST_KEY_QUESTION = 'Are you sure you want to continue connecting (yes/no/[fingerprint])? ';
+const HOST_KEY_QUESTION_AGAIN = "Please type 'yes', 'no' or the fingerprint: ";
 
 function parseArgs(argv) {
   const parsed = { forward: undefined, target: undefined, command: [], options: {} };
@@ -42,14 +48,35 @@ function parseArgs(argv) {
   return parsed;
 }
 
-/** What askpass answered, when this login may ask it: BatchMode off and SSH_ASKPASS forced. */
-function askedPassword(options) {
-  const askpass = process.env.SSH_ASKPASS;
-  if (!askpass || process.env.SSH_ASKPASS_REQUIRE !== 'force' || options.BatchMode !== 'no') {
-    return undefined;
-  }
-  const result = spawnSync(askpass, ['password:'], { encoding: 'utf8' });
+/** Whether this login may put a question to askpass: BatchMode off and SSH_ASKPASS forced. */
+function mayAskAskpass(options) {
+  return Boolean(
+    process.env.SSH_ASKPASS &&
+    process.env.SSH_ASKPASS_REQUIRE === 'force' &&
+    options.BatchMode === 'no',
+  );
+}
+
+/** What askpass answered `prompt`, or undefined when it may not be asked or failed. */
+function askAskpass(options, prompt) {
+  if (!mayAskAskpass(options)) return undefined;
+  const result = spawnSync(process.env.SSH_ASKPASS, [prompt], { encoding: 'utf8' });
   return result.status === 0 ? result.stdout.replace(/\n$/, '') : undefined;
+}
+
+/** OpenSSH's handling of a host key missing from known_hosts: refused outright under strict checking or batch mode,
+ *  otherwise asked about until askpass answers yes, no or nothing. */
+function verifyUnknownHostKey(options) {
+  if (options.StrictHostKeyChecking === 'yes' || !mayAskAskpass(options)) {
+    fail('Host key verification failed.');
+  }
+  let prompt = HOST_KEY_QUESTION;
+  for (;;) {
+    const answer = (askAskpass(options, prompt) ?? '').trim();
+    if (answer === 'yes') return;
+    if (answer === '' || answer === 'no') fail('Host key verification failed.');
+    prompt = HOST_KEY_QUESTION_AGAIN;
+  }
 }
 
 function fail(message) {
@@ -97,10 +124,15 @@ function forward(spec) {
 
 const { forward: forwardSpec, target, command, options } = parseArgs(process.argv.slice(2));
 fs.appendFileSync(PID_LOG, `${process.pid} ${target}\n`);
+fs.appendFileSync(ARGV_LOG, `${JSON.stringify(process.argv.slice(2))}\n`);
 const host = readHosts()[target];
 if (!host) fail(`ssh: Could not resolve hostname ${target}: Name or service not known`);
+if (host.unknownHostKey) verifyUnknownHostKey(options);
 if (host.refuse) fail(host.refuse);
-if (host.password !== undefined && askedPassword(options) !== host.password) {
+if (
+  host.password !== undefined &&
+  askAskpass(options, `${target}'s password: `) !== host.password
+) {
   fail(`${target}: Permission denied (publickey,password).`);
 }
 
