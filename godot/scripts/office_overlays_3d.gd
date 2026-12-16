@@ -1,16 +1,17 @@
 class_name OfficeOverlays3D
 extends CanvasLayer
 
-## What the 3D office shows about its agents and quotas, over the room in a
-## canvas layer of its own: every character's work icon, the label of the
-## character hovered, and the quota jars on the coffee machine, one per meter
-## as the current client draws them. Each is drawn in frame px where the
-## camera projects its character's head or the machine's top this frame, so
-## it follows them in screen space and always faces the viewer, and each
-## slides along either axis only as far as keeps it whole in the frame, the
-## 2D overlays' rule for the label: none ever leaves the frame, a character's
-## off it included. All of them keep their size in frame px at every zoom, so
-## an icon's stroke keeps its weight.
+## What the 3D office shows about its agents and quotas, over the building
+## in a canvas layer of its own: the work icon of every character on every
+## floor, the label of the character hovered, and the quota jars on the
+## first floor's coffee machine, one per meter as the current client draws
+## them. Each is drawn in frame px where the camera projects its
+## character's head or the machine's top this frame, so it follows them in
+## screen space and always faces the viewer, and each slides along either
+## axis only as far as keeps it whole in the frame, the 2D overlays' rule
+## for the label: none ever leaves the frame, a character's off it
+## included. All of them keep their size in frame px at every zoom, so an
+## icon's stroke keeps its weight.
 
 ## Over the room, which draws in the default layer 0.
 const LAYER := 1
@@ -30,7 +31,7 @@ var quota := QuotaMeters.new()
 ## Agent id → where its work icon was drawn last, in frame px, for the check.
 var icon_rects: Dictionary[int, Rect2i] = {}
 
-var _live: OfficeLive3D
+var _building: OfficeBuilding3D
 var _camera: OfficeCamera3D
 var _icons := Node2D.new()
 var _label := AgentLabel.new()
@@ -38,19 +39,19 @@ var _readout := Node2D.new()
 var _jars := QuotaJars.new(_readout)
 var _work_icons: Dictionary[int, WorkIcon3D] = {}
 var _has_font := false
-## The coffee machine's top centre, or null when the room has none.
+## The first floor's coffee machine's top centre, or null when its room has none.
 var _coffee_machine_top: Variant = null
 ## Frame px of the pointer, or null while it is off the frame.
 var _pointer: Variant = null
 var _clock_sec := 0.0
 
 
-func _init(live: OfficeLive3D, camera: OfficeCamera3D, room: OfficeRoom3D) -> void:
+func _init(building: OfficeBuilding3D, camera: OfficeCamera3D) -> void:
 	name = "Overlays"
 	layer = LAYER
 	# After the characters, so overlays follow them in the frame they move.
 	process_priority = 1
-	_live = live
+	_building = building
 	_camera = camera
 	_icons.name = "Icons"
 	_jars.name = "Jars"
@@ -58,7 +59,7 @@ func _init(live: OfficeLive3D, camera: OfficeCamera3D, room: OfficeRoom3D) -> vo
 	_readout.name = "Readout"
 	for child: Node in [_icons, _jars, _label, _readout]:
 		add_child(child)
-	var machine := room.first_model_of(COFFEE_MACHINE_ITEM)
+	var machine := building.ground().rooms.main().first_model_of(COFFEE_MACHINE_ITEM)
 	if machine != null:
 		var box := _bounds_of(machine)
 		_coffee_machine_top = Vector3(box.get_center().x, box.end.y, box.get_center().z)
@@ -108,24 +109,26 @@ func _process(delta: float) -> void:
 func _draw_icons() -> void:
 	var size := Vector2i.ONE * WorkIcon3D.SIZE_PX
 	var density := get_viewport().get_stretch_transform().get_scale().x
-	for id in _live.placements:
-		var agent: AgentRoster.Agent = _live.roster.agents.get(id)
-		if agent == null:
-			continue
-		var icon: WorkIcon3D = _work_icons.get(id)
-		if icon == null:
-			icon = WorkIcon3D.new()
-			_icons.add_child(icon)
-			_work_icons[id] = icon
-		icon.state = WorkIcon3D.state_of(agent, _live.roster.reading_tools)
-		icon.density = density
-		var head := _camera.frame_point(_live.placements[id].character.head_top())
-		var top_left := Vector2i(roundi(head.x) - size.x / 2, roundi(head.y) - ICON_GAP_PX - size.y)
-		var placed := Rect2i(_slid_into_frame(top_left, size), size)
-		icon.position = Vector2(placed.position)
-		icon_rects[id] = placed
+	var roster := _building.roster
+	for storey in _building.floors:
+		for id in storey.live.placements:
+			var agent: AgentRoster.Agent = roster.agents.get(id)
+			if agent == null:
+				continue
+			var icon: WorkIcon3D = _work_icons.get(id)
+			if icon == null:
+				icon = WorkIcon3D.new()
+				_icons.add_child(icon)
+				_work_icons[id] = icon
+			icon.state = WorkIcon3D.state_of(agent, roster.reading_tools)
+			icon.density = density
+			var head := _camera.frame_point(storey.live.placements[id].character.head_top())
+			var top_left := Vector2i(roundi(head.x) - size.x / 2, roundi(head.y) - ICON_GAP_PX - size.y)
+			var placed := Rect2i(_slid_into_frame(top_left, size), size)
+			icon.position = Vector2(placed.position)
+			icon_rects[id] = placed
 	for id: int in _work_icons.keys():
-		if not _live.placements.has(id) or not _live.roster.agents.has(id):
+		if _building.placement_of(id) == null or not roster.agents.has(id):
 			_work_icons[id].queue_free()
 			_work_icons.erase(id)
 			icon_rects.erase(id)
@@ -141,31 +144,32 @@ static func _slid(start: int, length: int, frame_length: int) -> int:
 	return maxi(mini(start, frame_length - length), 0)
 
 
-## The agent whose character the pointer is on: the one nearest the camera
-## whose box, from its feet to the top of its head, holds it.
+## The agent whose character the pointer is on, on any floor: the one
+## nearest the camera whose box, from its feet to the top of its head, holds it.
 func _character_at_pointer() -> int:
 	if _pointer == null:
 		return -1
 	var towards_camera := _camera.view_basis().z
 	var hit := -1
 	var hit_depth := -INF
-	for id in _live.placements:
-		var character := _live.placements[id].character
-		var depth := character.global_position.dot(towards_camera)
-		if depth <= hit_depth:
-			continue
-		var feet := _camera.frame_point(character.global_position)
-		var head := _camera.frame_point(character.head_top())
-		var half_width := CHARACTER_HIT_HALF_WIDTH_PX * _camera.zoom
-		if absf(_pointer.x - feet.x) <= half_width and _pointer.y <= feet.y and _pointer.y >= head.y:
-			hit = id
-			hit_depth = depth
+	for storey in _building.floors:
+		for id in storey.live.placements:
+			var character := storey.live.placements[id].character
+			var depth := character.global_position.dot(towards_camera)
+			if depth <= hit_depth:
+				continue
+			var feet := _camera.frame_point(character.global_position)
+			var head := _camera.frame_point(character.head_top())
+			var half_width := CHARACTER_HIT_HALF_WIDTH_PX * _camera.zoom
+			if absf(_pointer.x - feet.x) <= half_width and _pointer.y <= feet.y and _pointer.y >= head.y:
+				hit = id
+				hit_depth = depth
 	return hit
 
 
 func _draw_label() -> void:
-	var placement: OfficeLive3D.Placement = _live.placements.get(hovered_id)
-	_label.agent = _live.roster.agents.get(hovered_id) if placement != null else null
+	var placement := _building.placement_of(hovered_id)
+	_label.agent = _building.roster.agents.get(hovered_id) if placement != null else null
 	_label.clock_sec = _clock_sec
 	if _label.agent != null:
 		var icon: Rect2i = icon_rects[hovered_id]

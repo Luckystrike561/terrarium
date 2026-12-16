@@ -6,10 +6,9 @@
  * the CTO's office, its PC on, and it never becomes one of the characters.
  * Then:
  *
- * - twenty agents, every other one on another machine's floor, join and come
- *   in at the door, walk the free floor without cutting a corner of
- *   furniture to the tile their seat is approached from, and sit down at a
- *   workstation each, typing, each workstation's PC on;
+ * - twenty agents join and come in at the door, walk the free floor without
+ *   cutting a corner of furniture to the tile their seat is approached from,
+ *   and sit down at a workstation each, typing, each workstation's PC on;
  * - six of them, seated side by side, think, type and read at their
  *   workstations, wait for input and are done and walk to the break room,
  *   and are blocked on a permission and walk to the CTO's office: each plays
@@ -25,6 +24,11 @@
  *   room's workstations again: the three walk out at the extra room's door,
  *   which closes once they are gone, and the camera fits the main room at
  *   zoom 1 again;
+ * - the server lists a second floor and two agents join on it: a second
+ *   diorama stands over the first, each named by its plaque, the two type
+ *   at the second floor's workstations, the camera frames the stack, and
+ *   once they leave and the second floor goes the first is fitted at zoom 1
+ *   again (office3dFloors.ts);
  * - quota meters stand as jars on the coffee machine, a hovered character
  *   shows its label, and wheeled in to the frame's corner, where most
  *   characters are off the frame, no icon, label or jar leaves it;
@@ -77,8 +81,6 @@ const STATE_HOOK = '__terrariumOffice3dLiveState';
 /** How many agents the frame time is measured with on screen. */
 export const AGENTS_ON_SCREEN = 20;
 const FIRST_AGENT_ID = 9001;
-/** The floors the seated agents are on in turn, the server's own and a connection's: the one room draws both. */
-const MACHINE_IDS = ['local', 'another-machine'];
 /** Agents at work past the main room's workstations, who take the extra room's. */
 const EXTRA_ROOM_AGENTS = 3;
 const READING_TOOL = 'Read';
@@ -239,7 +241,7 @@ export async function seatAgents(
         id,
         palette: index,
         folderName: `project-${index}`,
-        machineId: MACHINE_IDS[index % MACHINE_IDS.length],
+        machineId: 'local',
       }),
     ),
   ]);

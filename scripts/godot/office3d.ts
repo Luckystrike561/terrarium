@@ -26,12 +26,12 @@
  * docs/architecture/img/office3d-roster-<n>.png. It must be drawn at the
  * canvas's own pixels with antialiased edges, as direction B's reference
  * render is, not at the 640 × 360 frame scaled up. The office full of
- * agents, one hovered, is saved as docs/architecture/img/office3d.png, and
- * six agents in the six work states as office3d-icons-zoom1.png, -zoom2.png
- * and -zoom3.png. Before any agent comes in, the office must hold nothing
- * that decides what covers what other than the depth buffer, its glass
- * aside, and its empty frame must be the same, byte for byte, as each
- * frame-time browser's.
+ * agents, one hovered, is saved as docs/architecture/img/office3d.png, six
+ * agents in the six work states as office3d-icons-zoom1.png, -zoom2.png
+ * and -zoom3.png, and two floors stacked as office3d-floors.png. Before any
+ * agent comes in, the office must hold nothing that decides what covers
+ * what other than the depth buffer, its glass aside, and its empty frame
+ * must be the same, byte for byte, as each frame-time browser's.
  *
  * Frame time: in a browser of its own that draws as fast as it can, the
  * office's frames are timed empty and with twenty agents seated at the
@@ -88,6 +88,7 @@ import {
   scaleFailures,
   seatFailures,
 } from './office3dExpectations.js';
+import { FLOORS_IMAGE, stackFloors } from './office3dFloors.js';
 import {
   AGENTS_ON_SCREEN,
   type BootRecord,
@@ -554,7 +555,8 @@ async function runOffice(
   live.push(...seated.failures, ...(await changeActivities(run, seated.ids)));
   const grown = await growTheOffice(run, seated.ids);
   const shrunk = await shrinkTheOffice(run, grown.ids);
-  live.push(...grown.failures, ...shrunk.failures, ...(await checkOverlays(run)));
+  live.push(...grown.failures, ...shrunk.failures, ...(await stackFloors(run, shrunk.ids)));
+  live.push(...(await checkOverlays(run)));
   live.push(...(await emptyTheOffice(run, shrunk.ids)));
   const rosters = await proveRosters(run);
   live.push(...rosters.failures);
@@ -910,6 +912,7 @@ async function main(): Promise<void> {
       OFFICE_IMAGE,
       ...ROSTER_SIZES.map((size) => path.join(IMAGE_DIR, rosterImage(size))),
       ...ICON_ZOOMS.map((zoom) => path.join(IMAGE_DIR, iconImage(zoom))),
+      path.join(IMAGE_DIR, FLOORS_IMAGE),
       SCALE_IMAGE,
       CATALOGUE_IMAGE,
       OCCLUSION_IMAGE,
