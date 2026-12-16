@@ -5,7 +5,8 @@
  * character may walk (floor no floor item stands on), how it walks (a step
  * to one of the eight neighbouring tiles, a diagonal one only past two
  * walkable tiles), which seats have a keyboard before them, what a character
- * plays for what its agent does, and that no overlay leaves the frame.
+ * plays for what its agent does, that no overlay leaves the frame, and that
+ * every work icon stands out from the mint wall and the walnut floor.
  */
 import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
 import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
@@ -48,6 +49,31 @@ const ORIENTATION_FACINGS: Record<string, string> = {
 };
 /** How far a seated character's root may stand from its seat's, in metres. */
 const SEATED_TOLERANCE_M = 0.001;
+/** The work icons' states, as `WorkIcon3D.State` names them. */
+export const WORK_STATES = [
+  'THINKING',
+  'TYPING',
+  'READING',
+  'WAITING_FOR_INPUT',
+  'BLOCKED',
+  'DONE',
+] as const;
+export type WorkState = (typeof WORK_STATES)[number];
+/**
+ * What a work icon is drawn over most: direction B's mint wall and its
+ * shade, and the walnut floor's boards and seams, in its palette's colours.
+ */
+const ICON_BACKDROPS: Record<string, Rgb> = {
+  'mint wall': [0x8f, 0xcf, 0x98],
+  'wall shade': [0x75, 0xb7, 0x80],
+  'walnut floor': [0x7a, 0x4f, 0x2e],
+  'light board': [0x82, 0x55, 0x35],
+  'dark board': [0x73, 0x49, 0x2a],
+  'floor seam': [0x66, 0x42, 0x26],
+};
+/** WCAG 2.2's least contrast for a graphical object (1.4.11) and for text (1.4.3). */
+const EDGE_CONTRAST = 3;
+const GLYPH_CONTRAST = 4.5;
 
 /** One character as `LiveCheckHook3D` publishes it. */
 export interface LiveCharacter3D {
@@ -70,8 +96,8 @@ export interface LiveCharacter3D {
   active: boolean | null;
   /** What its agent waits on the human for: `NONE`, `PERMISSION_REQUEST` or `WAITING_FOR_INPUT`. */
   wait: string | null;
-  bubble: { sprite: string; rect: Rect } | null;
-  badge: { sprite: string; rect: Rect } | null;
+  /** Its work icon, null until it is drawn. */
+  icon: { state: WorkState; rect: Rect } | null;
 }
 
 /** [x, y, width, height] in frame px. */
@@ -98,8 +124,12 @@ export interface LiveState3D {
     lines: string[];
   } | null;
   jars: Array<{ id: string; beans: number; rect: Rect }>;
-  hasArt: boolean;
+  /** The work icons' ink (their ring and glyphs) and the fill of each state. */
+  iconPalette: { ink: Rgb; fills: Record<WorkState, Rgb> };
 }
+
+/** A colour's 8-bit sRGB channels. */
+export type Rgb = [number, number, number];
 
 /** From this zoom on characters are drawn with the near body, as OfficeLive3D switches them. */
 export const NEAR_ZOOM = 2;
@@ -319,7 +349,7 @@ export function settledFailures(character: LiveCharacter3D, activity: Activity):
   return failures;
 }
 
-/** Every bubble, badge, label and jar whole inside the frame. */
+/** Every work icon, label and jar whole inside the frame. */
 export function overlayFailures(
   label: string,
   state: LiveState3D,
@@ -327,8 +357,7 @@ export function overlayFailures(
 ): string[] {
   const rects: Array<[string, Rect]> = [];
   for (const character of state.characters) {
-    if (character.bubble) rects.push([`agent ${character.id}'s bubble`, character.bubble.rect]);
-    if (character.badge) rects.push([`agent ${character.id}'s badge`, character.badge.rect]);
+    if (character.icon) rects.push([`agent ${character.id}'s icon`, character.icon.rect]);
   }
   if (state.label) rects.push(['the label', state.label.card]);
   if (state.label?.gauge) rects.push(['the gauge', state.label.gauge]);
@@ -342,6 +371,44 @@ export function overlayFailures(
       ([what, rect]) =>
         `${label}: ${what} at ${rect.join(', ')} leaves the ${frame.width} × ${frame.height} frame`,
     );
+}
+
+/**
+ * Every state's icon parted from each backdrop by its ring or its fill, and
+ * its glyph readable on its fill.
+ */
+export function iconContrastFailures(palette: LiveState3D['iconPalette']): string[] {
+  const failures: string[] = [];
+  for (const state of WORK_STATES) {
+    const fill = palette.fills[state];
+    if (!fill) {
+      failures.push(`${state}: no fill`);
+      continue;
+    }
+    const glyph = contrastRatio(palette.ink, fill);
+    if (glyph < GLYPH_CONTRAST)
+      failures.push(`${state}: glyph ${glyph.toFixed(2)}:1 on its ${fill.join(', ')} fill`);
+    for (const [backdrop, color] of Object.entries(ICON_BACKDROPS)) {
+      const edge = Math.max(contrastRatio(palette.ink, color), contrastRatio(fill, color));
+      if (edge < EDGE_CONTRAST)
+        failures.push(`${state}: ${edge.toFixed(2)}:1 against the ${backdrop} ${color.join(', ')}`);
+    }
+  }
+  return failures;
+}
+
+/** WCAG 2.2's contrast ratio of two colours. */
+function contrastRatio(a: Rgb, b: Rgb): number {
+  const [darker, lighter] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => x - y);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function relativeLuminance(color: Rgb): number {
+  const [r, g, b] = color.map((channel) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
 function itemOf(

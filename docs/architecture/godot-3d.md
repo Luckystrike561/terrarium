@@ -1,6 +1,6 @@
 # Godot client: the 3D scene
 
-The Godot export holds a second office scene, in 3D, next to the pixel-art one, drawn in direction B ([style-b.md](style-b.md)): low-poly hard-surface models generated in Blender from the office manifest, flat matte colours, soft contact occlusion baked into the models, an orthographic camera on the same 32 × 16 grid. It shows the bundled default layout (22 × 16, revision 3) as a diorama: the walnut floor and its rugs, the two back walls cut away, the glass partitions and the entrance door, every one of its 92 furniture placements generated from the office manifest, and, live from the server's `/ws`, every agent of every floor as a worker who comes in at the door, walks to a seat, sits down and plays what its agent does, with the 2D office's badges, bubbles, label and quota jars over it ([Live agents](#live-agents)). The room is the bundled default layout whatever `layout.json` the server serves, because the models are built from it.
+The Godot export holds a second office scene, in 3D, next to the pixel-art one, drawn in direction B ([style-b.md](style-b.md)): low-poly hard-surface models generated in Blender from the office manifest, flat matte colours, soft contact occlusion baked into the models, an orthographic camera on the same 32 × 16 grid. It shows the bundled default layout (22 × 16, revision 3) as a diorama: the walnut floor and its rugs, the two back walls cut away, the glass partitions and the entrance door, every one of its 92 furniture placements generated from the office manifest, and, live from the server's `/ws`, every agent of every floor as a worker who comes in at the door, walks to a seat, sits down and plays what its agent does, with its work icon, label and the quota jars over it ([Live agents](#live-agents)). The room is the bundled default layout whatever `layout.json` the server serves, because the models are built from it.
 
 The 2D scene stays the default. The export starts in it unless told otherwise, `npm run godot:check` checks it unchanged, and it never downloads the 3D models: the export keeps them beside its pack, and only a 3D scene fetches them.
 
@@ -36,7 +36,8 @@ godot/
   scripts/office_walkways_3d.gd Where characters walk: the walkable tiles (an A* over them), the door, the standing spots
   scripts/agent_seating_3d.gd   The seat rule: which seat, or which standing spot, an agent that joins is given
   scripts/office_live_3d.gd     The live agents as characters: in at the door, to a seat, the clip for what each does, out again
-  scripts/office_overlays_3d.gd Badges, bubbles, the hovered label and the quota jars, projected every frame and kept in the frame
+  scripts/office_overlays_3d.gd The work icons, the hovered label and the quota jars, projected every frame and kept in the frame
+  scripts/work_icon_3d.gd       One agent's work icon: its six states, the state an agent is in, the chip drawn in frame px
   scripts/live_check_hook_3d.gd The check's view of the live office, read when it asks
   scripts/character_3d.gd       One worker: walking tile to tile in eight directions, sitting down, seated, standing up, fading in or out
   scripts/office_light_3d.gd    Direction B's sun, ambient light and backdrop, every 3D scene's
@@ -339,9 +340,26 @@ A character changes clip by cross-fading over 0.2 s, and starts its loops a gold
 
 ### Overlays
 
-`OfficeOverlays3D` draws, in a canvas layer over the room, the 2D office's own overlays: each character's status badge, its speech bubble when one is up, the label of the character under the pointer (the same `AgentLabel`), and one coffee-bean jar per quota meter (the same `QuotaJars`) standing 2 px over the coffee machine's top. Each frame, it projects the top of each character's hair (wherever the clip has put the head) and the machine's top through the camera, and places the overlays where the 2D office places them over a 32 px figure: the bubble's bottom 4 px over the head, the badge's centre 13 px to its right, the label's bottom 12 px over it, all scaled by the zoom with the badge and bubble sprites, as the 2D office scales them. The label and the jars keep their size in frame px at every zoom. They always face the viewer, because they are drawn in screen space.
+`OfficeOverlays3D` draws, in a canvas layer over the room, each character's work icon, the label of the character under the pointer (the 2D office's `AgentLabel`), and one coffee-bean jar per quota meter (the 2D office's `QuotaJars`) standing 2 px over the coffee machine's top. Each frame, it projects the top of each character's hair (wherever the clip has put the head) and the machine's top through the camera: the icon is centred over the head, its bottom 3 px over it, and the hovered label's bottom 2 px over the icon. All of them keep their size in frame px at every zoom, so an icon's stroke keeps its weight while the camera zooms, and they always face the viewer, because they are drawn in screen space.
 
-**Clamping.** Every overlay slides along each axis only as far as keeps it whole in the frame (the 2D overlays' rule for the label, applied to all of them): a badge, a bubble or a label never leaves the frame, a character's off it included, and one that fits needs no slide.
+**Work icons.** `WorkIcon3D` is one set of six, drawn in direction B rather than taken from the 2D office's pixel sprites: a 13 × 13 px chip with 4 px corners in a 1.5 px charcoal ring (`#333537`, the partition frames' charcoal), a glyph in the same stroke with round caps, and a pastel fill, each a colour of the B palette lifted to OKLab lightness 0.82 with its hue and chroma kept, but the warm bulb, which is lighter already. Drawn with antialiasing at the window's pixels, as the room is ([Render resolution](#render-resolution)).
+
+| State             | When                                                  | Glyph                 | Fill from                           |
+| ----------------- | ----------------------------------------------------- | --------------------- | ----------------------------------- |
+| Thinking          | at work, no tool running                              | three dots            | the baseboard's lavender, `#BCC1E9` |
+| Typing            | running a tool its module does not read with          | a prompt and a cursor | the reception accent, `#66DCC9`     |
+| Reading           | running a tool its module reads with                  | an open book          | the binders' blue, `#A1C6FE`        |
+| Waiting for input | done, and waiting for the human to answer             | a question mark       | the lamps' warm bulb, `#FFE2A8`     |
+| Blocked           | waiting for a permission (outranks every other state) | an exclamation mark   | the accent chair's red, `#FEABA3`   |
+| Done              | its turn ended                                        | a check               | the plants' sunlit leaf, `#9BD4AB`  |
+
+The ring parts every chip from the mint wall (6.77:1, 5.19:1 on its shade), where the pastel fills are too close to the mint to do it alone, and the fill parts it from the walnut floor (3.51:1 at the least, the blocked chip on the light board), where the charcoal ring alone is not enough (about 1.7:1). Every glyph reads at 6.78:1 or more on its fill. `npm run godot:office3d` holds each state to 3:1 against every one of those six colours and to 4.5:1 for its glyph.
+
+![Six agents in the six work states at zoom 1](img/office3d-icons-zoom1.png)
+![The same six at zoom 2](img/office3d-icons-zoom2.png)
+![The same six at zoom 3](img/office3d-icons-zoom3.png)
+
+**Clamping.** Every overlay slides along each axis only as far as keeps it whole in the frame (the 2D overlays' rule for the label, applied to all of them): an icon or a label never leaves the frame, a character's off it included, and one that fits needs no slide.
 
 ### Checked
 
@@ -349,10 +367,10 @@ A character changes clip by cross-fading over 0.2 s, and starts its loops a gold
 
 - **Boot.** On a server of its own whose omp sessions already hold the production roster's shape (twenty-four agents, every one done but the last) before the page opens: no asset message reaches the page, the boot record counts all twenty-four applied and spawned, and once settled the one at work types at a workstation and every other rests.
 - **Seating.** Twenty agents, every other one on another machine's floor, come in at the door, each step of each trail to a walkable neighbour (a diagonal one past two walkable tiles), the first from the tile in front of the door, the last on the tile its seat is approached from, each seated on a workstation, playing `type`, its PC on.
-- **Activities.** One agent reads, one waits for a permission, one is done and one waits for input: each character plays the table's clip on its seat and shows the current client's badge and bubble.
+- **Work states.** Six agents seated side by side think, type, read, wait for input, are blocked on a permission and are done: each character plays the table's clip on its seat and shows that state's work icon, every state's ring or fill clears 3:1 against the mint wall, its shade, and the walnut boards and seams, its glyph 4.5:1 on its fill, and the six are saved at zooms 1, 2 and 3 (`office3d-icons-zoom1.png` to `-zoom3.png`), every icon the same 13 × 13 frame px at each.
 - **Overflow.** Agents join until every seat is taken and two more: the last workstations, then the lounge seats, where an agent at work sits and never types, then the standing spots by the door, in order. The agent that is done and the one that waits for input hand their workstations to two of them, each typing once seated, and sit or stand where those were, resting. No agent at work is then away from a keyboard while one not active holds a workstation.
 - **Leaving.** An agent at a workstation leaves: its character walks out at the door and fades, an agent at work moves from a lounge seat to the freed workstation and a standing one takes the freed lounge seat.
-- **Overlays and bodies.** Quota meters stand as jars on the coffee machine, a hovered character shows its label, and wheeled in to the frame's corner, where most characters are off the frame, no badge, bubble, label or jar leaves it. Every character is drawn with its far body at the fitted view and with its near one wheeled in.
+- **Overlays and bodies.** Quota meters stand as jars on the coffee machine, a hovered character shows its label over its icon, and wheeled in to the frame's corner, where most characters are off the frame, no icon, label or jar leaves it. Every character is drawn with its far body at the fitted view and with its near one wheeled in.
 - **Every seat posed.** Every seat a workstation exactly when a drawn-up chair faces a desk-height top with a PC facing it or a laptop on it, its keyboard that PC's or that laptop's, and every other seat a lounge seat with nothing to type on.
 
 Then every agent leaves and the office is empty again. No seat is held twice, none in the CTO's office, and a workstation's PC is on exactly while its agent sits at it at work, at every step.

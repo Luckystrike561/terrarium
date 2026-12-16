@@ -22,7 +22,8 @@
  * `office3dLive.ts`. It must be drawn at the canvas's own pixels with
  * antialiased edges, as direction B's reference render is, not at the
  * 640 × 360 frame scaled up. The office full of agents, one hovered, is saved as
- * docs/architecture/img/office3d.png. Before any agent comes in, the office
+ * docs/architecture/img/office3d.png, and six agents side by side in the six
+ * work states as office3d-icons-zoom1.png, -zoom2.png and -zoom3.png. Before any agent comes in, the office
  * must hold nothing that decides what covers what other than the depth
  * buffer, its glass aside, and its empty frame must be the same, byte for
  * byte, as each frame-time browser's.
@@ -90,6 +91,7 @@ import {
   checkOverlays,
   emptyTheOffice,
   fillTheOffice,
+  ICON_ZOOMS,
   leaveAWorkstation,
   type LiveRun,
   measureFrames,
@@ -117,6 +119,7 @@ const OFFICE_IMAGE = path.join(IMAGE_DIR, 'office3d.png');
 const SCALE_IMAGE = path.join(IMAGE_DIR, 'office3d-scale.png');
 const CATALOGUE_IMAGE = path.join(IMAGE_DIR, 'office3d-catalogue.png');
 const OCCLUSION_IMAGE = path.join(IMAGE_DIR, 'office3d-occlusion.png');
+const iconImage = (zoom: number) => path.join(IMAGE_DIR, `office3d-icons-zoom${zoom}.png`);
 const ROUTE = '/godot/';
 const PROOF_HOOK = '__terrariumGridProof';
 const OFFICE_HOOK = '__terrariumOffice3d';
@@ -524,9 +527,16 @@ async function runOffice(
       fs.writeFileSync(OFFICE_IMAGE, png);
       shotFailures.push(...windowDensityFailures('office3d', frame, blurredPixels));
     },
+    iconShot: async (zoom) => {
+      const { frame, blurredPixels, png } = await captureFrame(page);
+      fs.writeFileSync(iconImage(zoom), png);
+      shotFailures.push(
+        ...windowDensityFailures(`office3d icons at zoom ${zoom}`, frame, blurredPixels),
+      );
+    },
   };
   const seated = await seatAgents(run);
-  const live = [...seated.failures, ...(await changeActivities(run, seated.ids))];
+  const live = [...seated.failures, ...(await changeActivities(run))];
   const overflow = await fillTheOffice(run, seated.ids);
   const leave = await leaveAWorkstation(run, overflow.ids);
   live.push(...overflow.failures, ...leave.failures, ...(await checkOverlays(run)));
@@ -611,6 +621,7 @@ async function runFrameTime(
       frame: GODOT_FRAME,
       stretch: STRETCH,
       screenshot: async () => {},
+      iconShot: async () => {},
     };
     const emptyOffice = (await captureFrame(page)).png;
     const empty = await measureFrames(page);
@@ -825,9 +836,14 @@ async function main(): Promise<void> {
         2,
       ),
     );
-    const written = [PROOF_IMAGE, OFFICE_IMAGE, SCALE_IMAGE, CATALOGUE_IMAGE, OCCLUSION_IMAGE].map(
-      (image) => path.relative(REPO_ROOT, image),
-    );
+    const written = [
+      PROOF_IMAGE,
+      OFFICE_IMAGE,
+      ...ICON_ZOOMS.map(iconImage),
+      SCALE_IMAGE,
+      CATALOGUE_IMAGE,
+      OCCLUSION_IMAGE,
+    ].map((image) => path.relative(REPO_ROOT, image));
     console.log(`[godot:office3d] wrote ${written.join(', ')}`);
     const failures = [
       ...proof.failures,
