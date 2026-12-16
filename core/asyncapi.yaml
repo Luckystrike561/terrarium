@@ -116,7 +116,7 @@ components:
         - $ref: '#/components/schemas/AreaMappingsLoaded'
         # Connections and floors
         - $ref: '#/components/schemas/ConnectionsLoaded'
-        - $ref: '#/components/schemas/ConnectionAddResult'
+        - $ref: '#/components/schemas/ConnectionSaveResult'
         - $ref: '#/components/schemas/FloorsLoaded'
         # Quotas
         - $ref: '#/components/schemas/QuotaUpdate'
@@ -132,6 +132,7 @@ components:
         - $ref: '#/components/schemas/SetHooksInfoShown'
         - $ref: '#/components/schemas/SaveAreaMappings'
         - $ref: '#/components/schemas/AddConnection'
+        - $ref: '#/components/schemas/EditConnection'
         - $ref: '#/components/schemas/UpdateConnection'
         - $ref: '#/components/schemas/RemoveConnection'
       discriminator: type
@@ -752,10 +753,11 @@ components:
 
     ConnectionsLoaded:
       description: |
-        Every herdr server the office listens to, with its live state. Sent on
+        Every connection the office knows, with its live state. Sent on
         connect and again whenever a connection is added, edited, removed or
         changes state. Privileged (tokened) connections only: the list names
-        SSH targets, and only those clients can change it.
+        SSH targets, and only those clients can change it. A stored password
+        is never sent: `hasPassword` says whether one is set.
       type: object
       additionalProperties: false
       required: [type, connections]
@@ -767,21 +769,22 @@ components:
           items:
             $ref: '#/components/schemas/Connection'
 
-    ConnectionAddResult:
+    ConnectionSaveResult:
       description: |
-        Outcome of one `addConnection`, sent to the client that asked. The
-        connection is saved only when the server reached herdr through it
-        (a `ping` round-trip); otherwise `error` carries the SSH or herdr
-        error text and nothing is saved.
+        Outcome of one `addConnection` or `editConnection`, sent to the client
+        that asked. A connection is saved only once the server reached it: a
+        herdr connection answers a `ping` round-trip, any other SSH connection
+        logs in. Otherwise `error` carries the validation, SSH or herdr error
+        text and nothing is saved.
       type: object
       additionalProperties: false
       required: [type, requestId]
       properties:
         type:
-          const: connectionAddResult
+          const: connectionSaveResult
         requestId:
           type: string
-          description: Echo of the `addConnection.requestId` this answers.
+          description: Echo of the `requestId` this answers.
         error:
           type: string
           description: Why the connection was not saved. Absent on success.
@@ -946,24 +949,27 @@ components:
 
     AddConnection:
       description: |
-        Add a herdr server to listen to. The server checks it with a `ping`
-        round-trip before saving, then answers with `connectionAddResult`.
-        Privileged: an `ssh` connection makes the server open SSH sessions to
-        another machine, so untokened clients are refused.
+        Add a connection. The server checks it before saving (a herdr `ping`
+        round-trip, or an SSH login for any other provider), then answers with
+        `connectionSaveResult`. Privileged: an `ssh` connection makes the
+        server open SSH sessions to another machine, so untokened clients are
+        refused.
       type: object
       additionalProperties: false
-      required: [type, requestId, label, kind]
+      required: [type, requestId, label, kind, provider]
       properties:
         type:
           const: addConnection
         requestId:
           type: string
-          description: Client-chosen id echoed in `connectionAddResult`.
+          description: Client-chosen id echoed in `connectionSaveResult`.
         label:
           type: string
           maxLength: 64
         kind:
           $ref: '#/components/schemas/ConnectionKind'
+        provider:
+          $ref: '#/components/schemas/ConnectionProvider'
         target:
           type: string
           maxLength: 255
@@ -976,21 +982,75 @@ components:
         session:
           type: string
           maxLength: 64
-          description: herdr session name. Absent means herdr's default session.
+          description: herdr session name, `herdr` connections only. Absent means herdr's default session.
+        auth:
+          $ref: '#/components/schemas/ConnectionAuth'
+        password:
+          type: string
+          maxLength: 1024
+          writeOnly: true
+          description: >-
+            The SSH password, required when `auth` is `password`. Stored
+            owner-only on the server and never sent back.
+        isDefault:
+          type: boolean
+          description: Make this the default connection, clearing the flag on every other one.
 
-    UpdateConnection:
-      description: Rename a connection or turn it on or off. Privileged, like `addConnection`.
+    EditConnection:
+      description: |
+        Replace every field of a connection. A change to where it leads or how
+        it logs in is checked like `addConnection` before it is saved. A
+        change of label or default alone is saved at once. Answered with
+        `connectionSaveResult`. Privileged, like `addConnection`.
       type: object
       additionalProperties: false
-      required: [type, id]
+      required: [type, requestId, id, label, kind, provider]
       properties:
         type:
-          const: updateConnection
+          const: editConnection
+        requestId:
+          type: string
+          description: Client-chosen id echoed in `connectionSaveResult`.
         id:
           type: string
         label:
           type: string
           maxLength: 64
+        kind:
+          $ref: '#/components/schemas/ConnectionKind'
+        provider:
+          $ref: '#/components/schemas/ConnectionProvider'
+        target:
+          type: string
+          maxLength: 255
+          pattern: '^(?:[A-Za-z0-9_][A-Za-z0-9._@-]*@)?(?:[A-Za-z0-9][A-Za-z0-9._-]*|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)$|^ssh://(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?(?:[A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$'
+          description: SSH destination, as in `addConnection`.
+        session:
+          type: string
+          maxLength: 64
+          description: herdr session name, `herdr` connections only.
+        auth:
+          $ref: '#/components/schemas/ConnectionAuth'
+        password:
+          type: string
+          maxLength: 1024
+          writeOnly: true
+          description: >-
+            A new SSH password. Absent keeps the stored one, which the client
+            never sees. Switching `auth` to `agent` forgets it.
+        isDefault:
+          type: boolean
+
+    UpdateConnection:
+      description: Turn a connection on or off. Privileged, like `addConnection`.
+      type: object
+      additionalProperties: false
+      required: [type, id, enabled]
+      properties:
+        type:
+          const: updateConnection
+        id:
+          type: string
         enabled:
           type: boolean
 
@@ -1149,12 +1209,14 @@ components:
 
     Connection:
       description: |
-        One herdr server the office listens to. Its agents join the same office
-        as every other agent; their session ids carry the connection id, so
-        equal pane ids on two servers stay two characters.
+        One connection the office knows. A `herdr` connection is watched: its
+        agents join the same office as every other agent, and their session
+        ids carry the connection id, so equal pane ids on two servers stay two
+        characters. Any other provider is saved once its SSH login worked, and
+        reads as `unwatched`: no module reads that application over SSH.
       type: object
       additionalProperties: false
-      required: [id, label, kind, enabled, state]
+      required: [id, label, kind, provider, hasPassword, isDefault, enabled, state]
       properties:
         id:
           type: string
@@ -1162,12 +1224,22 @@ components:
           type: string
         kind:
           $ref: '#/components/schemas/ConnectionKind'
+        provider:
+          $ref: '#/components/schemas/ConnectionProvider'
         target:
           type: string
           description: SSH destination, set for `ssh` connections only.
         session:
           type: string
           description: herdr session name. Absent means herdr's default session.
+        auth:
+          $ref: '#/components/schemas/ConnectionAuth'
+        hasPassword:
+          type: boolean
+          description: Whether the server holds a password for this connection. The password itself is never sent.
+        isDefault:
+          type: boolean
+          description: Whether this is the default connection. At most one is.
         enabled:
           type: boolean
         state:
@@ -1192,17 +1264,37 @@ components:
     ConnectionKind:
       description: >-
         `local` reaches herdr on this machine through its socket. `ssh`
-        forwards the remote herdr socket over OpenSSH.
+        reaches another machine over OpenSSH, forwarding its herdr socket for
+        a `herdr` connection.
       type: string
       enum: [local, ssh]
+
+    ConnectionProvider:
+      description: >-
+        What runs at the far end. `herdr` is watched for its agents.
+        `hermesDesktop` (the Hermes desktop app), `claudeDesktop` (the Claude
+        desktop app) and `genericSsh` (an SSH host with nothing more) are
+        saved once their SSH login worked. A `local` connection is always
+        `herdr`.
+      type: string
+      enum: [herdr, hermesDesktop, claudeDesktop, genericSsh]
+
+    ConnectionAuth:
+      description: >-
+        How an `ssh` connection logs in. `agent` leaves it to OpenSSH: the SSH
+        agent, keys and `~/.ssh/config`. `password` answers the password
+        prompt with the password the server stores. Absent means `agent`.
+      type: string
+      enum: [agent, password]
 
     ConnectionState:
       description: >-
         `connecting` before the first answer, `connected` while herdr answers,
         `reconnecting` after a connection that worked was lost, `error` when an
-        attempt failed (retried in the background), `disabled` when turned off.
+        attempt failed (retried in the background), `disabled` when turned off,
+        `unwatched` for an enabled connection whose provider is not watched.
       type: string
-      enum: [connecting, connected, reconnecting, error, disabled]
+      enum: [connecting, connected, reconnecting, error, disabled, unwatched]
 
     QuotaMeter:
       description: |

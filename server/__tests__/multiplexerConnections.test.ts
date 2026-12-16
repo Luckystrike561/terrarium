@@ -12,6 +12,8 @@ import type {
   MultiplexerModule,
   MultiplexerWatcher,
 } from '../../core/src/provider.js';
+import type { SshLogin } from '../src/sshLogin.js';
+import { localDraft, sshDraft } from './connectionDrafts.js';
 
 let tmpHome: string;
 
@@ -21,16 +23,22 @@ vi.mock('os', async () => {
 });
 
 const { MultiplexerConnections } = await import('../src/multiplexerConnections.js');
-const { parseNewConnection, parseStoredConnection } = await import('../src/connectionSettings.js');
+const { parseConnectionDraft, parseStoredConnection } =
+  await import('../src/connectionSettings.js');
 const { readConnections } = await import('../src/configPersistence.js');
+
+/** Stands in for a password nobody uses: tests must never hold a real one. */
+const FAKE_PASSWORD = 'correct horse battery staple';
 
 /** A multiplexer with one controllable link per endpoint id. */
 function fakeMultiplexer(probeError?: (endpoint: MultiplexerEndpoint) => string | undefined): {
   module: MultiplexerModule;
   links: Map<string, MultiplexerWatcher>;
+  connected: MultiplexerEndpoint[];
   probed: MultiplexerEndpoint[];
 } {
   const links = new Map<string, MultiplexerWatcher>();
+  const connected: MultiplexerEndpoint[] = [];
   const probed: MultiplexerEndpoint[] = [];
   return {
     module: {
@@ -38,6 +46,7 @@ function fakeMultiplexer(probeError?: (endpoint: MultiplexerEndpoint) => string 
       id: 'herdr',
       displayName: 'Fake herdr',
       connect: (endpoint, watcher) => {
+        connected.push(endpoint);
         links.set(endpoint.id, watcher);
         watcher.onState('connecting');
         return { stop: () => links.delete(endpoint.id) };
@@ -48,6 +57,7 @@ function fakeMultiplexer(probeError?: (endpoint: MultiplexerEndpoint) => string 
       },
     },
     links,
+    connected,
     probed,
   };
 }
@@ -56,8 +66,14 @@ function pane(paneId: string, name = 'alpha'): MultiplexedAgent {
   return { paneId, agentKind: 'codex', status: 'working', cwd: '/w', name, task: '' };
 }
 
-function setUp(probeError?: (endpoint: MultiplexerEndpoint) => string | undefined) {
+interface SetUpOptions {
+  probeError?: (endpoint: MultiplexerEndpoint) => string | undefined;
+  loginError?: (login: SshLogin) => string | undefined;
+}
+
+function setUp({ probeError, loginError }: SetUpOptions = {}) {
   const mux = fakeMultiplexer(probeError);
+  const logins: SshLogin[] = [];
   const emitted: { sessionId: string; event: AgentEvent }[] = [];
   const host: ModuleHost = {
     emit: (sessionId, event) => emitted.push({ sessionId, event }),
@@ -68,11 +84,19 @@ function setUp(probeError?: (endpoint: MultiplexerEndpoint) => string | undefine
     multiplexers: [mux.module],
     hostFor: () => host,
     agentModules: new Map(),
+    checkLogin: (login) => {
+      logins.push(login);
+      return Promise.resolve(loginError?.(login));
+    },
   });
   let changes = 0;
   connections.onChange(() => changes++);
   connections.start();
-  return { mux, emitted, connections, changes: () => changes };
+  return { mux, logins, emitted, connections, changes: () => changes };
+}
+
+function terrariumFile(name: string): string {
+  return path.join(tmpHome, '.terrarium', name);
 }
 
 beforeEach(() => {
@@ -88,7 +112,15 @@ describe('MultiplexerConnections', () => {
     const { mux, connections } = setUp();
 
     expect(connections.list()).toEqual([
-      expect.objectContaining({ id: 'local', kind: 'local', enabled: true, state: 'connecting' }),
+      expect.objectContaining({
+        id: 'local',
+        kind: 'local',
+        provider: 'herdr',
+        isDefault: true,
+        hasPassword: false,
+        enabled: true,
+        state: 'connecting',
+      }),
     ]);
     expect([...mux.links.keys()]).toEqual(['local']);
   });
@@ -107,34 +139,36 @@ describe('MultiplexerConnections', () => {
   it('saves and starts a connection only once its probe answered', async () => {
     const { mux, connections } = setUp();
 
-    const error = await connections.add({ label: 'Build box', kind: 'ssh', target: 'buildbox' });
+    const error = await connections.add(sshDraft('Build box', 'buildbox'));
 
     expect(error).toBeUndefined();
     const added = connections.list()[1];
     expect(mux.probed).toEqual([
-      { id: added.id, kind: 'ssh', target: 'buildbox', session: undefined },
+      { id: added.id, kind: 'ssh', target: 'buildbox', password: undefined, session: undefined },
     ]);
     expect(mux.links.has(added.id)).toBe(true);
     expect(readConnections().map((c) => c.id)).toEqual(['local', added.id]);
   });
 
   it('saves nothing when the probe fails, and returns its error text', async () => {
-    const { mux, connections } = setUp(() => 'ssh: Could not resolve hostname nowhere');
+    const { mux, connections } = setUp({
+      probeError: () => 'ssh: Could not resolve hostname nowhere',
+    });
 
-    const error = await connections.add({ label: 'Nowhere', kind: 'ssh', target: 'nowhere' });
+    const error = await connections.add(sshDraft('Nowhere', 'nowhere'));
 
     expect(error).toBe('ssh: Could not resolve hostname nowhere');
     expect(connections.list()).toHaveLength(1);
     expect(mux.links.size).toBe(1);
-    expect(fs.existsSync(path.join(tmpHome, '.terrarium', 'config.json'))).toBe(false);
+    expect(fs.existsSync(terrariumFile('config.json'))).toBe(false);
   });
 
-  it('refuses a second connection to the same herdr server without probing it', async () => {
+  it('refuses a second connection to the same server without probing it', async () => {
     const { mux, connections } = setUp();
 
-    const error = await connections.add({ label: 'Again', kind: 'local' });
+    const error = await connections.add(localDraft('Again'));
 
-    expect(error).toBe('Already listening to that herdr server as "This machine"');
+    expect(error).toBe('Already connected to that server as "This machine"');
     expect(mux.probed).toEqual([]);
   });
 
@@ -142,8 +176,8 @@ describe('MultiplexerConnections', () => {
     const { mux, connections } = setUp();
 
     await Promise.all([
-      connections.add({ label: 'First', kind: 'ssh', target: 'buildbox' }),
-      connections.add({ label: 'Second', kind: 'ssh', target: 'buildbox' }),
+      connections.add(sshDraft('First', 'buildbox')),
+      connections.add(sshDraft('Second', 'buildbox')),
     ]);
 
     expect(connections.list()).toHaveLength(2);
@@ -156,7 +190,7 @@ describe('MultiplexerConnections', () => {
     mux.links.get('local')?.onState('connected');
     mux.links.get('local')?.onSnapshot([pane('w1:p1')]);
 
-    expect(connections.update('local', { enabled: false })).toBeUndefined();
+    expect(connections.update('local', false)).toBeUndefined();
 
     expect(mux.links.has('local')).toBe(false);
     expect(emitted.at(-1)).toEqual({
@@ -165,31 +199,62 @@ describe('MultiplexerConnections', () => {
     });
     expect(connections.list()[0]).toMatchObject({ enabled: false, state: 'disabled' });
 
-    connections.update('local', { enabled: true });
+    connections.update('local', true);
     expect(mux.links.has('local')).toBe(true);
   });
 
-  it('renames the characters of a running connection that names its machine', async () => {
+  it('renames the characters of a running connection without probing or restarting it', async () => {
     const { mux, connections, emitted } = setUp();
-    await connections.add({ label: 'Build box', kind: 'ssh', target: 'buildbox' });
+    await connections.add(sshDraft('Build box', 'buildbox'));
     const id = connections.list()[1].id;
     const link = mux.links.get(id);
     link?.onState('connected');
     link?.onSnapshot([pane('w1:p1')]);
 
-    connections.update(id, { label: 'CI' });
+    expect(await connections.edit(id, sshDraft('CI', 'buildbox'))).toBeUndefined();
     link?.onSnapshot([pane('w1:p1')]);
 
     const names = emitted.flatMap((e) => (e.event.kind === 'sessionInfo' ? [e.event.name] : []));
     expect(names).toEqual(['alpha @Build box', 'alpha @CI']);
+    expect(mux.probed).toHaveLength(1);
+    expect(mux.connected.filter((endpoint) => endpoint.id === id)).toHaveLength(1);
   });
 
-  it('rejects an invalid label and an unknown id without changing anything', () => {
-    const { connections } = setUp();
+  it('checks an edit to a new destination first, keeps the old one when it fails, and restarts on the new one', async () => {
+    const { mux, connections } = setUp({
+      probeError: (endpoint) =>
+        endpoint.target === 'nowhere' ? 'ssh: Could not resolve hostname nowhere' : undefined,
+    });
+    await connections.add(sshDraft('Build box', 'buildbox'));
+    const id = connections.list()[1].id;
 
-    expect(connections.update('local', { label: '   ' })).toBe('Give the connection a label');
-    expect(connections.update('nope', { enabled: false })).toBe('No connection nope');
+    expect(await connections.edit(id, sshDraft('Build box', 'nowhere'))).toBe(
+      'ssh: Could not resolve hostname nowhere',
+    );
+    expect(readConnections()[1]).toMatchObject({ target: 'buildbox' });
+
+    expect(await connections.edit(id, sshDraft('Build box', 'ssh://ci@buildbox:2222'))).toBe(
+      undefined,
+    );
+    expect(readConnections()[1]).toMatchObject({ target: 'ssh://ci@buildbox:2222' });
+    expect(mux.connected.filter((endpoint) => endpoint.id === id).map((e) => e.target)).toEqual([
+      'buildbox',
+      'ssh://ci@buildbox:2222',
+    ]);
+  });
+
+  it('rejects an unknown id, a malformed on/off, and an edit onto another connection', async () => {
+    const { connections } = setUp();
+    await connections.add(sshDraft('Build box', 'buildbox'));
+    const id = connections.list()[1].id;
+
+    expect(connections.update('nope', false)).toBe('No connection nope');
+    expect(connections.update('local', 'yes')).toBe('Say whether to turn the connection on or off');
     expect(connections.remove('nope')).toBe('No connection nope');
+    expect(await connections.edit('nope', localDraft('x'))).toBe('No connection nope');
+    expect(await connections.edit(id, localDraft('Mirror'))).toBe(
+      'Already connected to that server as "This machine"',
+    );
     expect(connections.list()[0]).toMatchObject({ label: 'This machine', enabled: true });
   });
 
@@ -213,8 +278,8 @@ describe('MultiplexerConnections', () => {
 
   it('reads connections back after a restart, starting only the enabled ones', async () => {
     const first = setUp();
-    await first.connections.add({ label: 'Night', kind: 'local', session: 'night' });
-    first.connections.update('local', { enabled: false });
+    await first.connections.add(localDraft('Night', { session: 'night' }));
+    first.connections.update('local', false);
     first.connections.stop();
 
     const second = setUp();
@@ -225,9 +290,162 @@ describe('MultiplexerConnections', () => {
     ]);
     expect([...second.mux.links.keys()]).toEqual([second.connections.list()[1].id]);
   });
+
+  it('keeps one default: choosing another clears the old one, and it survives a restart', async () => {
+    const first = setUp();
+    await first.connections.add(sshDraft('Build box', 'buildbox', { isDefault: true }));
+    const id = first.connections.list()[1].id;
+
+    expect(first.connections.list().map((c) => [c.label, c.isDefault])).toEqual([
+      ['This machine', false],
+      ['Build box', true],
+    ]);
+    await first.connections.edit('local', localDraft('This machine', { isDefault: true }));
+    first.connections.stop();
+
+    const second = setUp();
+    expect(second.connections.list().find((c) => c.isDefault)?.id).toBe('local');
+    expect(second.connections.list().find((c) => c.id === id)?.isDefault).toBe(false);
+  });
+});
+
+describe('connection passwords', () => {
+  it('logs in with the password, stores it owner-only apart from config.json, and never lists it', async () => {
+    const { mux, connections } = setUp();
+
+    const error = await connections.add(
+      sshDraft('Build box', 'buildbox', { auth: 'password' }, FAKE_PASSWORD),
+    );
+
+    expect(error).toBeUndefined();
+    const added = connections.list()[1];
+    expect(added).toMatchObject({ auth: 'password', hasPassword: true });
+    expect(JSON.stringify(connections.list())).not.toContain(FAKE_PASSWORD);
+    expect(mux.probed[0]).toMatchObject({ password: FAKE_PASSWORD });
+    expect(mux.connected.at(-1)).toMatchObject({ id: added.id, password: FAKE_PASSWORD });
+    expect(fs.readFileSync(terrariumFile('config.json'), 'utf8')).not.toContain(FAKE_PASSWORD);
+    expect(JSON.parse(fs.readFileSync(terrariumFile('connection-secrets.json'), 'utf8'))).toEqual({
+      [added.id]: FAKE_PASSWORD,
+    });
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(terrariumFile('connection-secrets.json')).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it('round-trips through a restart: the connection logs in with its stored password again', async () => {
+    const first = setUp();
+    await first.connections.add(
+      sshDraft('Build box', 'buildbox', { auth: 'password' }, FAKE_PASSWORD),
+    );
+    const id = first.connections.list()[1].id;
+    first.connections.stop();
+
+    const second = setUp();
+
+    expect(second.connections.list()[1]).toMatchObject({ id, auth: 'password', hasPassword: true });
+    expect(second.mux.connected.find((endpoint) => endpoint.id === id)).toMatchObject({
+      password: FAKE_PASSWORD,
+    });
+  });
+
+  it('keeps the stored password through an edit that brings none, and forgets it when the login changes to the agent', async () => {
+    const { mux, connections } = setUp();
+    await connections.add(sshDraft('Build box', 'buildbox', { auth: 'password' }, FAKE_PASSWORD));
+    const id = connections.list()[1].id;
+
+    expect(await connections.edit(id, sshDraft('Renamed', 'buildbox', { auth: 'password' }))).toBe(
+      undefined,
+    );
+    expect(connections.list()[1]).toMatchObject({ label: 'Renamed', hasPassword: true });
+    expect(mux.probed).toHaveLength(1);
+
+    expect(await connections.edit(id, sshDraft('Renamed', 'buildbox'))).toBeUndefined();
+    expect(mux.probed.at(-1)).toMatchObject({ password: undefined });
+    expect(connections.list()[1]).toMatchObject({ auth: 'agent', hasPassword: false });
+    expect(fs.readFileSync(terrariumFile('connection-secrets.json'), 'utf8')).not.toContain(
+      FAKE_PASSWORD,
+    );
+  });
+
+  it('asks for a password a password login does not have', async () => {
+    const { mux, connections } = setUp();
+
+    expect(await connections.add(sshDraft('Build box', 'buildbox', { auth: 'password' }))).toBe(
+      'Enter the SSH password',
+    );
+    expect(await connections.edit('local', sshDraft('x', 'buildbox', { auth: 'password' }))).toBe(
+      'Enter the SSH password',
+    );
+    expect(mux.probed).toEqual([]);
+  });
+
+  it('removing a connection forgets its password', async () => {
+    const { connections } = setUp();
+    await connections.add(sshDraft('Build box', 'buildbox', { auth: 'password' }, FAKE_PASSWORD));
+
+    connections.remove(connections.list()[1].id);
+
+    expect(fs.readFileSync(terrariumFile('connection-secrets.json'), 'utf8')).not.toContain(
+      FAKE_PASSWORD,
+    );
+  });
+});
+
+describe('connections no module watches', () => {
+  it('logs in over SSH instead of probing herdr, starts no link, and reads as unwatched', async () => {
+    const { mux, logins, connections } = setUp();
+
+    const error = await connections.add(
+      sshDraft(
+        'Studio',
+        'luc@studio',
+        { provider: 'claudeDesktop', auth: 'password' },
+        FAKE_PASSWORD,
+      ),
+    );
+
+    expect(error).toBeUndefined();
+    expect(logins).toEqual([{ target: 'luc@studio', password: FAKE_PASSWORD }]);
+    expect(mux.probed).toEqual([]);
+    expect(mux.links.size).toBe(1);
+    expect(connections.list()[1]).toMatchObject({
+      provider: 'claudeDesktop',
+      state: 'unwatched',
+      hasPassword: true,
+    });
+  });
+
+  it('saves nothing when the login fails, and returns the SSH error', async () => {
+    const { connections } = setUp({
+      loginError: () => 'luc@studio: Permission denied (publickey,password).',
+    });
+
+    expect(
+      await connections.add(sshDraft('Studio', 'luc@studio', { provider: 'hermesDesktop' })),
+    ).toBe('luc@studio: Permission denied (publickey,password).');
+    expect(connections.list()).toHaveLength(1);
+  });
+
+  it('lets one host run several applications', async () => {
+    const { connections } = setUp();
+
+    await connections.add(sshDraft('Studio herdr', 'studio'));
+    await connections.add(sshDraft('Studio Hermes', 'studio', { provider: 'hermesDesktop' }));
+    await connections.add(sshDraft('Studio shell', 'studio', { provider: 'genericSsh' }));
+
+    expect(connections.list().map((c) => c.label)).toEqual([
+      'This machine',
+      'Studio herdr',
+      'Studio Hermes',
+      'Studio shell',
+    ]);
+  });
 });
 
 describe('connection settings validation', () => {
+  const draft = (fields: Record<string, unknown>) =>
+    parseConnectionDraft({ label: 'x', provider: 'herdr', ...fields });
+
   it('accepts an SSH target in every destination form OpenSSH takes', () => {
     for (const target of [
       'buildbox',
@@ -238,36 +456,72 @@ describe('connection settings validation', () => {
       'ssh://[::1]:22',
       'luc@buildbox@bastion.example.com',
     ]) {
-      expect(parseNewConnection({ label: 'x', kind: 'ssh', target })).toEqual({
-        label: 'x',
-        kind: 'ssh',
-        target,
-        session: undefined,
+      expect(draft({ kind: 'ssh', target })).toEqual({
+        fields: {
+          label: 'x',
+          kind: 'ssh',
+          provider: 'herdr',
+          target,
+          session: undefined,
+          auth: 'agent',
+          isDefault: false,
+        },
       });
     }
   });
 
   it('refuses targets ssh would read as an option, split, or expand into ssh_config, and session names that leave their directory', () => {
-    expect(parseNewConnection({ label: 'x', kind: 'ssh', target: '-oProxyCommand=sh' })).toEqual({
+    expect(draft({ kind: 'ssh', target: '-oProxyCommand=sh' })).toEqual({
       error: 'SSH targets cannot start with "-"',
     });
-    expect(parseNewConnection({ label: 'x', kind: 'ssh', target: 'a b' })).toEqual({
+    expect(draft({ kind: 'ssh', target: 'a b' })).toEqual({
       error: 'SSH targets cannot contain spaces or control characters',
     });
-    expect(parseNewConnection({ label: 'x', kind: 'ssh', target: '' })).toMatchObject({
+    expect(draft({ kind: 'ssh', target: '' })).toMatchObject({
       error: expect.stringContaining('Enter an SSH target'),
     });
     for (const target of ['h$(id)', '$(id)@host', 'a`id`', 'host;id', 'buildbox:2222', '[::1]']) {
-      expect(parseNewConnection({ label: 'x', kind: 'ssh', target })).toEqual({
+      expect(draft({ kind: 'ssh', target })).toEqual({
         error: `"${target}" is not an SSH target: use host, user@host, ssh://user@host:port or an SSH config alias`,
       });
     }
-    expect(parseNewConnection({ label: 'x', kind: 'local', session: '../evil' })).toMatchObject({
+    expect(draft({ kind: 'local', session: '../evil' })).toMatchObject({
       error: expect.stringContaining('herdr session names use'),
     });
-    expect(parseNewConnection({ label: 'x', kind: 'tcp' })).toEqual({
-      error: 'Pick SSH or a local herdr session',
+    expect(draft({ kind: 'tcp' })).toEqual({ error: 'Pick SSH or a local herdr session' });
+  });
+
+  it('refuses an unknown provider or login, and fields the provider or login does not take', () => {
+    expect(draft({ kind: 'ssh', target: 'h', provider: 'vnc' })).toEqual({
+      error: 'Pick what runs there: herdr, Hermes desktop, Claude desktop or generic SSH',
     });
+    expect(draft({ kind: 'local', provider: 'claudeDesktop' })).toEqual({
+      error: 'Only herdr runs as a local session: reach the other applications over SSH',
+    });
+    expect(draft({ kind: 'ssh', target: 'h', provider: 'genericSsh', session: 'night' })).toEqual({
+      error: 'Only herdr connections take a session name',
+    });
+    expect(draft({ kind: 'ssh', target: 'h', auth: 'kerberos' })).toEqual({
+      error: 'Pick how it logs in: the SSH agent and keys, or a password',
+    });
+    expect(draft({ kind: 'ssh', target: 'h', password: FAKE_PASSWORD })).toEqual({
+      error: 'Only a password login takes a password',
+    });
+  });
+
+  it('takes a password only as one line of bounded text', () => {
+    expect(draft({ kind: 'ssh', target: 'h', auth: 'password', password: 'two\nlines' })).toEqual({
+      error: 'Passwords cannot contain line breaks or control characters',
+    });
+    expect(
+      draft({ kind: 'ssh', target: 'h', auth: 'password', password: 'x'.repeat(1025) }),
+    ).toEqual({ error: 'Passwords are at most 1024 characters' });
+    expect(draft({ kind: 'ssh', target: 'h', auth: 'password', password: 42 })).toEqual({
+      error: 'Passwords are text',
+    });
+    expect(
+      draft({ kind: 'ssh', target: 'h', auth: 'password', password: FAKE_PASSWORD }),
+    ).toMatchObject({ password: FAKE_PASSWORD });
   });
 
   it('drops a persisted entry whose id could leave the socket directory', () => {
@@ -277,11 +531,20 @@ describe('connection settings validation', () => {
     expect(parseStoredConnection({ id: 'ok', label: 'x', kind: 'local', enabled: 'yes' })).toBe(
       undefined,
     );
-    expect(parseStoredConnection({ id: 'ok', label: 'x', kind: 'local', enabled: true })).toEqual({
+  });
+
+  it('reads an entry from before providers, logins and defaults as a herdr connection through OpenSSH', () => {
+    expect(
+      parseStoredConnection({ id: 'ok', label: 'x', kind: 'ssh', target: 'pi', enabled: true }),
+    ).toEqual({
       id: 'ok',
       label: 'x',
-      kind: 'local',
+      kind: 'ssh',
+      provider: 'herdr',
+      target: 'pi',
       session: undefined,
+      auth: 'agent',
+      isDefault: false,
       enabled: true,
     });
   });

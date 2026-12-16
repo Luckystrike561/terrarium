@@ -48,6 +48,7 @@ core/                                Protocol + interface definitions
     adapter.ts                       StateAdapter, AssetCache, PersistedAgent, AgentSeat
     paletteUtils.ts                  Palette diversity for character assignment
     normalizeProjectPath.ts
+    sshDestination.ts                SSH destination ↔ host, user, port (the Connections form, floors)
     constants.ts
     assets/                          PNG decoders, manifest helpers, buildFurnitureCatalog, CHARACTER_FRAMES, the office manifest and its validation
 
@@ -57,7 +58,7 @@ server/                              Runtime + Fastify HTTP/WS server + CLI
     server.ts                        Top-level composition (TerrariumServer)
     serverConfig.ts                  server.json record shape
     httpServer.ts                    POST /api/hooks/:providerId, GET /api/health, GET /ws, /godot/ (Godot export, when built), /pixi/ (SPA), and at / the client TERRARIUM_CLIENT picks
-    godotLaunchPage.ts               The Godot export's page launched into the scene TERRARIUM_GODOT_SCENE names
+    godotLaunchPage.ts               The Godot export's page: launched into the scene TERRARIUM_GODOT_SCENE names, the Connections launcher inlined
     clientMessageHandler.ts          Single dispatch point for ClientMessage
     agentRuntime.ts                  Lifecycle core: starts modules, creates/removes agents, restores persisted agents through their module, routes hooks
     agentEventHandler.ts             Applies every module's AgentEvent to CLI-neutral agent state and broadcasts what the office shows
@@ -65,8 +66,10 @@ server/                              Runtime + Fastify HTTP/WS server + CLI
     agentActivityResend.ts           Replays an agent's active state to a connecting client
     sessionRouter.ts                 session_id → agent_id, event buffering, pending sessions (generic, also used by the Claude module)
     multiplexerFeed.ts               Diffs one endpoint's snapshots into AgentEvents
-    multiplexerConnections.ts        Persisted connection list, one feed per enabled connection
-    connectionSettings.ts            Connection model, defaults, validation
+    multiplexerConnections.ts        Persisted connection list: add (checked), edit, on/off, remove, one default, one feed per enabled herdr connection
+    connectionSettings.ts            Connection model (provider, login, default), defaults, validation
+    connectionSecrets.ts             Connection passwords, owner-only, apart from config.json, never sent to a client
+    sshLogin.ts                      Every ssh the server runs: agent or password (askpass) login, the login check
     floors.ts                        Machine identity of a connection, the office's floor list
     paletteAssigner.ts               Server-side palette assignment
     pathKey.ts                       Canonical path key for Maps and identity
@@ -117,12 +120,14 @@ webview-ui/                          React 19 HUD + PixiJS (WebGL) office
   public/fonts/                      FSPixelSansUnicode-Regular.ttf
   src/
     main.tsx, App.tsx                Entry and composition root
+    connectionsMain.tsx, ConnectionsPage.tsx   connections.html: the Connections menu alone, framed by the Godot client
+    godotConnectionsLauncher.ts      Built alone (vite.launcher.config.ts), inlined by the server into the Godot page: button + Alt+Shift+C
     transport/                       createTransport() → WebSocketTransport
     runtime.ts, browserMock.ts, testHooks.ts
     constants.ts, index.css          Webview magic numbers, CSS variables
     notificationSound.ts, changelogData.ts
-    components/                      BottomToolbar, ConnectionsMenu, IntroBubble, ChangelogModal, Tooltip, ui/ …
-    hooks/                           useExtensionMessages.ts (dispatch), introTourState.ts, useIntroTour.ts
+    components/                      BottomToolbar, ConnectionsMenu (+ ConnectionForm, ConnectionRow), IntroBubble, ChangelogModal, Tooltip, ui/ …
+    hooks/                           useExtensionMessages.ts (dispatch), useConnections.ts, introTourState.ts, useIntroTour.ts
       serverMessages/                One handler per message family (agentLifecycle, toolActivity, teamAndContext, asset, settings) and their shared messageContext.ts
     office/
       iso.ts, projection.ts          Iso projection, fitted view
@@ -232,8 +237,8 @@ Agent modules / quota source modules ─reportQuota─→ QuotaBoard ─quotaUpd
 
 `core/asyncapi.yaml` is the contract, pinned to **AsyncAPI 3.0.0** because `@asyncapi/modelina@5.10.1` declares `supportedVersions: ['3.0.0']` only (3.1.0 produces `export type Root = any`). Revisit when Modelina supports 3.1.0.
 
-- **32 ServerMessage variants** (server → client): agent lifecycle and activity, sub-agent activity, team and context usage, assets, settings, hooks consent, connections, floors, quotas.
-- **10 ClientMessage variants** (client → server): `webviewReady`, `closeAgent`, `saveAgentSeats`, `setLastSeenVersion`, `setHooksInfoShown`, `hooksConsentResponse`, `saveAreaMappings`, and the privileged `addConnection`, `updateConnection`, `removeConnection`.
+- **32 ServerMessage variants** (server → client): agent lifecycle and activity, sub-agent activity, team and context usage, assets, settings, hooks consent, connections (`connectionsLoaded`, `connectionSaveResult`), floors, quotas.
+- **11 ClientMessage variants** (client → server): `webviewReady`, `closeAgent`, `saveAgentSeats`, `setLastSeenVersion`, `setHooksInfoShown`, `hooksConsentResponse`, `saveAreaMappings`, and the privileged `addConnection`, `editConnection`, `updateConnection`, `removeConnection`. A connection's `password` is write-only: clients only ever see `hasPassword`.
 
 Both unions use `oneOf` with `discriminator: type`, and every concrete message sets `additionalProperties: false`. `core/src/messages.ts` is generated by `npm run asyncapi:generate` (Modelina with custom constraints: `propertyKey` preserves `type`/`status`, `constant` inlines `const` literals). Never edit it by hand. Regenerate and commit it with every contract change.
 
@@ -270,7 +275,7 @@ Claude agents are tracked inside `providers/claude/` in two modes: hooks (instan
 
 ## Persistence
 
-Everything lives under `~/.terrarium/`: `config.json` (consent and hooks preference per provider, enabled modules, connections, area mappings), `standalone-state.json` (agents, seats), an optional read-only `layout.json`, `server.json` (`{ port, pid, authToken }` discovery), the staged hook script under `hooks/`, and forwarded herdr sockets under `herdr/`. Leftover keys from older installs are ignored, never an error. Nothing writes `layout.json`. Details: [server-runtime.md](docs/architecture/server-runtime.md#persistence).
+Everything lives under `~/.terrarium/`: `config.json` (consent and hooks preference per provider, enabled modules, connections, area mappings), `connection-secrets.json` (connection passwords, mode 0600), `standalone-state.json` (agents, seats), an optional read-only `layout.json`, `server.json` (`{ port, pid, authToken }` discovery), the staged hook script under `hooks/`, the `ssh-askpass` helper, and forwarded herdr sockets under `herdr/`. Leftover keys from older installs are ignored, never an error. Nothing writes `layout.json`. Details: [server-runtime.md](docs/architecture/server-runtime.md#persistence).
 
 ## Office UI
 

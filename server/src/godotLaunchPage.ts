@@ -27,6 +27,32 @@ export function withLaunchScene(page: string, scene: GodotScene): string {
   return page.replace(EMPTY_LAUNCH_ARGUMENTS, `"args":${launchArguments}`);
 }
 
+const BODY_END = '</body>';
+const SCRIPT_END = '</script';
+
+/**
+ * The export's page with the Connections launcher run at the end of its body, inline so the office's first frame
+ * waits on no extra request. The launcher reads the page it opens from its script element. Throws when the page has
+ * no body to end, or when the launcher would close its own script element early.
+ */
+export function withConnectionsLauncher(
+  page: string,
+  launcherSource: string,
+  connectionsPageUrl: string,
+): string {
+  const bodyEnd = page.lastIndexOf(BODY_END);
+  if (bodyEnd === -1) {
+    throw new Error(
+      `The Godot export's index.html has no ${BODY_END} to add the Connections launcher before. Rebuild it with \`npm run godot:export\`.`,
+    );
+  }
+  if (launcherSource.toLowerCase().includes(SCRIPT_END)) {
+    throw new Error(`The Connections launcher cannot be inlined: its source holds "${SCRIPT_END}"`);
+  }
+  const script = `<script type="module" data-connections-page="${connectionsPageUrl}">${launcherSource}</script>`;
+  return `${page.slice(0, bodyEnd)}${script}${page.slice(bodyEnd)}`;
+}
+
 /**
  * The encoding to send a page in, Brotli first, then gzip, as the export's
  * precompressed files are picked. An encoding with `q=0` is refused.

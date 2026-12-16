@@ -7,6 +7,10 @@ import Fastify from 'fastify';
 import * as fs from 'fs';
 import * as path from 'path';
 
+import {
+  CONNECTIONS_PAGE_FILE,
+  GODOT_CONNECTIONS_LAUNCHER_FILE,
+} from '../../core/src/constants.js';
 import type { AgentRuntime } from './agentRuntime.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import type { AssetCache, SetHooksEnabledSideEffect } from './clientMessageHandler.js';
@@ -24,8 +28,16 @@ import {
   WS_CLOSE_FORBIDDEN_ORIGIN,
 } from './constants.js';
 import type { GodotScene } from './godotLaunchPage.js';
-import { encodePage, pickPageEncoding, withLaunchScene } from './godotLaunchPage.js';
+import {
+  encodePage,
+  pickPageEncoding,
+  withConnectionsLauncher,
+  withLaunchScene,
+} from './godotLaunchPage.js';
 import type { AgentState } from './types.js';
+
+/** The Pixi client's page holding the Connections menu, which the Godot client's launcher opens. */
+const CONNECTIONS_PAGE_URL = `${PIXI_ROUTE_PREFIX}/${CONNECTIONS_PAGE_FILE}`;
 
 /** An office client the server can serve while the Godot client replaces the Pixi one. */
 export type OfficeClient = (typeof OFFICE_CLIENTS)[number];
@@ -133,32 +145,71 @@ async function registerOfficeClientRoutes(
   }
   if (godotDir !== undefined) {
     await registerClientRoute(app, GODOT_ROUTE_PREFIX, { root: godotDir, preCompressed: true });
-    const scene = options.godotScene ?? DEFAULT_GODOT_SCENE;
-    if (scene !== DEFAULT_GODOT_SCENE) {
-      const pages = [`${GODOT_ROUTE_PREFIX}/`, `${GODOT_ROUTE_PREFIX}/${GODOT_INDEX_FILE}`];
-      const rootPages = rootIsGodot ? ['/', `/${GODOT_INDEX_FILE}`] : [];
-      registerGodotLaunchPage(app, godotDir, scene, [...pages, ...rootPages]);
-    }
+    const pages = [`${GODOT_ROUTE_PREFIX}/`, `${GODOT_ROUTE_PREFIX}/${GODOT_INDEX_FILE}`];
+    const rootPages = rootIsGodot ? ['/', `/${GODOT_INDEX_FILE}`] : [];
+    registerGodotPage(
+      app,
+      godotDir,
+      {
+        scene: options.godotScene ?? DEFAULT_GODOT_SCENE,
+        launcherPath: connectionsLauncherPath(pixiDir),
+      },
+      [...pages, ...rootPages],
+    );
   }
 }
 
+/** The Connections launcher the Pixi client's build holds, or undefined when there is no build to open it from. */
+function connectionsLauncherPath(pixiDir: string | undefined): string | undefined {
+  if (pixiDir === undefined) return undefined;
+  const launcherPath = path.join(pixiDir, GODOT_CONNECTIONS_LAUNCHER_FILE);
+  if (fs.existsSync(launcherPath)) return launcherPath;
+  console.warn(
+    `[Terrarium] ${launcherPath} is missing: the Godot client is served without its Connections menu. Rebuild with \`npm run build\`.`,
+  );
+  return undefined;
+}
+
+interface GodotPageAdditions {
+  readonly scene: GodotScene;
+  readonly launcherPath?: string;
+}
+
+function godotPage(
+  indexHtml: string,
+  launcherSource: string | undefined,
+  scene: GodotScene,
+): string {
+  const launched = scene === DEFAULT_GODOT_SCENE ? indexHtml : withLaunchScene(indexHtml, scene);
+  if (launcherSource === undefined) return launched;
+  return withConnectionsLauncher(launched, launcherSource, CONNECTIONS_PAGE_URL);
+}
+
 /**
- * The export's page at `urls`, launching its engine into `scene`, in place of
- * the file as `npm run godot:export` wrote it. Read per request like the
- * export's other files, so a re-export is served at once, and compressed as
- * its precompressed siblings would be. Checks the page once up front.
+ * The export's page at `urls`, launching its engine into the scene asked for and carrying the Connections launcher,
+ * in place of the file as `npm run godot:export` wrote it. Read per request like the export's other files, so a
+ * re-export is served at once, and compressed as its precompressed siblings would be. Checks the page once up front.
  */
-function registerGodotLaunchPage(
+function registerGodotPage(
   app: FastifyInstance,
   godotDir: string,
-  scene: GodotScene,
+  additions: GodotPageAdditions,
   urls: readonly string[],
 ): void {
   const indexPath = path.join(godotDir, GODOT_INDEX_FILE);
-  withLaunchScene(fs.readFileSync(indexPath, 'utf8'), scene);
+  const { scene, launcherPath } = additions;
+  godotPage(
+    fs.readFileSync(indexPath, 'utf8'),
+    launcherPath === undefined ? undefined : fs.readFileSync(launcherPath, 'utf8'),
+    scene,
+  );
   for (const url of urls) {
     app.get(url, async (req, reply) => {
-      const page = withLaunchScene(await fs.promises.readFile(indexPath, 'utf8'), scene);
+      const page = godotPage(
+        await fs.promises.readFile(indexPath, 'utf8'),
+        launcherPath === undefined ? undefined : await fs.promises.readFile(launcherPath, 'utf8'),
+        scene,
+      );
       const encoding = pickPageEncoding(req.headers['accept-encoding']);
       reply
         .header('content-type', 'text/html; charset=utf-8')

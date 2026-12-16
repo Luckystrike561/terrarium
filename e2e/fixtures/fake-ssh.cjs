@@ -2,7 +2,9 @@
 
 // Stands in for the OpenSSH client at its process boundary: same argv, same exit codes, the same stderr lines for
 // the failures the server reports. Hosts are read from fake-ssh-hosts.json next to this script:
-//   { "<target>": { "home": "/remote/home", "env": { "HERDR_SESSION": "..." }, "refuse": "Permission denied ..." } }
+//   { "<target>": { "home": "/remote/home", "env": { "HERDR_SESSION": "..." }, "refuse": "Permission denied ...",
+//                   "password": "..." } }
+// A host with a password lets in only a password login that asks SSH_ASKPASS for it, as OpenSSH does without a TTY.
 // A remote path is a path on this machine, so "remote" herdr is any socket the test serves under that home.
 
 const fs = require('fs');
@@ -16,7 +18,7 @@ const OPTIONS_WITH_VALUE = new Set(['-o', '-L', '-p', '-i', '-F']);
 const SSH_FAILURE_EXIT_CODE = 255;
 
 function parseArgs(argv) {
-  const parsed = { forward: undefined, target: undefined, command: [] };
+  const parsed = { forward: undefined, target: undefined, command: [], options: {} };
   let i = 0;
   for (; i < argv.length; i++) {
     const arg = argv[i];
@@ -27,12 +29,27 @@ function parseArgs(argv) {
     if (!arg.startsWith('-')) break;
     if (OPTIONS_WITH_VALUE.has(arg)) {
       if (arg === '-L') parsed.forward = argv[i + 1];
+      if (arg === '-o') {
+        // ssh keeps the first value it reads for an option.
+        const [key, value] = argv[i + 1].split('=');
+        if (!(key in parsed.options)) parsed.options[key] = value;
+      }
       i++;
     }
   }
   parsed.target = argv[i];
   parsed.command = argv.slice(i + 1);
   return parsed;
+}
+
+/** What askpass answered, when this login may ask it: BatchMode off and SSH_ASKPASS forced. */
+function askedPassword(options) {
+  const askpass = process.env.SSH_ASKPASS;
+  if (!askpass || process.env.SSH_ASKPASS_REQUIRE !== 'force' || options.BatchMode !== 'no') {
+    return undefined;
+  }
+  const result = spawnSync(askpass, ['password:'], { encoding: 'utf8' });
+  return result.status === 0 ? result.stdout.replace(/\n$/, '') : undefined;
 }
 
 function fail(message) {
@@ -78,11 +95,14 @@ function forward(spec) {
   server.listen(localPath);
 }
 
-const { forward: forwardSpec, target, command } = parseArgs(process.argv.slice(2));
+const { forward: forwardSpec, target, command, options } = parseArgs(process.argv.slice(2));
 fs.appendFileSync(PID_LOG, `${process.pid} ${target}\n`);
 const host = readHosts()[target];
 if (!host) fail(`ssh: Could not resolve hostname ${target}: Name or service not known`);
 if (host.refuse) fail(host.refuse);
+if (host.password !== undefined && askedPassword(options) !== host.password) {
+  fail(`${target}: Permission denied (publickey,password).`);
+}
 
 if (command.length > 0) {
   // sshd hands the joined command to the remote login shell, so run it rather than echoing the hosts file.

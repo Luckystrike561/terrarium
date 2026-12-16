@@ -46,7 +46,10 @@
     },
     "webview-ui": {
       "entry": [
-        "test/**/*.ts"
+        "test/**/*.ts",
+        "src/connectionsMain.tsx",
+        "src/godotConnectionsLauncher.ts",
+        "vite.launcher.config.ts"
       ],
       "project": [
         "src/**/*.{ts,tsx}"

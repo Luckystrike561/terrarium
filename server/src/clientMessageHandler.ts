@@ -11,7 +11,7 @@ import {
   setHooksEnabled,
   writeConfig,
 } from './configPersistence.js';
-import { parseNewConnection } from './connectionSettings.js';
+import { type ConnectionDraft, parseConnectionDraft } from './connectionSettings.js';
 import { HUE_SHIFT_MAX_DEG } from './constants.js';
 import { listFloors } from './floors.js';
 import { readLayoutFromFile } from './layoutPersistence.js';
@@ -186,28 +186,22 @@ export function handleClientMessage(
       break;
     }
 
-    case 'addConnection': {
-      const requestId = typeof msg.requestId === 'string' ? msg.requestId : '';
-      const connections = changeableConnections(ctx);
-      if (typeof connections === 'string') {
-        send({ type: 'connectionAddResult', requestId, error: connections });
-        break;
-      }
-      const connection = parseNewConnection(msg);
-      if ('error' in connection) {
-        send({ type: 'connectionAddResult', requestId, error: connection.error });
-        break;
-      }
-      void connections
-        .add(connection)
-        .then((error) => send({ type: 'connectionAddResult', requestId, error }));
+    case 'addConnection':
+      saveConnection(msg, send, ctx, (connections, draft) => connections.add(draft));
       break;
-    }
+
+    case 'editConnection':
+      saveConnection(msg, send, ctx, (connections, draft) =>
+        connections.edit(String(msg.id), draft),
+      );
+      break;
 
     case 'updateConnection': {
       const connections = changeableConnections(ctx);
       const error =
-        typeof connections === 'string' ? connections : connections.update(String(msg.id), msg);
+        typeof connections === 'string'
+          ? connections
+          : connections.update(String(msg.id), msg.enabled);
       if (error) console.warn(`[Terrarium] updateConnection ignored: ${error}`);
       break;
     }
@@ -237,6 +231,26 @@ function changeableConnections(ctx: ClientMessageContext): MultiplexerConnection
     ctx.runtime?.connections ??
     'herdr is not enabled on this server (start it with --provider herdr)'
   );
+}
+
+/** Validate an addConnection or editConnection, run `save` on it, and answer the client that asked. */
+function saveConnection(
+  msg: Record<string, unknown>,
+  send: WsSend,
+  ctx: ClientMessageContext,
+  save: (
+    connections: MultiplexerConnections,
+    draft: ConnectionDraft,
+  ) => Promise<string | undefined>,
+): void {
+  const requestId = typeof msg.requestId === 'string' ? msg.requestId : '';
+  const answer = (error: string | undefined): void =>
+    send({ type: 'connectionSaveResult', requestId, error });
+  const connections = changeableConnections(ctx);
+  if (typeof connections === 'string') return answer(connections);
+  const draft = parseConnectionDraft(msg);
+  if ('error' in draft) return answer(draft.error);
+  void save(connections, draft).then(answer);
 }
 
 /**

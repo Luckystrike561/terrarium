@@ -90,5 +90,66 @@ export const HERDR_SESSION_NAME_MAX_CHARS = 64;
 export const MACHINE_ID_HEX_CHARS = 16;
 export const MACHINE_ID_KEY_BYTES = 32;
 
+/** Connection passwords live here, under LAYOUT_FILE_DIR, apart from config.json so that file holds no secret. */
+export const CONNECTION_SECRETS_FILE_NAME = 'connection-secrets.json';
+/** Owner read/write only: the file holds SSH passwords. */
+export const CONNECTION_SECRETS_FILE_MODE = 0o600;
+
+// ── SSH ──────────────────────────────────────────────────────
+/** The OpenSSH client every SSH connection runs, resolved through PATH. */
+export const SSH_COMMAND = 'ssh';
+
+/** How long one SSH round trip (the login and one remote command) may take. */
+export const SSH_COMMAND_TIMEOUT_MS = 20_000;
+
+/** Options every SSH invocation carries. BatchMode: no TTY to answer a password or host-key prompt, so authentication
+ *  is the SSH agent, keys and `~/.ssh/config`, and an unknown host key fails with OpenSSH's own message.
+ *  ControlPath none: a shared master from ssh_config would own the forward and outlive the `ssh` we kill, and it skips
+ *  a forward it already holds without binding it again, so the next set-up never sees its socket. ControlMaster no on
+ *  its own still joins an existing master. No agent or X11 forwarding: the target comes from a browser, not from the
+ *  user's shell. */
+export const SSH_BASE_OPTIONS = [
+  '-T',
+  '-o',
+  'BatchMode=yes',
+  '-o',
+  'ControlMaster=no',
+  '-o',
+  'ControlPath=none',
+  '-o',
+  'ForwardAgent=no',
+  '-o',
+  'ForwardX11=no',
+  '-o',
+  'ConnectTimeout=10',
+  '-o',
+  'ServerAliveInterval=15',
+  '-o',
+  'ServerAliveCountMax=3',
+] as const;
+
+/** Options a password login adds before SSH_BASE_OPTIONS. ssh keeps the first value it reads for an option, so these
+ *  override BatchMode there and the user's ssh_config. One prompt: a wrong password fails at once instead of asking
+ *  again with the same answer. */
+export const SSH_PASSWORD_OPTIONS = [
+  '-o',
+  'BatchMode=no',
+  '-o',
+  'PreferredAuthentications=password,keyboard-interactive',
+  '-o',
+  'NumberOfPasswordPrompts=1',
+] as const;
+
+/** The askpass program a password login points SSH_ASKPASS at, under LAYOUT_FILE_DIR. It prints the password from
+ *  SSH_PASSWORD_ENV, so the password reaches `ssh` through its environment, never its arguments. */
+export const SSH_ASKPASS_FILE_NAME = 'ssh-askpass';
+export const SSH_ASKPASS_FILE_MODE = 0o700;
+export const SSH_PASSWORD_ENV = 'TERRARIUM_SSH_PASSWORD';
+/** OpenSSH before 8.4 ignores SSH_ASKPASS_REQUIRE and runs askpass only when DISPLAY is set. */
+export const SSH_ASKPASS_FALLBACK_DISPLAY = ':0';
+
+/** The remote command a login check runs: one that every login shell has and that prints nothing. */
+export const SSH_LOGIN_CHECK_COMMAND = 'true';
+
 /** The longest delay setTimeout honours: Node fires anything longer after 1 ms. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647;

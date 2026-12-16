@@ -37,7 +37,7 @@ export type ServerMessage =
   | HooksConsentRequest
   | AreaMappingsLoaded
   | ConnectionsLoaded
-  | ConnectionAddResult
+  | ConnectionSaveResult
   | FloorsLoaded
   | QuotaUpdate;
 
@@ -50,6 +50,7 @@ export type ClientMessage =
   | SetHooksInfoShown
   | SaveAreaMappings
   | AddConnection
+  | EditConnection
   | UpdateConnection
   | RemoveConnection;
 
@@ -299,8 +300,12 @@ export interface Connection {
   id: string;
   label: string;
   kind: ConnectionKind;
+  provider: ConnectionProvider;
   target?: string;
   session?: string;
+  auth?: ConnectionAuth;
+  hasPassword: boolean;
+  isDefault: boolean;
   enabled: boolean;
   state: ConnectionState;
   message?: string;
@@ -308,10 +313,15 @@ export interface Connection {
 
 export type ConnectionKind = 'local' | 'ssh';
 
-export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'error' | 'disabled';
+export type ConnectionProvider = 'herdr' | 'hermesDesktop' | 'claudeDesktop' | 'genericSsh';
 
-export interface ConnectionAddResult {
-  type: 'connectionAddResult';
+export type ConnectionAuth = 'agent' | 'password';
+
+export type ConnectionState =
+  'connecting' | 'connected' | 'reconnecting' | 'error' | 'disabled' | 'unwatched';
+
+export interface ConnectionSaveResult {
+  type: 'connectionSaveResult';
   requestId: string;
   error?: string;
 }
@@ -395,15 +405,32 @@ export interface AddConnection {
   requestId: string;
   label: string;
   kind: ConnectionKind;
+  provider: ConnectionProvider;
   target?: string;
   session?: string;
+  auth?: ConnectionAuth;
+  password?: string;
+  isDefault?: boolean;
+}
+
+export interface EditConnection {
+  type: 'editConnection';
+  requestId: string;
+  id: string;
+  label: string;
+  kind: ConnectionKind;
+  provider: ConnectionProvider;
+  target?: string;
+  session?: string;
+  auth?: ConnectionAuth;
+  password?: string;
+  isDefault?: boolean;
 }
 
 export interface UpdateConnection {
   type: 'updateConnection';
   id: string;
-  label?: string;
-  enabled?: boolean;
+  enabled: boolean;
 }
 
 export interface RemoveConnection {

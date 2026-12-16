@@ -248,6 +248,9 @@ export interface MultiplexerEndpoint {
   readonly kind: 'local' | 'ssh';
   /** SSH destination (`host`, `user@host`, `ssh://user@host:2222`, an SSH config alias). Set for `ssh` only. */
   readonly target?: string;
+  /** SSH password to answer the login prompt with, for an `ssh` endpoint that logs in with one. Absent leaves
+   *  authentication to OpenSSH (agent, keys, `~/.ssh/config`). */
+  readonly password?: string;
   /** Named multiplexer session. Absent means the multiplexer's default session. */
   readonly session?: string;
 }

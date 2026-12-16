@@ -13,6 +13,7 @@ import {
   decodeAllFurniture,
   decodeAllWalls,
 } from '../core/src/assets/loader.ts';
+import { CONNECTIONS_PAGE_FILE } from '../core/src/constants.ts';
 
 // ── Decoded asset cache (invalidated on file change) ─────────────────────────
 
@@ -146,6 +147,12 @@ export default defineConfig({
   build: {
     outDir: '../dist/webview',
     emptyOutDir: true,
+    rolldownOptions: {
+      input: {
+        main: path.resolve(__dirname, 'index.html'),
+        connections: path.resolve(__dirname, CONNECTIONS_PAGE_FILE),
+      },
+    },
   },
   base: './',
 });

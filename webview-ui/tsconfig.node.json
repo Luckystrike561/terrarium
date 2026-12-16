@@ -26,5 +26,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["vite.config.ts", "../core/src/assets/**/*.ts", "test/**/*.ts"]
+  "include": ["vite.config.ts", "vite.launcher.config.ts", "../core/src/assets/**/*.ts", "test/**/*.ts"]
 }

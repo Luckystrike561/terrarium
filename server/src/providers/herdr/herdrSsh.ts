@@ -4,7 +4,8 @@
  * one, and the ordinary HerdrBridge talks to that. Every request the bridge makes is a new channel over the one SSH
  * connection, so herdr's one-shot request semantics carry over unchanged.
  *
- * Authentication stays with OpenSSH (agent, keys, `~/.ssh/config`). Nothing here stores or prompts for a credential.
+ * Authentication is the shared SSH login's: OpenSSH's own (agent, keys, `~/.ssh/config`), or the connection's stored
+ * password answered through askpass.
  */
 
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
@@ -17,14 +18,19 @@ import type {
   MultiplexerLinkState,
   MultiplexerWatcher,
 } from '../../../../core/src/provider.js';
+import { SSH_COMMAND_TIMEOUT_MS } from '../../constants.js';
+import {
+  describeSpawnError,
+  describeSshFailure,
+  type SshExecError,
+  sshInvocation,
+  type SshLogin,
+} from '../../sshLogin.js';
 import {
   HERDR_RPC_TIMEOUT_MS,
-  SSH_BASE_OPTIONS,
-  SSH_COMMAND,
   SSH_FORWARD_DIR_MODE,
   SSH_FORWARD_READY_POLL_MS,
   SSH_FORWARD_READY_TIMEOUT_MS,
-  SSH_RESOLVE_TIMEOUT_MS,
   SSH_RESTART_DELAY_MS,
   SSH_STDERR_LINES_KEPT,
 } from './constants.js';
@@ -37,33 +43,23 @@ const REMOTE_SOCKET_ENV_COMMAND = String.raw`sh -c 'printf "%s\n" "$HOME" "$HERD
 
 const execFileAsync = promisify(execFile);
 
-/** What a promisified execFile rejects with. */
-interface SshExecError extends Error {
-  readonly code?: string | number;
-  readonly killed?: boolean;
-  readonly stderr?: string;
-}
-
-export interface SshTransportOptions {
-  /** SSH destination, validated by the caller: destination syntax only, never starting with `-`. */
-  readonly target: string;
+export interface SshTransportOptions extends SshLogin {
   readonly session?: string;
   /** Where the local end of the forward is bound. Its directory is created owner-only. */
   readonly localSocketPath: string;
-  /** Test seam: the `ssh` executable to run. */
-  readonly sshCommand?: string;
 }
 
 /** Ask the remote side where its herdr socket is, resolved the way herdr resolves it there. */
 export async function resolveRemoteSocketPath(
   options: SshTransportOptions,
 ): Promise<{ socketPath: string } | { error: string }> {
+  const ssh = sshInvocation(options);
   let stdout: string;
   try {
     ({ stdout } = await execFileAsync(
-      options.sshCommand ?? SSH_COMMAND,
-      [...SSH_BASE_OPTIONS, '--', options.target, REMOTE_SOCKET_ENV_COMMAND],
-      { timeout: SSH_RESOLVE_TIMEOUT_MS, encoding: 'utf8' },
+      ssh.command,
+      [...ssh.options, '--', options.target, REMOTE_SOCKET_ENV_COMMAND],
+      { timeout: SSH_COMMAND_TIMEOUT_MS, encoding: 'utf8', env: ssh.env },
     ));
   } catch (err) {
     return { error: describeSshFailure(err as SshExecError, options.target) };
@@ -114,11 +110,12 @@ export class SshForward {
     const prepareError = this.prepareLocalSocket();
     if (prepareError) return prepareError;
     const { localSocketPath } = this.options;
+    const ssh = sshInvocation(this.options);
 
     const child = spawn(
-      this.options.sshCommand ?? SSH_COMMAND,
+      ssh.command,
       [
-        ...SSH_BASE_OPTIONS,
+        ...ssh.options,
         '-N',
         // The option covers the user's own LocalForward/RemoteForward for this host too, so one busy port there would
         // end every attempt. Our own bind failing still fails open(): the socket never appears before the deadline.
@@ -132,7 +129,7 @@ export class SshForward {
         '--',
         this.options.target,
       ],
-      { stdio: ['ignore', 'ignore', 'pipe'] },
+      { stdio: ['ignore', 'ignore', 'pipe'], env: ssh.env },
     );
     this.child = child;
     child.stderr?.setEncoding('utf8');
@@ -312,21 +309,4 @@ export class HerdrSshLink implements ModuleHandle {
  *  that is the cause, and the socket-level symptom (a reset, an early close) is noise. */
 function explainOverSsh(error: string, target: string, sshError: string | undefined): string {
   return sshError ? `herdr did not answer on ${target}: ${sshError}` : `${error} on ${target}`;
-}
-
-function describeSshFailure(err: SshExecError, target: string): string {
-  if (err.code === 'ENOENT') return describeSpawnError(err.code);
-  if (err.killed) return `ssh to ${target} did not answer within ${SSH_RESOLVE_TIMEOUT_MS} ms`;
-  const lastLine = (err.stderr ?? '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .at(-1);
-  return lastLine ?? `ssh to ${target} failed: ${err.message}`;
-}
-
-function describeSpawnError(code: string | number | undefined): string {
-  return code === 'ENOENT'
-    ? 'ssh is not installed or not on PATH'
-    : `ssh failed to start (${code})`;
 }

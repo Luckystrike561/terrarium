@@ -31,6 +31,7 @@ function sshOptions(endpoint: MultiplexerEndpoint, forwardName: string): SshTran
   if (!endpoint.target) throw new Error(`ssh endpoint ${endpoint.id} has no target`);
   return {
     target: endpoint.target,
+    password: endpoint.password,
     session: endpoint.session,
     localSocketPath: path.join(os.homedir(), ...SSH_FORWARD_DIR_SEGMENTS, `${forwardName}.sock`),
   };

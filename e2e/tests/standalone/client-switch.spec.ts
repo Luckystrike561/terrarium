@@ -5,7 +5,12 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/standalone';
-import { GODOT_EXPORT_STAND_IN, runCliUntilExit, stageDist } from '../../helpers/client-switch';
+import {
+  GODOT_EXPORT_STAND_IN,
+  runCliUntilExit,
+  stageDist,
+  withoutConnectionsLauncher,
+} from '../../helpers/client-switch';
 import { sendHookEvent, sessionStartStartup } from '../../helpers/hooks';
 import { advanceIntroToConsentStep } from '../../helpers/intro';
 import { expectOverlayVisible } from '../../helpers/office';
@@ -69,8 +74,10 @@ test.describe('Client switch', () => {
       });
       expect(root.status()).toBe(200);
       expect(root.headers()['content-encoding']).toBe('br');
-      expect(await root.text()).toBe(GODOT_EXPORT_STAND_IN);
-      expect(await fetchText(page, `${standalone.hostUrl}/godot/`)).toBe(GODOT_EXPORT_STAND_IN);
+      expect(withoutConnectionsLauncher(await root.text())).toBe(GODOT_EXPORT_STAND_IN);
+      expect(
+        withoutConnectionsLauncher(await fetchText(page, `${standalone.hostUrl}/godot/`)),
+      ).toBe(GODOT_EXPORT_STAND_IN);
 
       const manifest = JSON.parse(
         await fetchText(page, `${standalone.hostUrl}/assets/office-manifest.json`),
@@ -100,7 +107,9 @@ test.describe('Client switch', () => {
         rootClient: 'godot',
         openPath: '/pixi/',
       });
-      expect(await fetchText(page, `${godotRoot.hostUrl}/`)).toBe(GODOT_EXPORT_STAND_IN);
+      expect(withoutConnectionsLauncher(await fetchText(page, `${godotRoot.hostUrl}/`))).toBe(
+        GODOT_EXPORT_STAND_IN,
+      );
       await godotRoot.cleanup();
 
       const pixiRoot = await launchStandalone(page, {
@@ -198,8 +207,10 @@ test.describe('Client switch', () => {
       });
       expect(godot.status()).toBe(200);
       expect(godot.headers()['content-encoding']).toBe('br');
-      expect(await godot.text()).toBe(launched);
-      expect(await fetchText(page, `${standalone.hostUrl}/`)).toBe(launched);
+      expect(withoutConnectionsLauncher(await godot.text())).toBe(launched);
+      expect(withoutConnectionsLauncher(await fetchText(page, `${standalone.hostUrl}/`))).toBe(
+        launched,
+      );
 
       await showToolActivity(standalone, 'client-switch-godot-scene', 'godot-scene.ts');
       await expectOverlayVisible(page, 'Reading godot-scene.ts');

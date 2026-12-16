@@ -135,15 +135,19 @@ Anyone who can reach the server can watch the office. Changing hook installation
 
 ## Connections
 
-With the herdr module, **Connections** on the bottom plank lists every herdr server the office listens to, with its live state. A character from any connection but the default carries its label (`api @Build box`).
+With the herdr module, **Connections** lists every connection the office knows, with its live state, the default first, and lets you add, edit, turn off or remove one. In the Pixi client it is on the bottom plank. In the Godot client, 2D or 3D, a **Connections** button sits at the bottom left of a page opened with the `?token=` URL, and **Alt+Shift+C** opens and closes the same menu over the office. **Escape** closes it and hands the keyboard back to the office. A character from any connection but the default session carries its label (`api @Build box`).
 
-- **This machine**: herdr's socket from `HERDR_SOCKET_PATH`, then `HERDR_SESSION`, then `~/.config/herdr/herdr.sock`.
-- **Local session**: another herdr session on this machine (`~/.config/herdr/sessions/<name>/herdr.sock`). Left empty, it reaches the default herdr.
-- **SSH**: herdr on another machine. The target is `host`, `user@host`, a bare IPv6 address, `ssh://user@host:2222` or a `~/.ssh/config` alias, plus an optional session name. Shell metacharacters are refused.
+Each connection has a label, what runs there, and where:
 
-A connection is saved only after herdr answers a `ping`. Connections live in `~/.terrarium/config.json` and reconnect on their own.
+- **herdr on this machine**: herdr's socket from `HERDR_SOCKET_PATH`, then `HERDR_SESSION`, then `~/.config/herdr/herdr.sock`, or another session (`~/.config/herdr/sessions/<name>/herdr.sock`) when you name one.
+- **herdr over SSH**: herdr on another machine, plus an optional session name. Its agents join the office.
+- **Hermes desktop**, **Claude desktop** or **Generic SSH** over SSH: saved once the SSH login works, and listed as _Not watched_. No module reads those applications over SSH yet, so they bring no agents and no floor.
 
-SSH connections run `ssh -N -L` to forward the remote socket to an owner-only socket under `~/.terrarium/herdr/`. They need `ssh` on `PATH`, herdr on the remote, Unix-socket forwarding allowed by sshd (OpenSSH's default) and a POSIX `sh` there. The session runs in batch mode, so authentication must already work through your agent, keys and `~/.ssh/config`, and the host key must be in `known_hosts` (run `ssh <target>` once). No credentials are stored. Remote agents show status only: their transcripts are on the other machine.
+An SSH connection takes a host (a name, an address or a `~/.ssh/config` alias), an optional user and port, and a login: **SSH agent or key** leaves authentication to OpenSSH, **Password** answers the password prompt for you. Shell metacharacters are refused. **Default connection** marks one connection as the default: choosing another clears it.
+
+A connection is saved only once it was reached: herdr answers a `ping`, any other application's SSH login succeeds. Connections live in `~/.terrarium/config.json` and reconnect on their own. A password lives apart from them, in `~/.terrarium/connection-secrets.json` (mode `0600`), and never goes back to the browser: the menu shows only _Password set_, and leaving the password empty when editing keeps the stored one. Switching the login to the SSH agent, or removing the connection, forgets it.
+
+SSH connections run `ssh -N -L` to forward the remote socket to an owner-only socket under `~/.terrarium/herdr/`. They need `ssh` on `PATH`, herdr on the remote, Unix-socket forwarding allowed by sshd (OpenSSH's default) and a POSIX `sh` there. The host key must be in `known_hosts` (run `ssh <target>` once). An agent or key login runs in batch mode, so it must already work through your agent, keys and `~/.ssh/config`. A password login hands the password to `ssh` through `SSH_ASKPASS` (a small program at `~/.terrarium/ssh-askpass`), never on the command line. Remote agents show status only: their transcripts are on the other machine.
 
 ### Floors
 

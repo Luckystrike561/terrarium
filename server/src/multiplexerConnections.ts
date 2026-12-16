@@ -10,15 +10,18 @@ import type {
   RunningAgentModule,
 } from '../../core/src/provider.js';
 import { readConnections, writeConnections } from './configPersistence.js';
+import { readConnectionPasswords, writeConnectionPasswords } from './connectionSecrets.js';
 import {
-  connectionLabelError,
+  type ConnectionDraft,
+  type ConnectionFields,
   type ConnectionSettings,
   isSameServer,
-  type NewConnection,
+  isWatchedProvider,
 } from './connectionSettings.js';
 import { CONNECTION_ID_BYTES } from './constants.js';
 import { machineIdOf } from './floors.js';
 import { MultiplexerFeed } from './multiplexerFeed.js';
+import { checkSshLogin, type SshLogin } from './sshLogin.js';
 
 interface LinkStatus {
   state: MultiplexerLinkState;
@@ -44,20 +47,26 @@ export interface MultiplexerConnectionsOptions {
   readonly hostFor: (module: MultiplexerModule) => ModuleHost;
   /** Running agent modules by id, for panes on this machine to hand their sessions to. */
   readonly agentModules: ReadonlyMap<string, RunningAgentModule>;
+  /** Test seam: logs in to a connection no multiplexer watches. Resolves with the SSH error text, or undefined. */
+  readonly checkLogin?: (login: SshLogin) => Promise<string | undefined>;
 }
 
 /**
- * The herdr servers the office listens to (persisted in config.json) and the feeds watching them. Every enabled
- * connection feeds the same runtime, so its agents join the office like any other. Adding one checks it with a
- * probe first, and nothing is saved unless the multiplexer answered.
+ * The connections the office knows (persisted in config.json, their passwords in an owner-only file beside it) and
+ * the feeds watching the herdr ones. Every enabled herdr connection feeds the same runtime, so its agents join the
+ * office like any other. Saving a connection checks it first, and nothing is saved unless it was reached: a herdr
+ * connection answers a probe, any other one logs in over SSH.
  */
 export class MultiplexerConnections implements ModuleHandle {
   private settings: ConnectionSettings[];
+  private passwords: Map<string, string>;
   private readonly running = new Map<string, RunningConnection>();
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly options: MultiplexerConnectionsOptions) {
     this.settings = readConnections();
+    const ids = new Set(this.settings.map((connection) => connection.id));
+    this.passwords = new Map([...readConnectionPasswords()].filter(([id]) => ids.has(id)));
   }
 
   start(): void {
@@ -70,7 +79,7 @@ export class MultiplexerConnections implements ModuleHandle {
     for (const id of [...this.running.keys()]) this.stopConnection(id);
   }
 
-  /** Every connection with its live state, in the order they were added. */
+  /** Every connection with its live state, in the order they were added. Passwords are never listed. */
   list(): Connection[] {
     return this.settings.map((connection) => {
       const status = this.statusOf(connection);
@@ -78,8 +87,12 @@ export class MultiplexerConnections implements ModuleHandle {
         id: connection.id,
         label: connection.label,
         kind: connection.kind,
+        provider: connection.provider,
         target: connection.target,
         session: connection.session,
+        auth: connection.auth,
+        hasPassword: this.passwords.has(connection.id),
+        isDefault: connection.isDefault,
         enabled: connection.enabled,
         state: status.state,
         message: status.message,
@@ -93,66 +106,143 @@ export class MultiplexerConnections implements ModuleHandle {
     return () => this.listeners.delete(listener);
   }
 
-  /** Probe, then save and start. Resolves with why the connection was not added, or undefined once it was. */
-  async add(connection: NewConnection): Promise<string | undefined> {
-    const duplicate = this.settings.find((existing) => isSameServer(existing, connection));
-    if (duplicate) return `Already listening to that herdr server as "${duplicate.label}"`;
+  /** Check, then save and start. Resolves with why the connection was not added, or undefined once it was. */
+  async add(draft: ConnectionDraft): Promise<string | undefined> {
+    const duplicateError = this.duplicateError(draft.fields);
+    if (duplicateError) return duplicateError;
+    const password = draft.fields.auth === 'password' ? draft.password : undefined;
+    if (draft.fields.auth === 'password' && password === undefined) return 'Enter the SSH password';
     const added: ConnectionSettings = {
-      ...connection,
+      ...draft.fields,
       id: crypto.randomBytes(CONNECTION_ID_BYTES).toString('hex'),
       enabled: true,
     };
-    for (const multiplexer of this.options.multiplexers) {
-      const error = await multiplexer.probe(endpointOf(added));
-      if (error) return error;
-    }
-    const raced = this.settings.find((existing) => isSameServer(existing, connection));
-    if (raced) return `Already listening to that herdr server as "${raced.label}"`;
-    this.settings = [...this.settings, added];
-    writeConnections(this.settings);
+    const checkError = await this.check(added, password);
+    if (checkError) return checkError;
+    const racedError = this.duplicateError(draft.fields);
+    if (racedError) return racedError;
+    this.save(withDefault([...this.settings, added], added), added.id, password);
     this.startConnection(added);
     this.notify();
     return undefined;
   }
 
-  /** Rename and/or turn on or off. Returns why nothing changed, or undefined. */
-  update(id: string, patch: { label?: unknown; enabled?: unknown }): string | undefined {
+  /**
+   * Replace a connection's fields, keeping its stored password unless the draft brings one or stops logging in with
+   * one. A new destination or login is checked first, and the connection restarts on it. Resolves with why nothing
+   * changed, or undefined.
+   */
+  async edit(id: string, draft: ConnectionDraft): Promise<string | undefined> {
     const current = this.settings.find((connection) => connection.id === id);
     if (!current) return `No connection ${id}`;
-    const label = typeof patch.label === 'string' ? patch.label.trim() : current.label;
-    const labelError = connectionLabelError(label);
-    if (labelError) return labelError;
-    const enabled = typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled;
-    const updated: ConnectionSettings = { ...current, label, enabled };
+    const duplicateError = this.duplicateError(draft.fields, id);
+    if (duplicateError) return duplicateError;
+    const password =
+      draft.fields.auth === 'password' ? (draft.password ?? this.passwords.get(id)) : undefined;
+    if (draft.fields.auth === 'password' && password === undefined) return 'Enter the SSH password';
+    const edited: ConnectionSettings = { ...draft.fields, id, enabled: current.enabled };
+    const isReachChanged =
+      !isSameServer(current, edited) ||
+      current.auth !== edited.auth ||
+      password !== this.passwords.get(id);
+    if (isReachChanged) {
+      const checkError = await this.check(edited, password);
+      if (checkError) return checkError;
+      if (!this.settings.some((connection) => connection.id === id)) return `No connection ${id}`;
+      const racedError = this.duplicateError(draft.fields, id);
+      if (racedError) return racedError;
+    }
+    const settings = this.settings.map((connection) =>
+      connection.id === id ? edited : connection,
+    );
+    this.save(withDefault(settings, edited), id, password);
+    if (isReachChanged) {
+      this.stopConnection(id);
+      if (edited.enabled) this.startConnection(edited);
+    } else {
+      this.relabel(edited);
+    }
+    this.notify();
+    return undefined;
+  }
+
+  /** Turn on or off. Returns why nothing changed, or undefined. */
+  update(id: string, enabled: unknown): string | undefined {
+    const current = this.settings.find((connection) => connection.id === id);
+    if (!current) return `No connection ${id}`;
+    if (typeof enabled !== 'boolean') return 'Say whether to turn the connection on or off';
+    if (enabled === current.enabled) return undefined;
+    const updated: ConnectionSettings = { ...current, enabled };
     this.settings = this.settings.map((connection) =>
       connection.id === id ? updated : connection,
     );
     writeConnections(this.settings);
-    if (!enabled) this.stopConnection(id);
-    else if (!current.enabled) this.startConnection(updated);
-    else this.relabel(updated);
+    if (enabled) this.startConnection(updated);
+    else this.stopConnection(id);
     this.notify();
     return undefined;
   }
 
-  /** Stop listening and forget the connection. Returns why nothing changed, or undefined. */
+  /** Stop listening and forget the connection and its password. Returns why nothing changed, or undefined. */
   remove(id: string): string | undefined {
     if (!this.settings.some((connection) => connection.id === id)) return `No connection ${id}`;
     this.stopConnection(id);
-    this.settings = this.settings.filter((connection) => connection.id !== id);
-    writeConnections(this.settings);
+    this.save(
+      this.settings.filter((connection) => connection.id !== id),
+      id,
+      undefined,
+    );
     this.notify();
     return undefined;
   }
 
+  private duplicateError(fields: ConnectionFields, exceptId?: string): string | undefined {
+    const duplicate = this.settings.find(
+      (existing) => existing.id !== exceptId && isSameServer(existing, fields),
+    );
+    return duplicate && `Already connected to that server as "${duplicate.label}"`;
+  }
+
+  /** Reach the connection as it would run: probe its multiplexers, or log in when none watches it. */
+  private async check(
+    connection: ConnectionSettings,
+    password: string | undefined,
+  ): Promise<string | undefined> {
+    if (!isWatchedProvider(connection.provider)) {
+      const checkLogin = this.options.checkLogin ?? checkSshLogin;
+      return await checkLogin({ target: connection.target ?? '', password });
+    }
+    for (const multiplexer of this.options.multiplexers) {
+      const error = await multiplexer.probe(endpointOf(connection, password));
+      if (error) return error;
+    }
+    return undefined;
+  }
+
+  /** Persist the list and `id`'s password (undefined forgets it). The password lands first, so a connection is never
+   *  saved needing one it does not have. */
+  private save(settings: ConnectionSettings[], id: string, password: string | undefined): void {
+    if (this.passwords.get(id) !== password) {
+      const passwords = new Map(this.passwords);
+      if (password === undefined) passwords.delete(id);
+      else passwords.set(id, password);
+      writeConnectionPasswords(passwords);
+      this.passwords = passwords;
+    }
+    this.settings = settings;
+    writeConnections(settings);
+  }
+
   private startConnection(connection: ConnectionSettings): void {
+    if (!connection.enabled || !isWatchedProvider(connection.provider)) return;
     const statuses = new Map<string, LinkStatus>();
+    const endpoint = endpointOf(connection, this.passwords.get(connection.id));
     const feeds = this.options.multiplexers.map((multiplexer) => {
       const host = this.options.hostFor(multiplexer);
       statuses.set(multiplexer.id, { state: 'connecting' });
       return new MultiplexerFeed({
         multiplexer,
-        endpoint: endpointOf(connection),
+        endpoint,
         host,
         agentModules: this.options.agentModules,
         label: characterLabelOf(connection),
@@ -196,6 +286,7 @@ export class MultiplexerConnections implements ModuleHandle {
 
   private statusOf(connection: ConnectionSettings): { state: ConnectionState; message?: string } {
     if (!connection.enabled) return { state: 'disabled' };
+    if (!isWatchedProvider(connection.provider)) return { state: 'unwatched' };
     const statuses = [...(this.running.get(connection.id)?.statuses.values() ?? [])];
     return statuses.reduce<LinkStatus>(
       (worst, status) =>
@@ -209,11 +300,28 @@ export class MultiplexerConnections implements ModuleHandle {
   }
 }
 
-function endpointOf(connection: ConnectionSettings): MultiplexerEndpoint {
+/** `settings` with `chosen` as the only default when it is one. */
+function withDefault(
+  settings: ConnectionSettings[],
+  chosen: ConnectionSettings,
+): ConnectionSettings[] {
+  if (!chosen.isDefault) return settings;
+  return settings.map((connection) =>
+    connection.id === chosen.id || !connection.isDefault
+      ? connection
+      : { ...connection, isDefault: false },
+  );
+}
+
+function endpointOf(
+  connection: ConnectionSettings,
+  password: string | undefined,
+): MultiplexerEndpoint {
   return {
     id: connection.id,
     kind: connection.kind,
     target: connection.target,
+    password,
     session: connection.session,
   };
 }
