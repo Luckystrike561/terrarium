@@ -62,6 +62,11 @@ export const GODOT_SCENES = ['office', 'office3d'] as const;
 export const DEFAULT_GODOT_SCENE = 'office';
 /** Environment variable naming the scene the Godot export launches into, one of GODOT_SCENES. */
 export const GODOT_SCENE_ENV = 'TERRARIUM_GODOT_SCENE';
+/** Environment variable pinning the server token, so the printed URL survives a restart. Unset means a random token per start. */
+export const SERVER_TOKEN_ENV = 'TERRARIUM_TOKEN';
+export const SERVER_TOKEN_MIN_LENGTH = 32;
+/** URL-unreserved characters only: the token travels unencoded in the printed `?token=` URL and in a Bearer header. */
+export const SERVER_TOKEN_PATTERN = /^[A-Za-z0-9._~-]+$/;
 
 // ── Layout/Config Persistence ──────────────────────────────
 export const LAYOUT_FILE_DIR = '.terrarium';

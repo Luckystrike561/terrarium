@@ -55,6 +55,7 @@ describe('TerrariumServer', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     server?.stop();
     try {
       fs.rmSync(tmpBase, { recursive: true, force: true });
@@ -331,5 +332,67 @@ describe('TerrariumServer', () => {
     );
 
     expect(received).toHaveLength(0);
+  });
+
+  describe('TERRARIUM_TOKEN', () => {
+    const pinnedToken = 'pinned-token_0123456789.abcdefghijklmnop~';
+
+    it('uses the pinned token for config, server.json and hook auth', async () => {
+      vi.stubEnv('TERRARIUM_TOKEN', pinnedToken);
+      const config = await server.start();
+
+      expect(config.token).toBe(pinnedToken);
+      const written = JSON.parse(fs.readFileSync(serverJsonPath, 'utf-8')) as { token: string };
+      expect(written.token).toBe(pinnedToken);
+      const res = await postHook(
+        config.port,
+        pinnedToken,
+        JSON.stringify({ session_id: 's', hook_event_name: 'Stop' }),
+      );
+      expect(res.status).toBe(200);
+    });
+
+    it('keeps the pinned token across a restart', async () => {
+      vi.stubEnv('TERRARIUM_TOKEN', pinnedToken);
+      const first = (await server.start()).token;
+      server.stop();
+      server = new TerrariumServer();
+      expect((await server.start()).token).toBe(first);
+    });
+
+    it('mints a different random token on each start when unset', async () => {
+      vi.stubEnv('TERRARIUM_TOKEN', undefined);
+      const first = (await server.start()).token;
+      server.stop();
+      server = new TerrariumServer();
+      const second = (await server.start()).token;
+
+      expect(first).toMatch(/^[0-9a-f-]{36}$/);
+      expect(second).toMatch(/^[0-9a-f-]{36}$/);
+      expect(second).not.toBe(first);
+    });
+
+    it.each([
+      ['empty', ''],
+      ['whitespace', ' '.repeat(40)],
+      ['too short', 'a'.repeat(31)],
+      ['an inner space', `${'a'.repeat(20)} ${'b'.repeat(20)}`],
+      ['a URL-reserved character', `${'a'.repeat(40)}&admin=1`],
+    ])('refuses to start on %s, without quoting the value', async (_case, invalid) => {
+      vi.stubEnv('TERRARIUM_TOKEN', invalid);
+
+      const error = await server.start().then(
+        () => null,
+        (err: unknown) => err,
+      );
+
+      expect(error).toBeInstanceOf(Error);
+      const message = (error as Error).message;
+      expect(message).toContain('TERRARIUM_TOKEN is set but is not a usable token');
+      expect(message).toContain('at least 32 characters');
+      expect(invalid === '' || !message.includes(invalid)).toBe(true);
+      expect(fs.existsSync(serverJsonPath)).toBe(false);
+      expect(registryFiles()).toHaveLength(0);
+    });
   });
 });
