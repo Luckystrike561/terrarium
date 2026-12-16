@@ -9,28 +9,26 @@
  * godot/web-export.sha256, so a diff there means this run did not reproduce
  * the committed artifact.
  */
-import { execFileSync } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
+import {
+  CACHE_DIR,
+  ensureEditor,
+  hash,
+  PROJECT_DIR,
+  REPO_ROOT,
+  withFreshProject,
+} from './editor.mjs';
 import { GODOT } from './pin.mjs';
-import { bufferSource, httpSource, listEntries, readEntry } from './zip.mjs';
+import { httpSource, listEntries, readEntry } from './zip.mjs';
 
-const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
-const PROJECT_DIR = path.join(REPO_ROOT, 'godot');
 const EXPORT_DIR = path.join(REPO_ROOT, 'dist', 'godot');
 const CHECKSUM_FILE = path.join(PROJECT_DIR, 'web-export.sha256');
 const MODELS_DIR = path.join(PROJECT_DIR, 'models');
 const EXPORT_MODELS_DIR = path.join(EXPORT_DIR, 'models');
 const MODEL_EXTENSION = '.glb';
-const CACHE_DIR = path.join(REPO_ROOT, '.cache', 'godot', GODOT.version);
-const EDITOR_PATH = path.join(CACHE_DIR, 'godot');
-/** A `_sc_` file beside the editor binary makes Godot self-contained: it keeps
- *  its settings and templates in `editor_data/` there, never under $HOME. */
-const SELF_CONTAINED_MARKER = path.join(CACHE_DIR, '_sc_');
 const TEMPLATES_DIR = path.join(
   CACHE_DIR,
   'editor_data',
@@ -44,43 +42,6 @@ const COMPRESSED_SIBLING_EXTENSIONS = new Set(['.br', '.gz']);
 
 function log(message) {
   console.log(`[godot:export] ${message}`);
-}
-
-function hash(algorithm, content) {
-  return crypto.createHash(algorithm).update(content).digest('hex');
-}
-
-async function download(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`GET ${url}: HTTP ${response.status}`);
-  return Buffer.from(await response.arrayBuffer());
-}
-
-function editorForThisMachine() {
-  const key = `${process.platform}-${process.arch}`;
-  const editor = GODOT.editors[key];
-  if (!editor) {
-    const supported = Object.keys(GODOT.editors).join(', ');
-    throw new Error(`no pinned Godot editor for ${key} (supported: ${supported})`);
-  }
-  return editor;
-}
-
-async function ensureEditor() {
-  if (fs.existsSync(EDITOR_PATH)) return;
-  const editor = editorForThisMachine();
-  log(`downloading ${editor.url}`);
-  const archive = await download(editor.url);
-  const actual = hash('sha512', archive);
-  if (actual !== editor.sha512) {
-    throw new Error(`${editor.url}: SHA-512 ${actual}, expected ${editor.sha512}`);
-  }
-  const source = bufferSource(archive);
-  const entry = (await listEntries(source)).find((e) => e.name === editor.binary);
-  if (!entry) throw new Error(`${editor.url}: no ${editor.binary} inside`);
-  fs.mkdirSync(CACHE_DIR, { recursive: true });
-  fs.writeFileSync(SELF_CONTAINED_MARKER, '');
-  fs.writeFileSync(EDITOR_PATH, await readEntry(source, entry), { mode: 0o755 });
 }
 
 async function ensureTemplates() {
@@ -103,30 +64,17 @@ async function ensureTemplates() {
   fs.writeFileSync(path.join(TEMPLATES_DIR, 'version.txt'), GODOT.templatesDirName);
 }
 
-/** Exports from a fresh copy without `.godot/`, so a stale local import cache
- *  can never make this run differ from one on a clean checkout. */
 function exportProject() {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'terrarium-godot-'));
-  try {
-    fs.cpSync(PROJECT_DIR, workDir, {
-      recursive: true,
-      filter: (src) => path.basename(src) !== '.godot',
-    });
+  withFreshProject(log, (run) => {
     fs.rmSync(EXPORT_DIR, { recursive: true, force: true });
     fs.mkdirSync(EXPORT_DIR, { recursive: true });
-    const run = (...args) =>
-      execFileSync(EDITOR_PATH, ['--headless', '--path', workDir, ...args], { stdio: 'inherit' });
-    log('importing');
-    run('--import');
     log('exporting');
     run('--export-release', EXPORT_PRESET, path.join(EXPORT_DIR, 'index.html'));
     for (const file of ['index.html', 'index.wasm', 'index.pck', 'index.js']) {
       if (!fs.existsSync(path.join(EXPORT_DIR, file)))
         throw new Error(`export produced no ${file}`);
     }
-  } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
-  }
+  });
 }
 
 function copyModels() {
@@ -182,7 +130,7 @@ function writeChecksums() {
 }
 
 try {
-  await ensureEditor();
+  await ensureEditor(log);
   await ensureTemplates();
   exportProject();
   copyModels();

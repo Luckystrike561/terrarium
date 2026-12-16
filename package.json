@@ -70,6 +70,7 @@
     "godot:export": "node scripts/godot/export.mjs",
     "godot:check": "tsx scripts/godot/check.mjs",
     "godot:office3d": "tsx scripts/godot/office3d.ts",
+    "godot:test": "node scripts/godot/test.mjs",
     "knip": "knip"
   },
   "devDependencies": {

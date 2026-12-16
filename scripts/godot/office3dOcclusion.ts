@@ -157,7 +157,7 @@ function sameRgb(a: PNG, i: number, b: PNG, j: number): boolean {
 }
 
 /** Pixels whose colour differs between two renders of the same size. */
-export function differingPixels(a: PNG, b: PNG): number {
+function differingPixels(a: PNG, b: PNG): number {
   let differing = 0;
   for (let i = 0; i < a.data.length; i += 4) if (!sameRgb(a, i, b, i)) differing++;
   return differing;

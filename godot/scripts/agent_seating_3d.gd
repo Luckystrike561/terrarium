@@ -1,70 +1,193 @@
 class_name AgentSeating3D
 extends RefCounted
 
-## Where the 3D office puts the character of an agent that joins, by the
-## current client's rule over the 3D room's own seats: its saved seat when
-## that is free, unless it is a lounge seat while a workstation is free, else
-## a free workstation, else a free lounge seat, either in one of the agent's
-## areas first, then in no area, then anywhere, at random among those. A
-## workstation is a seat with a keyboard before it, a PC's or a laptop's, so
-## no agent at work is ever sat on a sofa or a stool. The CTO's office is the
-## CTO's, and a seat the door does not reach is no one's. With every seat
-## taken, an agent stands on the first free standing spot, by the door.
+## Where the 3D office puts each agent's character, by what its agent needs,
+## over the seats and standing spots of the open rooms:
+##
+## - An agent at work sits at a workstation, a seat with a keyboard before it
+##   (a PC's or a laptop's) outside the CTO's office: its saved seat when
+##   that is one and free, else the workstation it last worked at, else a
+##   free one in the first open room that has one, in one of its areas first,
+##   then in no area, then anywhere, at random among those (seeded, so a
+##   capture is the same on every run).
+## - An agent with a permission request goes to the CTO's office: one of its
+##   seats, the CTO's own excepted, else one of its standing spots. No other
+##   agent is ever placed there.
+## - An agent that is done or waits for input waits in the break room: one of
+##   its seats with no keyboard before it, else one of its standing spots. It
+##   never holds a workstation.
+##
+## Where its zone is full, an agent stands in the lobby, the main room's
+## standing spots outside the CTO's office and the break room, nearest the
+## door first, until a place it fits frees. An office with no CTO's office
+## keeps an agent with a permission request at its workstation, and one with
+## no break room rests on any seat with no keyboard outside the CTO's office.
+## The CTO's own seat and a seat the door does not reach are no one's.
 
-var _seats: Array[OfficeRoom3D.Seat] = []
-var _seats_by_id: Dictionary[String, OfficeRoom3D.Seat] = {}
-var _standing: Array[Vector2i] = []
+enum Need { WORK, PERMISSION, REST }
+
+var _rooms: OfficeRooms3D
 var _random: RandomNumberGenerator
 
 
-## `random` picks among seats alike, seeded so a capture is the same on every run.
-func _init(room: OfficeRoom3D, walkways: OfficeWalkways3D, random: RandomNumberGenerator) -> void:
-	for seat in room.seats:
-		if seat.is_reserved or not seat.has_approach:
-			continue
-		_seats.append(seat)
-		_seats_by_id[seat.id] = seat
-	_standing = walkways.standing
+## A seat, or a standing spot, of one of the open rooms.
+class Place:
+	## The seat, or null for the standing spot `spot`.
+	var seat: OfficeRoom3D.Seat
+	var spot: Vector2i
+	var room := 0
+
+	static func on_seat(at: OfficeRoom3D.Seat) -> Place:
+		var place := Place.new()
+		place.seat = at
+		place.room = at.room
+		return place
+
+	static func on_spot(at: Vector2i, room_index: int) -> Place:
+		var place := Place.new()
+		place.spot = at
+		place.room = room_index
+		return place
+
+	## The tile a character walks to: its seat's approach, or the spot.
+	func destination() -> Vector2i:
+		return seat.approach if seat != null else spot
+
+	## The tile it is on: its seat's, or the spot.
+	func tile() -> Vector2i:
+		return seat.tile if seat != null else spot
+
+
+## The seats and spots held, which no agent is given again.
+class Taken:
+	var seats: Dictionary[String, bool] = {}
+	var spots: Dictionary[Vector2i, bool] = {}
+
+	func hold(place: Place) -> void:
+		if place.seat != null:
+			seats[place.seat.id] = true
+		else:
+			spots[place.spot] = true
+
+	func release(place: Place) -> void:
+		if place.seat != null:
+			seats.erase(place.seat.id)
+		else:
+			spots.erase(place.spot)
+
+
+## `random` picks among workstations alike, seeded so a capture is the same on every run.
+func _init(rooms: OfficeRooms3D, random: RandomNumberGenerator) -> void:
+	_rooms = rooms
 	_random = random
 
 
-## Every seat an agent may be given, in layout order.
-func seats() -> Array[OfficeRoom3D.Seat]:
-	return _seats
+static func need_of(agent: AgentRoster.Agent) -> Need:
+	if agent.wait == AgentRoster.Wait.PERMISSION_REQUEST:
+		return Need.PERMISSION
+	return Need.WORK if agent.is_active and agent.wait == AgentRoster.Wait.NONE else Need.REST
 
 
-## The seat for an agent joining with `saved_seat_id` and preferring
-## `areas`, none of `taken_seat_ids`, or null when every seat is taken.
-func pick_seat(saved_seat_id: String, areas: PackedStringArray, taken_seat_ids: Dictionary) -> OfficeRoom3D.Seat:
-	var free := _free(taken_seat_ids)
-	var workstations := free.filter(func(seat: OfficeRoom3D.Seat) -> bool: return seat.is_workstation())
-	var lounge_seats := free.filter(func(seat: OfficeRoom3D.Seat) -> bool: return not seat.is_workstation())
-	var saved: OfficeRoom3D.Seat = _seats_by_id.get(saved_seat_id)
-	if saved != null and (saved in workstations or (saved in lounge_seats and workstations.is_empty())):
-		return saved
-	var workstation := _pick_by_area(workstations, areas)
-	return workstation if workstation != null else _pick_by_area(lounge_seats, areas)
+## Every seat an agent may be given, room by room, in layout order.
+func agent_seats() -> Array[OfficeRoom3D.Seat]:
+	var seats: Array[OfficeRoom3D.Seat] = []
+	for index in _rooms.rooms.size():
+		var cto_seat_id := _rooms.walkways[index].cto_seat_id
+		for seat in _rooms.rooms[index].seats:
+			if seat.has_approach and seat.id != cto_seat_id:
+				seats.append(seat)
+	return seats
 
 
-## A free workstation for an agent preferring `areas`, or null.
-func pick_workstation(areas: PackedStringArray, taken_seat_ids: Dictionary) -> OfficeRoom3D.Seat:
-	return _pick_by_area(_free(taken_seat_ids).filter(func(seat: OfficeRoom3D.Seat) -> bool: return seat.is_workstation()), areas)
+## The workstations of the open rooms an agent at work may be given.
+func desks() -> int:
+	return agent_seats().filter(_is_desk).size()
 
 
-## The first standing spot none of `taken_spots` holds, or null when every one does.
-func pick_spot(taken_spots: Dictionary) -> Variant:
-	for spot in _standing:
-		if not taken_spots.has(spot):
-			return spot
+## The workstations of room `index` an agent at work may be given.
+func desks_in(index: int) -> int:
+	return agent_seats().filter(func(seat: OfficeRoom3D.Seat) -> bool: return seat.room == index and _is_desk(seat)).size()
+
+
+## Which zone `place` is in.
+func zone_of(place: Place) -> OfficeWalkways3D.Zone:
+	return _rooms.walkways[place.room].zone_of(place.tile())
+
+
+## Whether `place` is where an agent that needs `need` belongs.
+func fits(place: Place, need: Need) -> bool:
+	match _effective(need):
+		Need.WORK:
+			return place.seat != null and _is_desk(place.seat)
+		Need.PERMISSION:
+			return zone_of(place) == OfficeWalkways3D.Zone.CTO_OFFICE
+	if place.seat != null and place.seat.is_workstation():
+		return false
+	if _has_zone(OfficeWalkways3D.Zone.BREAK_ROOM):
+		return zone_of(place) == OfficeWalkways3D.Zone.BREAK_ROOM
+	return zone_of(place) == OfficeWalkways3D.Zone.NONE and (place.seat != null or place.room == 0)
+
+
+## A free seat where an agent that needs `need` belongs, `preferred` seat
+## ids first, or null when every one is taken.
+func pick_seat(need: Need, preferred: PackedStringArray, areas: PackedStringArray, taken: Taken) -> Place:
+	var free := agent_seats().filter(func(seat: OfficeRoom3D.Seat) -> bool: return not taken.seats.has(seat.id) and fits(Place.on_seat(seat), need))
+	for seat_id in preferred:
+		for seat: OfficeRoom3D.Seat in free:
+			if seat.id == seat_id:
+				return Place.on_seat(seat)
+	if _effective(need) != Need.WORK:
+		return Place.on_seat(free[0]) if not free.is_empty() else null
+	for index in _rooms.rooms.size():
+		var seat := _pick_by_area(free.filter(func(candidate: OfficeRoom3D.Seat) -> bool: return candidate.room == index), areas)
+		if seat != null:
+			return Place.on_seat(seat)
 	return null
 
 
-func _free(taken_seat_ids: Dictionary) -> Array[OfficeRoom3D.Seat]:
-	var free: Array[OfficeRoom3D.Seat] = []
-	for seat in _seats:
-		if not taken_seat_ids.has(seat.id):
-			free.append(seat)
-	return free
+## A free place where an agent that needs `need` belongs, a seat before a
+## standing spot, or null when its zone is full.
+func pick(need: Need, preferred: PackedStringArray, areas: PackedStringArray, taken: Taken) -> Place:
+	var place := pick_seat(need, preferred, areas, taken)
+	if place != null or _effective(need) == Need.WORK:
+		return place
+	var zone := OfficeWalkways3D.Zone.CTO_OFFICE if _effective(need) == Need.PERMISSION else OfficeWalkways3D.Zone.BREAK_ROOM
+	if _effective(need) == Need.REST and not _has_zone(zone):
+		return null
+	return _free_spot(_rooms.main_walkways().spots_in(zone), taken)
+
+
+## A free lobby spot, nearest the door first, or null when every one is taken.
+func pick_lobby_spot(taken: Taken) -> Place:
+	return _free_spot(_rooms.main_walkways().spots_in(OfficeWalkways3D.Zone.NONE), taken)
+
+
+## Whether `place` is a lobby spot.
+func is_lobby_spot(place: Place) -> bool:
+	return place.seat == null and place.room == 0 and zone_of(place) == OfficeWalkways3D.Zone.NONE
+
+
+## `need` as this office can meet it: a permission request is waited out at
+## a workstation in an office with no CTO's office.
+func _effective(need: Need) -> Need:
+	if need == Need.PERMISSION and not _has_zone(OfficeWalkways3D.Zone.CTO_OFFICE):
+		return Need.WORK
+	return need
+
+
+func _has_zone(zone: OfficeWalkways3D.Zone) -> bool:
+	return _rooms.main_walkways().has_zone(zone)
+
+
+func _is_desk(seat: OfficeRoom3D.Seat) -> bool:
+	return seat.is_workstation() and _rooms.walkways[seat.room].zone_of(seat.tile) != OfficeWalkways3D.Zone.CTO_OFFICE
+
+
+static func _free_spot(spots: Array[Vector2i], taken: Taken) -> Place:
+	for spot in spots:
+		if not taken.spots.has(spot):
+			return Place.on_spot(spot, 0)
+	return null
 
 
 func _pick_by_area(free_seats: Array, areas: PackedStringArray) -> OfficeRoom3D.Seat:
