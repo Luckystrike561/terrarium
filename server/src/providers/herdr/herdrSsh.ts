@@ -23,6 +23,7 @@ import {
   describeSpawnError,
   describeSshFailure,
   type SshExecError,
+  type SshInvocation,
   sshInvocation,
   type SshLogin,
 } from '../../sshLogin.js';
@@ -49,11 +50,11 @@ export interface SshTransportOptions extends SshLogin {
   readonly localSocketPath: string;
 }
 
-/** Ask the remote side where its herdr socket is, resolved the way herdr resolves it there. */
+/** Ask the remote side, through `ssh`, where its herdr socket is, resolved the way herdr resolves it there. */
 export async function resolveRemoteSocketPath(
   options: SshTransportOptions,
+  ssh: SshInvocation,
 ): Promise<{ socketPath: string } | { error: string }> {
-  const ssh = sshInvocation(options);
   let stdout: string;
   try {
     ({ stdout } = await execFileAsync(
@@ -104,13 +105,13 @@ export class SshForward {
   /** Resolve the remote socket and bind the local end. Resolves with the error text, or undefined once the local
    *  socket accepts connections. */
   async open(): Promise<string | undefined> {
-    const resolved = await resolveRemoteSocketPath(this.options);
+    const ssh = await sshInvocation(this.options);
+    const resolved = await resolveRemoteSocketPath(this.options, ssh);
     if ('error' in resolved) return resolved.error;
     if (this.closed) return 'the forward was closed while it was being set up';
     const prepareError = this.prepareLocalSocket();
     if (prepareError) return prepareError;
     const { localSocketPath } = this.options;
-    const ssh = sshInvocation(this.options);
 
     const child = spawn(
       ssh.command,

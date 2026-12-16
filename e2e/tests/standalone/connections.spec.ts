@@ -14,11 +14,13 @@ import {
   connectionRow,
   connectionsDialog,
   fakeSshArgvLog,
+  type FakeSshHost,
   fillConnectionForm,
   installFakeSsh,
   openAddForm,
   openConnections,
   serveHerdr,
+  writeFakeSshHosts,
 } from '../../helpers/connections';
 import type { FakeHerdrServer } from '../../helpers/herdr';
 import { expectOverlayCount, expectOverlayVisible } from '../../helpers/office';
@@ -30,6 +32,8 @@ interface ConnectionsFixture {
   home: string;
   remoteHome: string;
   binDir: string;
+  /** The hosts the stand-in `ssh` knows, by SSH target. */
+  hosts: Record<string, FakeSshHost>;
   localHerdr: FakeHerdrServer;
   standalone: StandaloneSession;
 }
@@ -37,8 +41,8 @@ interface ConnectionsFixture {
 interface ConnectionsFixtureOptions {
   /** SSH targets that let in only a password login, and their passwords. */
   passwordByTarget?: Record<string, string>;
-  /** SSH targets whose host key is not in known_hosts. */
-  unknownHostKeyTargets?: string[];
+  /** SSH targets that present a host key, checked against the known_hosts files `ssh` reads, and their keys. */
+  hostKeyByTarget?: Record<string, string>;
   /** Serve a staged Godot export stand-in at `/`, the Pixi client staying on `/pixi/`. */
   withGodotExport?: boolean;
 }
@@ -47,7 +51,7 @@ async function launchWithConnections(
   page: Page,
   {
     passwordByTarget = {},
-    unknownHostKeyTargets = [],
+    hostKeyByTarget = {},
     withGodotExport = false,
   }: ConnectionsFixtureOptions = {},
 ): Promise<ConnectionsFixture> {
@@ -56,12 +60,18 @@ async function launchWithConnections(
   const remoteHome = path.join(root, 'remote');
   const binDir = path.join(root, 'bin');
   const hosts = Object.fromEntries(
-    ['buildbox', ...Object.keys(passwordByTarget), ...unknownHostKeyTargets].map((target) => [
-      target,
-      remoteHome,
-    ]),
+    ['buildbox', ...Object.keys(passwordByTarget), ...Object.keys(hostKeyByTarget)].map(
+      (target) => [
+        target,
+        {
+          home: remoteHome,
+          password: passwordByTarget[target],
+          hostKey: hostKeyByTarget[target],
+        },
+      ],
+    ),
   );
-  installFakeSsh(binDir, hosts, passwordByTarget, unknownHostKeyTargets);
+  installFakeSsh(binDir, hosts);
   const localHerdr = await serveHerdr(home, 'local-desk');
   const standalone = await launchStandalone(page, {
     homeDir: home,
@@ -74,7 +84,20 @@ async function launchWithConnections(
     }),
   });
   await standalone.drainMessages();
-  return { root, home, remoteHome, binDir, localHerdr, standalone };
+  return { root, home, remoteHome, binDir, hosts, localHerdr, standalone };
+}
+
+/** From now on the host at `target` presents another key, as after a reinstall, or as an impostor would. */
+function replaceHostKey(fixture: ConnectionsFixture, target: string, hostKey: string): void {
+  fixture.hosts[target] = { ...fixture.hosts[target], hostKey };
+  writeFakeSshHosts(fixture.binDir, fixture.hosts);
+}
+
+/** The lines of the host key file in the data directory, none when nothing was ever remembered. */
+function rememberedHostKeys(fixture: ConnectionsFixture): string[] {
+  const knownHosts = path.join(fixture.home, '.terrarium', 'known_hosts');
+  if (!fs.existsSync(knownHosts)) return [];
+  return fs.readFileSync(knownHosts, 'utf8').split('\n').filter(Boolean);
 }
 
 async function cleanup(fixture: ConnectionsFixture, ...servers: FakeHerdrServer[]): Promise<void> {
@@ -83,16 +106,23 @@ async function cleanup(fixture: ConnectionsFixture, ...servers: FakeHerdrServer[
   fs.rmSync(fixture.root, { recursive: true, force: true });
 }
 
+/** Stand in for host keys: tests never hold a real one. */
+const BUILD_BOX_HOST_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeBuildBoxHostKey';
+const STRANGER_HOST_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeStrangerHostKey';
+const IMPOSTOR_HOST_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeImpostorHostKey';
+
 test.beforeEach(async ({}, testInfo: TestInfo) => {
   await applyAllureLabels(testInfo);
 });
 
 test.describe('Standalone / herdr connections', () => {
-  test('connections: an SSH host joins the office, follows its herdr up and down, and survives a restart @area:standalone', async ({
+  test('connections: an SSH host joins the office, follows its herdr up and down, and survives a restart with its host key remembered @area:standalone', async ({
     page,
   }) => {
     test.skip(process.platform === 'win32', 'the stand-in ssh is a shebang script');
-    const fixture = await launchWithConnections(page);
+    const fixture = await launchWithConnections(page, {
+      hostKeyByTarget: { buildbox: BUILD_BOX_HOST_KEY },
+    });
     let remoteHerdr = await serveHerdr(fixture.remoteHome, 'build-farm', {
       agent_status: 'blocked',
     });
@@ -107,6 +137,7 @@ test.describe('Standalone / herdr connections', () => {
       await expect(connectionRow(menu, 'Build box')).toHaveAttribute('data-state', 'connected', {
         timeout: CONNECTION_TIMEOUT_MS,
       });
+      expect(rememberedHostKeys(fixture)).toEqual([`buildbox ${BUILD_BOX_HOST_KEY}`]);
 
       // Both servers report pane w1:p1: two characters, the remote one named for its machine.
       await expectOverlayVisible(page, 'build-farm @Build box');
@@ -145,6 +176,7 @@ test.describe('Standalone / herdr connections', () => {
         },
       );
       await expectOverlayVisible(page, 'build-farm @Build box');
+      expect(rememberedHostKeys(fixture)).toEqual([`buildbox ${BUILD_BOX_HOST_KEY}`]);
 
       await connectionRow(reopened, 'Build box').getByRole('button', { name: 'Disable' }).click();
       await expect(connectionRow(reopened, 'Build box')).toHaveAttribute('data-state', 'disabled');
@@ -207,7 +239,7 @@ test.describe('Standalone / herdr connections', () => {
 const VAULT_PASSWORD = 'fake vault password';
 const BUILD_BOX_PASSWORD = 'fake build box password';
 const VAULT_TARGET = 'ssh://ops@vault:2222';
-/** A host never logged in to from this machine: its host key is not in known_hosts. */
+/** A host never logged in to from this machine: its key is in no known_hosts file yet. */
 const STRANGER_TARGET = 'ops@stranger';
 
 function terrariumFile(fixture: ConnectionsFixture, name: string): string {
@@ -314,7 +346,6 @@ test.describe('Standalone / Connections menu', () => {
     test.skip(process.platform === 'win32', 'the stand-in ssh is a shebang script');
     const fixture = await launchWithConnections(page, {
       passwordByTarget: { [VAULT_TARGET]: VAULT_PASSWORD },
-      unknownHostKeyTargets: [STRANGER_TARGET],
     });
     const remoteHerdr = await serveHerdr(fixture.remoteHome, 'vault-shift');
     try {
@@ -377,20 +408,6 @@ test.describe('Standalone / Connections menu', () => {
         expect(seen).not.toContain(VAULT_PASSWORD);
       }
 
-      const stranger = await openAddForm(menu, 'ssh');
-      await fillConnectionForm(stranger, {
-        kind: 'ssh',
-        label: 'Stranger',
-        target: STRANGER_TARGET,
-        password: VAULT_PASSWORD,
-      });
-      await stranger.getByRole('button', { name: 'Test login' }).click();
-      await expect(stranger.getByTestId('connection-form-error')).toHaveText(
-        'Host key verification failed.',
-        { timeout: CONNECTION_TIMEOUT_MS },
-      );
-      await stranger.getByRole('button', { name: 'Cancel' }).click();
-
       await addConnection(menu, {
         kind: 'ssh',
         label: 'Build box',
@@ -413,6 +430,56 @@ test.describe('Standalone / Connections menu', () => {
       const secrets = fs.readFileSync(terrariumFile(fixture, 'connection-secrets.json'), 'utf8');
       expect(secrets).not.toContain(BUILD_BOX_PASSWORD);
       expect(secrets).toContain(VAULT_PASSWORD);
+    } finally {
+      await cleanup(fixture, remoteHerdr);
+    }
+  });
+
+  test("connections: a new SSH host's key is remembered in the data directory on first connection, and a changed key is refused @area:standalone", async ({
+    page,
+  }) => {
+    test.skip(process.platform === 'win32', 'the stand-in ssh is a shebang script');
+    const fixture = await launchWithConnections(page, {
+      passwordByTarget: { [STRANGER_TARGET]: VAULT_PASSWORD },
+      hostKeyByTarget: { [STRANGER_TARGET]: STRANGER_HOST_KEY },
+    });
+    const remoteHerdr = await serveHerdr(fixture.remoteHome, 'stranger-shift');
+    try {
+      const menu = await openConnections(page);
+      await expect(menu).toContainText(
+        'The host key is remembered on first connection, and a changed key is refused.',
+      );
+      const form = await openAddForm(menu, 'ssh');
+      await fillConnectionForm(form, {
+        kind: 'ssh',
+        label: 'Stranger',
+        target: STRANGER_TARGET,
+        password: VAULT_PASSWORD,
+      });
+
+      await form.getByRole('button', { name: 'Test login' }).click();
+      await expect(form.getByTestId('connection-form-checked')).toHaveText(
+        'Logged in to stranger, and herdr answered.',
+        { timeout: CONNECTION_TIMEOUT_MS },
+      );
+      expect(rememberedHostKeys(fixture)).toEqual([`stranger ${STRANGER_HOST_KEY}`]);
+      expect(fs.existsSync(path.join(fixture.home, '.ssh', 'known_hosts'))).toBe(false);
+
+      replaceHostKey(fixture, STRANGER_TARGET, IMPOSTOR_HOST_KEY);
+      await form.getByRole('button', { name: 'Add', exact: true }).click();
+      await expect(form.getByTestId('connection-form-error')).toHaveText(
+        'Host key verification failed.',
+        { timeout: CONNECTION_TIMEOUT_MS },
+      );
+      await expect(menu.getByTestId('connection-row')).toHaveCount(1);
+      expect(rememberedHostKeys(fixture)).toEqual([`stranger ${STRANGER_HOST_KEY}`]);
+
+      replaceHostKey(fixture, STRANGER_TARGET, STRANGER_HOST_KEY);
+      await form.getByRole('button', { name: 'Add', exact: true }).click();
+      await expect(connectionRow(menu, 'Stranger')).toHaveAttribute('data-state', 'connected', {
+        timeout: CONNECTION_TIMEOUT_MS,
+      });
+      expect(rememberedHostKeys(fixture)).toEqual([`stranger ${STRANGER_HOST_KEY}`]);
     } finally {
       await cleanup(fixture, remoteHerdr);
     }

@@ -93,8 +93,8 @@ export function ConnectionsMenu({
       )}
       <p className="style-b-muted m-0">
         SSH agent and key logins use your OpenSSH config and agent. A password is kept owner-only on
-        the server and never shown again. Either way the host key must already be known: run{' '}
-        <code>ssh</code> to the host once from a terminal.
+        the server and never shown again. The host key is remembered on first connection, and a
+        changed key is refused.
       </p>
     </StyleBDialog>
   );

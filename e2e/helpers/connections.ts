@@ -50,26 +50,24 @@ export async function serveHerdr(
   return herdr;
 }
 
-/** Install the stand-in `ssh` where the server's PATH finds it, knowing each SSH target by the home it reaches. */
-export function installFakeSsh(
-  binDir: string,
-  homeByTarget: Record<string, string>,
-  passwordByTarget: Record<string, string> = {},
-  unknownHostKeyTargets: readonly string[] = [],
-): void {
+/** A host the stand-in `ssh` reaches: the home it logs in to, the password it demands, if any, and the host key it
+ *  presents, if checked. Without one it stands for a host the user's known_hosts already holds. */
+export interface FakeSshHost {
+  home: string;
+  password?: string;
+  hostKey?: string;
+}
+
+/** Install the stand-in `ssh` where the server's PATH finds it, knowing each host by its SSH target. */
+export function installFakeSsh(binDir: string, hosts: Record<string, FakeSshHost>): void {
   fs.mkdirSync(binDir, { recursive: true });
   fs.copyFileSync(FAKE_SSH, path.join(binDir, 'ssh'));
   fs.chmodSync(path.join(binDir, 'ssh'), 0o755);
-  const hosts = Object.fromEntries(
-    Object.entries(homeByTarget).map(([target, home]) => [
-      target,
-      {
-        home,
-        password: passwordByTarget[target],
-        unknownHostKey: unknownHostKeyTargets.includes(target) || undefined,
-      },
-    ]),
-  );
+  writeFakeSshHosts(binDir, hosts);
+}
+
+/** Replace the hosts the installed stand-in `ssh` knows. Its next run reads them. */
+export function writeFakeSshHosts(binDir: string, hosts: Record<string, FakeSshHost>): void {
   fs.writeFileSync(path.join(binDir, 'fake-ssh-hosts.json'), JSON.stringify(hosts));
 }
 
