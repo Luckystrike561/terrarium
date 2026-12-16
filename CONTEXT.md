@@ -167,7 +167,7 @@ The furniture category whose items create seats. Every footprint tile of a chair
 Which agent owns which seat. Persisted, and changeable by selecting a character and clicking a free seat.
 
 **CTO**:
-A fixed presence of the office who lives in the CTO office (the 3D office's never leaves its desk). Not an agent: it has no session, is never in the roster and never takes a seat an agent may be given. It is drawn at every load, with no agent at all.
+A fixed presence of the office who lives in the CTO office (in the 3D office it never leaves its desk). Not an agent: it has no session, is never in the roster and never takes a seat an agent may be given. It is drawn at every load, with no agent at all.
 _Avoid_: boss, lead (that's a team role)
 
 **CTO office**:
