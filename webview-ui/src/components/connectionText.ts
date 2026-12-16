@@ -1,9 +1,15 @@
 import type {
   Connection,
   ConnectionAuth,
+  ConnectionKind,
   ConnectionProvider,
   ConnectionState,
 } from '../../../core/src/messages.js';
+
+export const KIND_LABELS: Record<ConnectionKind, string> = {
+  ssh: 'SSH host',
+  local: 'This machine',
+};
 
 export const PROVIDER_LABELS: Record<ConnectionProvider, string> = {
   herdr: 'herdr',
@@ -24,15 +30,6 @@ export const STATE_LABELS: Record<ConnectionState, string> = {
   error: 'Error',
   disabled: 'Disabled',
   unwatched: 'Not watched',
-};
-
-export const STATE_COLOR_CLASS: Record<ConnectionState, string> = {
-  connecting: 'text-status-permission border-status-permission',
-  connected: 'text-status-success border-status-success',
-  reconnecting: 'text-status-waiting border-status-waiting',
-  error: 'text-status-error border-status-error',
-  disabled: 'text-status-idle border-status-idle',
-  unwatched: 'text-status-idle border-status-idle',
 };
 
 /** What runs at the far end, where, and how it logs in. A password shows only as set or missing. */

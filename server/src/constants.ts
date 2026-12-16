@@ -130,7 +130,10 @@ export const SSH_BASE_OPTIONS = [
 
 /** Options a password login adds before SSH_BASE_OPTIONS. ssh keeps the first value it reads for an option, so these
  *  override BatchMode there and the user's ssh_config. One prompt: a wrong password fails at once instead of asking
- *  again with the same answer. */
+ *  again with the same answer. Out of batch mode ssh puts every yes/no question to askpass too, which answers it with
+ *  the password, so ssh asks again until the login times out. Strict host key checking refuses an unknown host key
+ *  instead of asking, and keeps a password from ever going to a host the user has not verified. UpdateHostKeys=ask
+ *  would ask the same way after the login. */
 export const SSH_PASSWORD_OPTIONS = [
   '-o',
   'BatchMode=no',
@@ -138,6 +141,10 @@ export const SSH_PASSWORD_OPTIONS = [
   'PreferredAuthentications=password,keyboard-interactive',
   '-o',
   'NumberOfPasswordPrompts=1',
+  '-o',
+  'StrictHostKeyChecking=yes',
+  '-o',
+  'UpdateHostKeys=no',
 ] as const;
 
 /** The askpass program a password login points SSH_ASKPASS at, under LAYOUT_FILE_DIR. It prints the password from

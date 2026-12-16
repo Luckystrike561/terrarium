@@ -55,6 +55,7 @@ export function installFakeSsh(
   binDir: string,
   homeByTarget: Record<string, string>,
   passwordByTarget: Record<string, string> = {},
+  unknownHostKeyTargets: readonly string[] = [],
 ): void {
   fs.mkdirSync(binDir, { recursive: true });
   fs.copyFileSync(FAKE_SSH, path.join(binDir, 'ssh'));
@@ -62,10 +63,20 @@ export function installFakeSsh(
   const hosts = Object.fromEntries(
     Object.entries(homeByTarget).map(([target, home]) => [
       target,
-      { home, password: passwordByTarget[target] },
+      {
+        home,
+        password: passwordByTarget[target],
+        unknownHostKey: unknownHostKeyTargets.includes(target) || undefined,
+      },
     ]),
   );
   fs.writeFileSync(path.join(binDir, 'fake-ssh-hosts.json'), JSON.stringify(hosts));
+}
+
+/** Every argument list the stand-in `ssh` was run with, one JSON array per line. */
+export function fakeSshArgvLog(binDir: string): string {
+  const log = path.join(binDir, 'fake-ssh-argv.log');
+  return fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
 }
 
 /** The Connections dialog, in the page or in the frame the Godot client opens it in. */
@@ -101,25 +112,32 @@ export interface ConnectionInput {
   isDefault?: boolean;
 }
 
+const KIND_LABELS = { ssh: 'SSH host', local: 'This machine' } as const;
+
+/** The form adding a connection, open under the list. */
+export function addForm(menu: Locator): Locator {
+  return menu.getByRole('form', { name: /^Add / });
+}
+
 /** Fill the open add or edit form the way a user does. */
 export async function fillConnectionForm(
   form: Locator,
   connection: ConnectionInput,
 ): Promise<void> {
+  await form.getByRole('radio', { name: KIND_LABELS[connection.kind], exact: true }).check();
   await form.getByLabel('Label', { exact: true }).fill(connection.label);
-  await form.getByLabel('Runs').selectOption(connection.provider ?? 'herdr');
-  if ((connection.provider ?? 'herdr') === 'herdr') {
-    await form.getByLabel('Where').selectOption(connection.kind);
-  }
   if (connection.target) {
     const { host, user, port } = splitSshDestination(connection.target);
-    await form.getByLabel('Host').fill(host);
-    await form.getByLabel('User').fill(user);
-    await form.getByLabel('Port').fill(port);
+    await form.getByLabel('Host', { exact: true }).fill(host);
+    await form.getByLabel('User', { exact: true }).fill(user);
+    await form.getByLabel('Port', { exact: true }).fill(port);
   }
   if (connection.password !== undefined) {
-    await form.getByLabel('Login').selectOption('password');
-    await form.getByLabel('Password', { exact: true }).fill(connection.password);
+    await form.getByRole('radio', { name: 'Password', exact: true }).check();
+    await form.getByLabel('SSH password').fill(connection.password);
+  }
+  if (connection.kind === 'ssh') {
+    await form.getByLabel('Runs').selectOption(connection.provider ?? 'herdr');
   }
   if (connection.session) await form.getByLabel('herdr session').fill(connection.session);
   if (connection.isDefault !== undefined) {
@@ -127,9 +145,18 @@ export async function fillConnectionForm(
   }
 }
 
+/** Open the add form the way the user would for this kind of connection: an SSH host, or a local herdr session. */
+export async function openAddForm(menu: Locator, kind: ConnectionInput['kind']): Promise<Locator> {
+  await menu
+    .getByRole('button', { name: kind === 'ssh' ? 'Add SSH host' : 'Add local session' })
+    .click();
+  const form = addForm(menu);
+  await expect(form).toBeVisible();
+  return form;
+}
+
 export async function addConnection(menu: Locator, connection: ConnectionInput): Promise<void> {
-  await menu.getByRole('button', { name: 'Add connection' }).click();
-  const form = menu.getByRole('form', { name: 'Add a connection' });
+  const form = await openAddForm(menu, connection.kind);
   await fillConnectionForm(form, connection);
   await form.getByRole('button', { name: 'Add', exact: true }).click();
 }

@@ -2,18 +2,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 
 import { applyAllureLabels } from '../../helpers/allure-labels';
 import { stageDist } from '../../helpers/client-switch';
 import {
   addConnection,
+  addForm,
   CONNECTION_TIMEOUT_MS,
   connectionRow,
   connectionsDialog,
+  fakeSshArgvLog,
   fillConnectionForm,
   installFakeSsh,
+  openAddForm,
   openConnections,
   serveHerdr,
 } from '../../helpers/connections';
@@ -34,22 +37,31 @@ interface ConnectionsFixture {
 interface ConnectionsFixtureOptions {
   /** SSH targets that let in only a password login, and their passwords. */
   passwordByTarget?: Record<string, string>;
+  /** SSH targets whose host key is not in known_hosts. */
+  unknownHostKeyTargets?: string[];
   /** Serve a staged Godot export stand-in at `/`, the Pixi client staying on `/pixi/`. */
   withGodotExport?: boolean;
 }
 
 async function launchWithConnections(
   page: Page,
-  { passwordByTarget = {}, withGodotExport = false }: ConnectionsFixtureOptions = {},
+  {
+    passwordByTarget = {},
+    unknownHostKeyTargets = [],
+    withGodotExport = false,
+  }: ConnectionsFixtureOptions = {},
 ): Promise<ConnectionsFixture> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-conn-'));
   const home = path.join(root, 'home');
   const remoteHome = path.join(root, 'remote');
   const binDir = path.join(root, 'bin');
   const hosts = Object.fromEntries(
-    ['buildbox', ...Object.keys(passwordByTarget)].map((target) => [target, remoteHome]),
+    ['buildbox', ...Object.keys(passwordByTarget), ...unknownHostKeyTargets].map((target) => [
+      target,
+      remoteHome,
+    ]),
   );
-  installFakeSsh(binDir, hosts, passwordByTarget);
+  installFakeSsh(binDir, hosts, passwordByTarget, unknownHostKeyTargets);
   const localHerdr = await serveHerdr(home, 'local-desk');
   const standalone = await launchStandalone(page, {
     homeDir: home,
@@ -191,9 +203,12 @@ test.describe('Standalone / herdr connections', () => {
   });
 });
 
-/** Stands in for an SSH password: tests never hold a real one. */
+/** Stand in for SSH passwords: tests never hold a real one. */
 const VAULT_PASSWORD = 'fake vault password';
+const BUILD_BOX_PASSWORD = 'fake build box password';
 const VAULT_TARGET = 'ssh://ops@vault:2222';
+/** A host never logged in to from this machine: its host key is not in known_hosts. */
+const STRANGER_TARGET = 'ops@stranger';
 
 function terrariumFile(fixture: ConnectionsFixture, name: string): string {
   return path.join(fixture.home, '.terrarium', name);
@@ -227,8 +242,8 @@ test.describe('Standalone / Connections menu', () => {
       );
       await expect(menu.getByTestId('connection-row')).toHaveCount(1);
 
-      const form = menu.getByRole('form', { name: 'Add a connection' });
-      await form.getByLabel('Password', { exact: true }).fill(VAULT_PASSWORD);
+      const form = addForm(menu);
+      await form.getByLabel('SSH password').fill(VAULT_PASSWORD);
       await form.getByRole('button', { name: 'Add', exact: true }).click();
       await expect(connectionRow(menu, 'Vault')).toHaveAttribute('data-state', 'connected', {
         timeout: CONNECTION_TIMEOUT_MS,
@@ -247,12 +262,12 @@ test.describe('Standalone / Connections menu', () => {
 
       await connectionRow(menu, 'Vault').getByRole('button', { name: 'Edit' }).click();
       const edit = menu.getByRole('form', { name: 'Edit Vault' });
-      await expect(edit.getByLabel('Password', { exact: true })).toHaveValue('');
-      await expect(edit.getByLabel('Password', { exact: true })).toHaveAttribute(
+      await expect(edit.getByLabel('SSH password')).toHaveValue('');
+      await expect(edit.getByLabel('SSH password')).toHaveAttribute(
         'placeholder',
         'Set. Leave empty to keep it',
       );
-      await expect(edit.getByLabel('Port')).toHaveValue('2222');
+      await expect(edit.getByLabel('Port', { exact: true })).toHaveValue('2222');
       await fillConnectionForm(edit, {
         kind: 'ssh',
         label: 'Vault ops',
@@ -293,6 +308,116 @@ test.describe('Standalone / Connections menu', () => {
     }
   });
 
+  test('connections: an SSH host with a user and a password is tested before it is added, then switched to the agent, its password never in argv, logs or the page @area:standalone', async ({
+    page,
+  }) => {
+    test.skip(process.platform === 'win32', 'the stand-in ssh is a shebang script');
+    const fixture = await launchWithConnections(page, {
+      passwordByTarget: { [VAULT_TARGET]: VAULT_PASSWORD },
+      unknownHostKeyTargets: [STRANGER_TARGET],
+    });
+    const remoteHerdr = await serveHerdr(fixture.remoteHome, 'vault-shift');
+    try {
+      const menu = await openConnections(page);
+      const form = await openAddForm(menu, 'ssh');
+      await expect(form.getByLabel('Label', { exact: true })).toBeFocused();
+      const tabTo = async (next: Locator) => {
+        await page.keyboard.press('Tab');
+        await expect(next).toBeFocused();
+      };
+      await tabTo(form.getByLabel('Host', { exact: true }));
+      await tabTo(form.getByLabel('User', { exact: true }));
+      await tabTo(form.getByLabel('Port', { exact: true }));
+      await tabTo(form.getByRole('radio', { name: 'SSH agent or key' }));
+      await page.keyboard.press('ArrowRight');
+      await expect(form.getByRole('radio', { name: 'Password', exact: true })).toBeChecked();
+      await tabTo(form.getByLabel('SSH password'));
+      await tabTo(form.getByLabel('Runs'));
+      await tabTo(form.getByLabel('herdr session'));
+      await tabTo(form.getByLabel('Default connection'));
+      await tabTo(form.getByRole('button', { name: 'Add', exact: true }));
+      await tabTo(form.getByRole('button', { name: 'Test login' }));
+      await tabTo(form.getByRole('button', { name: 'Cancel' }));
+
+      await fillConnectionForm(form, {
+        kind: 'ssh',
+        label: 'Vault',
+        target: VAULT_TARGET,
+        password: 'wrong password',
+      });
+      await form.getByRole('button', { name: 'Test login' }).click();
+      await expect(form.getByTestId('connection-form-error')).toHaveText(
+        `${VAULT_TARGET}: Permission denied (publickey,password).`,
+        { timeout: CONNECTION_TIMEOUT_MS },
+      );
+      await form.getByLabel('SSH password').fill(VAULT_PASSWORD);
+      await form.getByRole('button', { name: 'Test login' }).click();
+      await expect(form.getByTestId('connection-form-checked')).toHaveText(
+        'Logged in to vault, and herdr answered.',
+        { timeout: CONNECTION_TIMEOUT_MS },
+      );
+      await expect(menu.getByTestId('connection-row')).toHaveCount(1);
+      expect(fs.readFileSync(terrariumFile(fixture, 'config.json'), 'utf8')).not.toContain('Vault');
+
+      await form.getByRole('button', { name: 'Add', exact: true }).click();
+      await expect(connectionRow(menu, 'Vault')).toHaveAttribute('data-state', 'connected', {
+        timeout: CONNECTION_TIMEOUT_MS,
+      });
+      await expect(connectionRow(menu, 'Vault').getByTestId('connection-detail')).toHaveText(
+        `herdr · ${VAULT_TARGET} · Password set`,
+      );
+      expect(fakeSshArgvLog(fixture.binDir)).toContain('ops@vault');
+      const recordedMessages = JSON.stringify(await fixture.standalone.drainMessages());
+      for (const seen of [
+        fakeSshArgvLog(fixture.binDir),
+        fixture.standalone.getHostLogs(),
+        recordedMessages,
+        await page.content(),
+      ]) {
+        expect(seen).not.toContain(VAULT_PASSWORD);
+      }
+
+      const stranger = await openAddForm(menu, 'ssh');
+      await fillConnectionForm(stranger, {
+        kind: 'ssh',
+        label: 'Stranger',
+        target: STRANGER_TARGET,
+        password: VAULT_PASSWORD,
+      });
+      await stranger.getByRole('button', { name: 'Test login' }).click();
+      await expect(stranger.getByTestId('connection-form-error')).toHaveText(
+        'Host key verification failed.',
+        { timeout: CONNECTION_TIMEOUT_MS },
+      );
+      await stranger.getByRole('button', { name: 'Cancel' }).click();
+
+      await addConnection(menu, {
+        kind: 'ssh',
+        label: 'Build box',
+        target: 'buildbox',
+        password: BUILD_BOX_PASSWORD,
+      });
+      await expect(connectionRow(menu, 'Build box').getByTestId('connection-detail')).toHaveText(
+        'herdr · buildbox · Password set',
+        { timeout: CONNECTION_TIMEOUT_MS },
+      );
+      await connectionRow(menu, 'Build box').getByRole('button', { name: 'Edit' }).click();
+      const edit = menu.getByRole('form', { name: 'Edit Build box' });
+      await edit.getByRole('radio', { name: 'SSH agent or key' }).check();
+      await expect(edit.getByLabel('SSH password')).toHaveCount(0);
+      await edit.getByRole('button', { name: 'Save' }).click();
+      await expect(connectionRow(menu, 'Build box').getByTestId('connection-detail')).toHaveText(
+        'herdr · buildbox · SSH agent or key',
+        { timeout: CONNECTION_TIMEOUT_MS },
+      );
+      const secrets = fs.readFileSync(terrariumFile(fixture, 'connection-secrets.json'), 'utf8');
+      expect(secrets).not.toContain(BUILD_BOX_PASSWORD);
+      expect(secrets).toContain(VAULT_PASSWORD);
+    } finally {
+      await cleanup(fixture, remoteHerdr);
+    }
+  });
+
   test('connections: the form names what is wrong before anything is saved @area:standalone', async ({
     page,
   }) => {
@@ -300,8 +425,7 @@ test.describe('Standalone / Connections menu', () => {
     const fixture = await launchWithConnections(page);
     try {
       const menu = await openConnections(page);
-      await menu.getByRole('button', { name: 'Add connection' }).click();
-      const form = menu.getByRole('form', { name: 'Add a connection' });
+      const form = await openAddForm(menu, 'ssh');
       const submitWith = async (connection: Parameters<typeof fillConnectionForm>[1]) => {
         await fillConnectionForm(form, connection);
         await form.getByRole('button', { name: 'Add', exact: true }).click();
@@ -314,14 +438,14 @@ test.describe('Standalone / Connections menu', () => {
       await expect(await submitWith({ kind: 'ssh', label: 'Box' })).toHaveText(
         'Enter a host: a name, an address or an SSH config alias',
       );
-      await form.getByLabel('Host').fill('buildbox');
-      await form.getByLabel('Port').fill('70000');
+      await form.getByLabel('Host', { exact: true }).fill('buildbox');
+      await form.getByLabel('Port', { exact: true }).fill('70000');
       await form.getByRole('button', { name: 'Add', exact: true }).click();
       await expect(form.getByTestId('connection-form-error')).toHaveText(
         'Ports are whole numbers from 1 to 65535',
       );
-      await form.getByLabel('Port').fill('');
-      await form.getByLabel('Login').selectOption('password');
+      await form.getByLabel('Port', { exact: true }).fill('');
+      await form.getByRole('radio', { name: 'Password', exact: true }).check();
       await form.getByRole('button', { name: 'Add', exact: true }).click();
       await expect(form.getByTestId('connection-form-error')).toHaveText('Enter the SSH password');
       await expect(

@@ -117,6 +117,7 @@ components:
         # Connections and floors
         - $ref: '#/components/schemas/ConnectionsLoaded'
         - $ref: '#/components/schemas/ConnectionSaveResult'
+        - $ref: '#/components/schemas/ConnectionCheckResult'
         - $ref: '#/components/schemas/FloorsLoaded'
         # Quotas
         - $ref: '#/components/schemas/QuotaUpdate'
@@ -133,6 +134,7 @@ components:
         - $ref: '#/components/schemas/SaveAreaMappings'
         - $ref: '#/components/schemas/AddConnection'
         - $ref: '#/components/schemas/EditConnection'
+        - $ref: '#/components/schemas/CheckConnection'
         - $ref: '#/components/schemas/UpdateConnection'
         - $ref: '#/components/schemas/RemoveConnection'
       discriminator: type
@@ -789,6 +791,24 @@ components:
           type: string
           description: Why the connection was not saved. Absent on success.
 
+    ConnectionCheckResult:
+      description: |
+        Outcome of one `checkConnection`, sent to the client that asked. The
+        server reached the connection the way saving it would (a herdr `ping`
+        round-trip, or an SSH login for any other provider) and saved nothing.
+      type: object
+      additionalProperties: false
+      required: [type, requestId]
+      properties:
+        type:
+          const: connectionCheckResult
+        requestId:
+          type: string
+          description: Echo of the `requestId` this answers.
+        error:
+          type: string
+          description: Why the connection was not reached, as the validation, SSH or herdr error text. Absent on success.
+
     QuotaUpdate:
       description: |
         Every account quota meter the office knows, the full list each time.
@@ -1038,6 +1058,54 @@ components:
           description: >-
             A new SSH password. Absent keeps the stored one, which the client
             never sees. Switching `auth` to `agent` forgets it.
+        isDefault:
+          type: boolean
+
+    CheckConnection:
+      description: |
+        Reach a connection as `addConnection` or `editConnection` would before
+        saving it, and save nothing: the form's login test. Answered with
+        `connectionCheckResult`. Privileged, like `addConnection`, since it
+        makes the server log in to another machine.
+      type: object
+      additionalProperties: false
+      required: [type, requestId, label, kind, provider]
+      properties:
+        type:
+          const: checkConnection
+        requestId:
+          type: string
+          description: Client-chosen id echoed in `connectionCheckResult`.
+        id:
+          type: string
+          description: >-
+            The connection being edited, whose stored password the check uses
+            when `password` is absent. Absent for a connection being added.
+        label:
+          type: string
+          maxLength: 64
+        kind:
+          $ref: '#/components/schemas/ConnectionKind'
+        provider:
+          $ref: '#/components/schemas/ConnectionProvider'
+        target:
+          type: string
+          maxLength: 255
+          pattern: '^(?:[A-Za-z0-9_][A-Za-z0-9._@-]*@)?(?:[A-Za-z0-9][A-Za-z0-9._-]*|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)$|^ssh://(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?(?:[A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$'
+          description: SSH destination, as in `addConnection`.
+        session:
+          type: string
+          maxLength: 64
+          description: herdr session name, `herdr` connections only.
+        auth:
+          $ref: '#/components/schemas/ConnectionAuth'
+        password:
+          type: string
+          maxLength: 1024
+          writeOnly: true
+          description: >-
+            The SSH password to log in with. Used for the check only, never
+            stored.
         isDefault:
           type: boolean
 

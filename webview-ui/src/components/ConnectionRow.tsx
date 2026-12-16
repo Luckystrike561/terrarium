@@ -1,7 +1,6 @@
 import type { Connection } from '../../../core/src/messages.js';
 import { transport } from '../transport/index.js';
-import { connectionDetail, STATE_COLOR_CLASS, STATE_LABELS } from './connectionText.js';
-import { Button } from './ui/Button.js';
+import { connectionDetail, STATE_LABELS } from './connectionText.js';
 
 interface ConnectionRowProps {
   connection: Connection;
@@ -14,44 +13,43 @@ export function ConnectionRow({ connection, onEdit }: ConnectionRowProps) {
       data-testid="connection-row"
       data-connection-id={connection.id}
       data-state={connection.state}
-      className="flex flex-col gap-4 py-6 px-10 border-b-2 border-border"
+      className="style-b-card"
     >
-      <div className="flex items-center justify-between gap-8">
+      <div className="flex items-start justify-between gap-12">
         <div className="min-w-0 flex-1">
-          <span className="text-sm block overflow-hidden text-ellipsis whitespace-nowrap">
-            {connection.label}
+          <span className="flex items-center gap-8 min-w-0">
+            <span className="style-b-card-title overflow-hidden text-ellipsis whitespace-nowrap">
+              {connection.label}
+            </span>
             {connection.isDefault && (
-              <span data-testid="connection-default" className="ml-6 text-2xs text-accent-bright">
+              <span data-testid="connection-default" className="style-b-badge">
                 Default
               </span>
             )}
           </span>
           <span
             data-testid="connection-detail"
-            className="text-2xs text-text-muted block overflow-hidden text-ellipsis whitespace-nowrap"
+            className="style-b-muted block overflow-hidden text-ellipsis whitespace-nowrap"
           >
             {connectionDetail(connection)}
           </span>
         </div>
-        <span
-          data-testid="connection-state"
-          className={`shrink-0 text-2xs py-1 px-6 border-2 rounded-none ${STATE_COLOR_CLASS[connection.state]}`}
-        >
+        <span data-testid="connection-state" data-state={connection.state} className="style-b-chip">
           {STATE_LABELS[connection.state]}
         </span>
       </div>
       {connection.message && (
-        <p data-testid="connection-message" className="text-2xs text-text-muted break-words">
+        <p data-testid="connection-message" className="style-b-notice style-b-notice-error">
           {connection.message}
         </p>
       )}
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="sm" onClick={onEdit}>
+      <div className="flex items-center gap-4 -ml-8">
+        <button type="button" className="style-b-button style-b-button-quiet" onClick={onEdit}>
           Edit
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
+        </button>
+        <button
+          type="button"
+          className="style-b-button style-b-button-quiet"
           onClick={() =>
             transport.send({
               type: 'updateConnection',
@@ -61,14 +59,14 @@ export function ConnectionRow({ connection, onEdit }: ConnectionRowProps) {
           }
         >
           {connection.enabled ? 'Disable' : 'Enable'}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
+        </button>
+        <button
+          type="button"
+          className="style-b-button style-b-button-quiet"
           onClick={() => transport.send({ type: 'removeConnection', id: connection.id })}
         >
           Remove
-        </Button>
+        </button>
       </div>
     </li>
   );

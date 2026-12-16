@@ -46,11 +46,13 @@ Character and pet hit-testing (`getCharacterAt`, `getPetAt`) works in iso screen
 
 Pixel art aesthetic: sharp corners (`borderRadius: 0`), `2px solid` borders, hard offset shadows (`2px 2px 0px #0a0a14`, no blur). CSS variables live in `index.css` `:root` (`--color-paper`, `--color-ink`, the `--color-status-*` state colours, ...). The pixel font is FS Pixel Sans (`webview-ui/public/fonts/FSPixelSansUnicode-Regular.ttf`), loaded via `@font-face` in `index.css` and applied globally.
 
-The HUD is furnished like the office, not drawn as flat dark panels. `components/BottomToolbar.tsx` is a wooden plank, and `components/ConnectionsMenu.tsx` sits on `components/ui/Clipboard.tsx`.
+The HUD is furnished like the office, not drawn as flat dark panels. `components/BottomToolbar.tsx` is a wooden plank.
 
 - Modals and notices (`components/ui/Modal.tsx`, `ChangelogModal.tsx`, `MigrationNotice.tsx`) are `.paper-sheet` memos pinned with a square `.paper-pin` tack. `.paper-sheet` re-points the palette variables (`--color-text`, `--color-btn-bg`, ...) so the shared ghost `Button` renders as ink on paper without a second set of controls.
 - Tooltips, toasts and in-world labels (`Tooltip.tsx`, `VersionIndicator.tsx`, `ConnectionIndicator.tsx`, `ToolOverlay.tsx`'s activity label, the greeter's `IntroBubble.tsx`) are smaller ink-bordered `.paper-tag` tags.
 - Status badges and speech bubbles (`office/sprites/status-*.json`, `office/sprites/bubble-*.json`) share the same ink outline (`#1a1426`) and the HUD's `--color-status-*` state colours.
+
+The Connections menu is the one exception: both clients show it, and the Godot client's 3D office is drawn in direction B ([style-b.md](style-b.md)), so the menu wears that instead of the pixel HUD. `components/ui/StyleBDialog.tsx` is a cream card under a walnut title bar, centred over the dimmed office, and the menu, its rows and its form use the `.style-b-*` component classes in `index.css`: matte surfaces in the `--color-b-*` palette (mint, walnut, honey oak, charcoal, glass, teal, cream and the two panel greys), a 6 px radius, 1 px edges, soft shadows and a system sans-serif. `.style-b` sets that font on every element inside it, since the component layer outranks the base layer's pixel font. A connection's state colours its chip (mint connected, honey oak connecting, red error, grey off or not watched), by its `data-state`.
 
 Custom ESLint rules (`eslint-rules/terrarium-rules.mjs`) enforce `no-inline-colors` (hex, rgb, rgba, hsl and hsla literals only in `constants.ts`), `pixel-shadow` (`var(--pixel-shadow)` or `2px 2px 0px`) and `pixel-font` (must reference FS Pixel Sans). All are `error` level.
 

@@ -187,12 +187,20 @@ export function handleClientMessage(
     }
 
     case 'addConnection':
-      saveConnection(msg, send, ctx, (connections, draft) => connections.add(draft));
+      answerConnectionRequest(msg, send, ctx, 'connectionSaveResult', (connections, draft) =>
+        connections.add(draft),
+      );
       break;
 
     case 'editConnection':
-      saveConnection(msg, send, ctx, (connections, draft) =>
+      answerConnectionRequest(msg, send, ctx, 'connectionSaveResult', (connections, draft) =>
         connections.edit(String(msg.id), draft),
+      );
+      break;
+
+    case 'checkConnection':
+      answerConnectionRequest(msg, send, ctx, 'connectionCheckResult', (connections, draft) =>
+        connections.checkDraft(draft, typeof msg.id === 'string' ? msg.id : undefined),
       );
       break;
 
@@ -220,8 +228,9 @@ export function handleClientMessage(
 }
 
 /**
- * The connection list this client may change, or why it may not. Adding, editing or removing a connection makes this
- * server open or close SSH sessions to other machines, so it takes the server token, like a hooks install.
+ * The connection list this client may change or check, or why it may not. Adding, editing, checking or removing a
+ * connection makes this server open or close SSH sessions to other machines, so it takes the server token, like a
+ * hooks install.
  */
 function changeableConnections(ctx: ClientMessageContext): MultiplexerConnections | string {
   if (!ctx.privileged) {
@@ -233,24 +242,21 @@ function changeableConnections(ctx: ClientMessageContext): MultiplexerConnection
   );
 }
 
-/** Validate an addConnection or editConnection, run `save` on it, and answer the client that asked. */
-function saveConnection(
+/** Validate an addConnection, editConnection or checkConnection, run it, and answer the client that asked. */
+function answerConnectionRequest(
   msg: Record<string, unknown>,
   send: WsSend,
   ctx: ClientMessageContext,
-  save: (
-    connections: MultiplexerConnections,
-    draft: ConnectionDraft,
-  ) => Promise<string | undefined>,
+  resultType: 'connectionSaveResult' | 'connectionCheckResult',
+  run: (connections: MultiplexerConnections, draft: ConnectionDraft) => Promise<string | undefined>,
 ): void {
   const requestId = typeof msg.requestId === 'string' ? msg.requestId : '';
-  const answer = (error: string | undefined): void =>
-    send({ type: 'connectionSaveResult', requestId, error });
+  const answer = (error: string | undefined): void => send({ type: resultType, requestId, error });
   const connections = changeableConnections(ctx);
   if (typeof connections === 'string') return answer(connections);
   const draft = parseConnectionDraft(msg);
   if ('error' in draft) return answer(draft.error);
-  void save(connections, draft).then(answer);
+  void run(connections, draft).then(answer);
 }
 
 /**
