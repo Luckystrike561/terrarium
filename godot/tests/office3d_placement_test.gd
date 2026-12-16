@@ -50,6 +50,10 @@ func _ready() -> void:
 	_library = FurnitureLibrary3D.open(FURNITURE_MODEL)
 
 
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+
+
 func test_synthetic_rosters_follow_the_rules() -> PackedStringArray:
 	var failures := PackedStringArray()
 	for size in ROSTER_SIZES:
