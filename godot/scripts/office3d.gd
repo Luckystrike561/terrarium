@@ -1,18 +1,22 @@
 extends Node3D
 
-## The 3D office in direction B, live: the room Blender generated from the
-## office manifest and the default layout, every furniture item that layout
-## places at its cell, in its orientation and state, the entrance door on its
-## wall, the CTO at its desk, and every agent the server reports over /ws, of
-## every floor, drawn as a character (OfficeLive3D), with its work icon and
-## label and the quota jars over it (OfficeOverlays3D), in the extra rooms
-## OfficeRooms3D opens beside the room too once the roster outgrows its
-## desks, the camera fitting the open rooms again each time one opens or
-## closes. Lit by OfficeLight3D. The /ws transport opens once the office is
-## on screen, so the handshake never holds up the first frame. The boot ends
-## when the first snapshot of the agents is drawn: how many agents it held
-## and how many characters were drawn for them are logged, and the page is
-## marked with both.
+## The 3D office in direction B, live: one floor per machine the server
+## reports, stacked bottom to top as the current client stacks them, each a
+## diorama of the room Blender generated from the office manifest and the
+## default layout (every furniture item that layout places at its cell, in
+## its orientation and state, the entrance door on its wall, the CTO at its
+## desk) holding the agents of its machine only, drawn as characters
+## (OfficeBuilding3D), with their work icons and labels and the quota jars
+## over them (OfficeOverlays3D), in the extra rooms a floor opens beside its
+## room too once its agents outgrow its desks, and each floor named by a
+## plaque once there are several. The camera fits the stack again each time
+## it changes, never under a zoom that draws a tile smaller than on the 2D
+## office's 1x on the device: a stack that needs less scrolls. Lit by
+## OfficeLight3D. The /ws transport opens once the office is on screen, so
+## the handshake never holds up the first frame. The boot ends when the
+## first snapshot of the agents is drawn: how many agents it held and how
+## many characters were drawn for them are logged, and the page is marked
+## with both.
 ##
 ## With `--capture=<png>` (a desktop run, hosted in a viewport of the size the
 ## image should be, as style_b/office_view.tscn does) the office holds a
@@ -53,8 +57,7 @@ const CAPTURE_ACTIVITIES: Array[String] = ["type", "type", "read", "done", "type
 ## Milliseconds each model took to read and build, by file.
 var _model_load_ms := {}
 var _capture := ""
-var _rooms: OfficeRooms3D
-var _live: OfficeLive3D
+var _building: OfficeBuilding3D
 var _overlays: OfficeOverlays3D
 ## Holds the check's page function for as long as the page lives.
 var _check_hook: LiveCheckHook3D
@@ -87,27 +90,26 @@ func _ready() -> void:
 	if worker == null or walkways == null:
 		room.free()
 		return
-	_rooms = OfficeRooms3D.new(room, walkways, library)
-	add_child(_rooms)
 	var random := RandomNumberGenerator.new()
 	if _capture.is_empty():
 		random.randomize()
 	else:
 		random.seed = CAPTURE_SEED
-	var seating := AgentSeating3D.new(_rooms, random)
-	_live = OfficeLive3D.new(_rooms, seating, worker)
+	_building = OfficeBuilding3D.new(room, walkways, library, worker, random)
+	add_child(_building)
 	if OS.get_cmdline_user_args().has(NO_LOD_ARGUMENT):
-		_live.near_zoom = 0
-	add_child(_live)
-	_live.first_snapshot_drawn.connect(_end_boot)
-	_camera.view_changed.connect(_live.show_zoom)
-	_camera.fit(_rooms.corners())
-	_rooms.changed.connect(func() -> void: _camera.fit(_rooms.corners()))
-	_overlays = OfficeOverlays3D.new(_live, _camera, _rooms.main())
+		_building.near_zoom = 0
+	_building.first_snapshot_drawn.connect(_end_boot)
+	_camera.view_changed.connect(_building.show_zoom)
+	_fit_camera()
+	_building.changed.connect(_fit_camera)
+	get_viewport().size_changed.connect(_refit_for_density)
+	_overlays = OfficeOverlays3D.new(_building, _camera)
 	add_child(_overlays)
+	var live := _building.ground().live
 	if not _capture.is_empty():
-		_live.seat_cto()
-		await _capture_office(seating)
+		live.seat_cto()
+		await _capture_office(live)
 		return
 	_camera.view_changed.connect(_publish_view)
 	await RenderingServer.frame_post_draw
@@ -115,8 +117,8 @@ func _ready() -> void:
 		JavaScriptBridge.eval("performance.mark('%s')" % READY_MARK)
 		_publish_view(_camera.zoom, _camera.origin_px)
 		_publish_scene(library, worker, walkways)
-		_check_hook = LiveCheckHook3D.new(_live, _overlays, _camera, _rooms)
-	_live.seat_cto()
+		_check_hook = LiveCheckHook3D.new(_building, _overlays, _camera)
+	live.seat_cto()
 	# The extra room is opened only for a roster larger than the room's
 	# workstations, so its model is fetched after the first frame, before the
 	# feed whose first snapshot may need it. Without it the office still
@@ -124,7 +126,7 @@ func _ready() -> void:
 	await GltfModel.fetch(self, [EXTRA_ROOM_MODEL])
 	var feed := OfficeFeed.new()
 	feed.name = "Feed"
-	feed.message_received.connect(_live.apply)
+	feed.message_received.connect(_building.apply)
 	feed.message_received.connect(_overlays.apply)
 	add_child(feed)
 	var assets := OfficeAssets.new()
@@ -152,7 +154,7 @@ func _publish_view(zoom: float, origin_px: Vector2i) -> void:
 
 
 func _publish_scene(library: FurnitureLibrary3D, worker: Node3D, walkways: OfficeWalkways3D) -> void:
-	var room := _rooms.main()
+	var room := _building.ground().rooms.main()
 	var bodies := Character3D.bodies_of(worker)
 	var placements := []
 	for index in room.placements.size():
@@ -192,7 +194,7 @@ func _publish_scene(library: FurnitureLibrary3D, worker: Node3D, walkways: Offic
 		"triangles": SceneStats3D.triangles(self),
 		"characterTriangles": SceneStats3D.mesh_triangles(bodies[Character3D.Detail.NEAR].mesh as ArrayMesh),
 		"farCharacterTriangles": SceneStats3D.mesh_triangles(bodies[Character3D.Detail.FAR].mesh as ArrayMesh),
-		"frameBounds": SceneStats3D.frame_bounds(_camera, _rooms.corners()),
+		"frameBounds": SceneStats3D.frame_bounds(_camera, _building.corners()),
 		"depthBypasses": SceneStats3D.depth_bypasses(self),
 	}
 	JavaScriptBridge.eval("window.%s = %s" % [SCENE_HOOK, JSON.stringify(scene)])
@@ -213,6 +215,23 @@ func _render_at_window_density() -> void:
 	window.msaa_3d = Viewport.MSAA_4X
 
 
+## Fits the camera to the stack, never under the zoom at which a frame px
+## is a device px or less: under it a tile is drawn smaller than the 2D
+## office's 1x, so a stack that needs less scrolls instead.
+func _fit_camera() -> void:
+	_camera.min_fit_zoom = 1.0 / _device_px_per_frame_px()
+	_camera.fit(_building.corners())
+
+
+func _refit_for_density() -> void:
+	if not is_equal_approx(_camera.min_fit_zoom, 1.0 / _device_px_per_frame_px()):
+		_fit_camera()
+
+
+func _device_px_per_frame_px() -> float:
+	return get_viewport().get_stretch_transform().get_scale().x
+
+
 func _note_load(path: String, started_usec: int) -> void:
 	_model_load_ms[path.get_file()] = (Time.get_ticks_usec() - started_usec) / 1000.0
 
@@ -220,17 +239,18 @@ func _note_load(path: String, started_usec: int) -> void:
 ## Brings in an agent of the office's own roster for every workstation of
 ## the room, waits for every one to reach where it belongs, freezes every
 ## clip and saves the frame.
-func _capture_office(seating: AgentSeating3D) -> void:
-	for message in _capture_roster(seating.desks()):
-		_live.apply(message)
+func _capture_office(live: OfficeLive3D) -> void:
+	for message in _capture_roster(_building.ground().seating.desks()):
+		_building.apply(message)
 	await get_tree().process_frame
-	while _live.placements.values().any(func(placement: OfficeLive3D.Placement) -> bool: return placement.is_moving):
+	while live.placements.values().any(func(placement: OfficeLive3D.Placement) -> bool: return placement.is_moving):
 		await get_tree().process_frame
-	for placement in _live.placements.values():
+	for placement in live.placements.values():
 		placement.character.freeze()
-	if _live.cto != null:
-		_live.cto.freeze()
-	_live.set_process(false)
+	if live.cto != null:
+		live.cto.freeze()
+	_building.set_process(false)
+	live.set_process(false)
 	await SceneCapture3D.save(get_viewport(), _capture)
 
 

@@ -91,6 +91,8 @@ const GLYPH_CONTRAST = 4.5;
 /** One character as `LiveCheckHook3D` publishes it. */
 export interface LiveCharacter3D {
   id: number;
+  /** The machine of the floor it is drawn on: `local` for the server's own. */
+  floor: string;
   /** The index of the open room its place is in: 0 for the main room. */
   room: number;
   /** The zone its place is in: `ctoOffice`, `breakRoom`, or "" for neither. */
@@ -141,6 +143,8 @@ export interface LiveState3D {
   /** How many agents the roster holds, of every floor: the office draws a character for each. */
   roster: number;
   characters: LiveCharacter3D[];
+  /** The floors, bottom to top. */
+  floors: LiveFloor3D[];
   /** The CTO, at its desk: no agent of the roster. */
   cto: {
     tile: [number, number];
@@ -153,12 +157,13 @@ export interface LiveState3D {
     head: [number, number];
   } | null;
   leaving: number;
-  /** The open rooms, the main room first. */
+  /** The first floor's open rooms, the main room first. */
   rooms: Room3D[];
-  /** Where the open rooms land in the frame at the current view. */
+  /** Where every floor lands in the frame at the current view. */
   frameBounds: FrameBounds;
-  /** Triangles the rooms and their characters draw. */
+  /** Triangles the floors and their characters draw. */
   triangles: number;
+  /** The first floor's workstation PCs, by uid. */
   screens: Record<string, string>;
   hovered: number | null;
   label: {
@@ -171,6 +176,20 @@ export interface LiveState3D {
   jars: Array<{ id: string; beans: number; rect: Rect }>;
   /** The work icons' ink (their ring and glyphs) and the fill of each state. */
   iconPalette: { ink: Rgb; fills: Record<WorkState, Rgb> };
+}
+
+/** One floor as `LiveCheckHook3D` publishes it. */
+export interface LiveFloor3D {
+  /** Its machine, as its agents name it. */
+  id: string;
+  name: string;
+  /** The name its plaque shows, "" while it shows none: a lone office is not named. */
+  plaque: string;
+  colour: Rgb;
+  /** How far it stands over the first floor, in metres. */
+  elevation: number;
+  /** The agents it draws. */
+  agents: number[];
 }
 
 /** A colour's 8-bit sRGB channels. */

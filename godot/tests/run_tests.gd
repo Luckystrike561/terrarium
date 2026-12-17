@@ -7,7 +7,7 @@ extends SceneTree
 ##
 ##     godot --headless --fixed-fps 60 --path godot --script res://tests/run_tests.gd
 
-const SUITES: Array[String] = ["res://tests/office3d_placement_test.gd"]
+const SUITES: Array[String] = ["res://tests/office3d_placement_test.gd", "res://tests/office3d_floors_test.gd"]
 const TEST_PREFIX := "test_"
 
 

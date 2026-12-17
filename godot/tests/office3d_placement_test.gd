@@ -40,6 +40,7 @@ var _library: FurnitureLibrary3D
 
 class Office extends Node3D:
 	var camera: OfficeCamera3D
+	var building: OfficeBuilding3D
 	var rooms: OfficeRooms3D
 	var seating: AgentSeating3D
 	var live: OfficeLive3D
@@ -203,24 +204,26 @@ func _open_office() -> Office:
 	office.camera = OfficeCamera3D.new()
 	office.add_child(office.camera)
 	var room := OfficeRoom3D.open(ROOM_MODEL, _library)
-	office.rooms = OfficeRooms3D.new(room, OfficeWalkways3D.of(room), _library)
-	office.add_child(office.rooms)
-	add_child(office)
 	var random := RandomNumberGenerator.new()
 	random.seed = SEED
-	office.seating = AgentSeating3D.new(office.rooms, random)
-	office.live = OfficeLive3D.new(office.rooms, office.seating, GltfModel.instantiate(CHARACTER_MODEL))
-	office.add_child(office.live)
+	office.building = OfficeBuilding3D.new(room, OfficeWalkways3D.of(room), _library, GltfModel.instantiate(CHARACTER_MODEL), random)
+	office.add_child(office.building)
+	add_child(office)
+	var ground := office.building.ground()
+	office.rooms = ground.rooms
+	office.seating = ground.seating
+	office.live = ground.live
 	office.live.seat_cto()
-	office.camera.fit(office.rooms.corners())
-	office.rooms.changed.connect(func() -> void: office.camera.fit(office.rooms.corners()))
+	office.camera.fit(office.building.corners())
+	office.building.changed.connect(func() -> void: office.camera.fit(office.building.corners()))
 	return office
 
 
 ## Applies `messages` and the office's sync on them, as its next frame would.
 func _apply(office: Office, messages: Array) -> void:
 	for message: Dictionary in messages:
-		office.live.apply(message)
+		office.building.apply(message)
+	office.building._process(0.0)
 	office.live._process(0.0)
 
 

@@ -42,6 +42,7 @@ var door: Dictionary = {}
 var door_transform := Transform3D.IDENTITY
 ## The Walkways marker's extras, empty when the room has none.
 var walkways: Dictionary = {}
+var _shell: Node3D
 
 
 class Seat:
@@ -81,6 +82,7 @@ static func open(path: String, library: FurnitureLibrary3D, room_index := 0, ori
 	room.origin = origin_tile
 	room.position = Vector3(origin_tile.x, 0.0, origin_tile.y)
 	room.add_child(shell)
+	room._shell = shell
 	if room._read_markers(shell, library, key_prefix):
 		return room
 	room.free()
@@ -164,6 +166,20 @@ func placed_state(uid: String) -> String:
 		if placement.uid == uid:
 			return placement.state
 	return ""
+
+
+## The bounds of the shell's mesh named `part` (`walls`, `slab`) in the
+## room's own space, or an empty box when the shell has none.
+func shell_bounds(part: String) -> AABB:
+	var mesh := _shell.find_child(part, true, false) as MeshInstance3D
+	if mesh == null:
+		return AABB()
+	var to_room := mesh.transform
+	var parent := mesh.get_parent() as Node3D
+	while parent != self:
+		to_room = parent.transform * to_room
+		parent = parent.get_parent() as Node3D
+	return to_room * mesh.get_aabb()
 
 
 ## The model of the first placement of `item_id`, or null when the room places none.

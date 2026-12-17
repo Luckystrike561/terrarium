@@ -1,11 +1,12 @@
 class_name OfficeLive3D
-extends Node
+extends Node3D
 
-## The 3D office's live state: the CTO, and every agent the runtime reports,
-## of every floor, drawn as a character of the office's rooms. The rooms are
-## the whole office, not one floor of the building the current client
-## stacks: the server often runs where no agent does (a container reaching
-## every agent over SSH), so its own floor alone would leave them empty.
+## One floor's live state: its CTO, and every agent the runtime reports on
+## the floor's machine, drawn as a character of the floor's rooms. The
+## roster is the whole building's, shared by every floor, so an agent whose
+## machine changes leaves this floor at its door on the next sync and comes
+## in at the door of its new one. Its characters are children of the floor,
+## so they stand as high as it does.
 ##
 ## The CTO is no agent: it sits at its desk in the CTO's office from the
 ## first frame on, typing, its PC on, whoever the roster holds. It never
@@ -35,11 +36,6 @@ extends Node
 ## and `walk` while it moves. A workstation's PC is on while its agent sits
 ## at it at work, as the current client turns on what an agent at work faces.
 
-## The first snapshot was drawn: how many agents it held, and how many
-## characters the office drew for them, fewer only when every place an
-## agent may be given is taken.
-signal first_snapshot_drawn(agents: int, characters: int)
-
 const TYPE := "type"
 const READ := "read"
 const SIT := "sit"
@@ -55,7 +51,13 @@ const PHASE_CYCLE_SEC := 2.4
 ## joints are under a pixel.
 const NEAR_ZOOM := 2
 
-var roster := AgentRoster.new()
+## The whole building's roster: this floor draws the agents of `machine_id` in it.
+var roster: AgentRoster
+## The floor's machine, as its agents name it.
+var machine_id: String
+## Whether the first snapshot was drawn: the agents of later ones come in at
+## the door. A floor added after it never draws one of its own.
+var has_drawn_snapshot := false
 ## Agent id → its placement, for every agent drawn.
 var placements: Dictionary[int, Placement] = {}
 ## Characters of agents gone, on their way out.
@@ -80,8 +82,6 @@ var _seating: AgentSeating3D
 var _template: Node3D
 var _outfits: Array[Dictionary] = []
 var _is_dirty := false
-## Whether the first snapshot was drawn: the agents of later ones come in at the door.
-var _has_drawn_snapshot := false
 var _spawned := 0
 ## PC uid → the state it shows now.
 var _screens: Dictionary[String, String] = {}
@@ -107,12 +107,14 @@ class Placement:
 	var is_changing_rooms := false
 
 
-func _init(rooms: OfficeRooms3D, seating: AgentSeating3D, template: Node3D) -> void:
+func _init(rooms: OfficeRooms3D, seating: AgentSeating3D, template: Node3D, floor_roster: AgentRoster, floor_machine_id: String) -> void:
 	name = "Live"
 	_rooms = rooms
 	_seating = seating
 	_template = template
 	_outfits = Character3D.outfits_of(template)
+	roster = floor_roster
+	machine_id = floor_machine_id
 
 
 ## Draws every character with the body the camera's zoom needs.
@@ -126,47 +128,51 @@ func _notification(what: int) -> void:
 		_template.free()
 
 
-## Applies one protocol message, from the feed or from a capture's own roster.
-## The first snapshot is drawn at once: its agents were in the office before
-## the page opened, and an agent created in the same frame after it comes in
-## at the door.
-func apply(message: Dictionary) -> void:
-	var snapshots := roster.snapshots
-	if roster.apply(message):
-		_is_dirty = true
-	if not _has_drawn_snapshot and roster.snapshots > snapshots:
-		_sync()
+## Syncs with the roster on the next frame.
+func mark_dirty() -> void:
+	_is_dirty = true
 
 
-func _process(delta: float) -> void:
-	if roster.advance(delta):
-		_is_dirty = true
-	if not _is_dirty:
-		return
-	_is_dirty = false
-	_sync()
-
-
-func _sync() -> void:
-	for id: int in placements.keys():
-		if not roster.agents.has(id):
-			_send_out(placements[id])
-	_open_rooms_for(roster.agents.size())
-	var taken := _taken()
+## The agents of the roster that work on this floor, in the order they joined.
+func agents_here() -> Dictionary[int, AgentRoster.Agent]:
+	var here: Dictionary[int, AgentRoster.Agent] = {}
 	for agent in roster.agents.values():
+		if agent.machine_id == machine_id:
+			here[agent.id] = agent
+	return here
+
+
+func _process(_delta: float) -> void:
+	sync_if_dirty()
+
+
+## Syncs now if anything changed since the last sync.
+func sync_if_dirty() -> void:
+	if _is_dirty:
+		sync()
+
+
+## Brings in the agents of the floor that have no character, sends out the
+## characters whose agent left it, and puts each where what it does says.
+func sync() -> void:
+	_is_dirty = false
+	var here := agents_here()
+	for id: int in placements.keys():
+		if not here.has(id):
+			_send_out(placements[id])
+	_open_rooms_for(here.size())
+	var taken := _taken()
+	for agent in here.values():
 		if not placements.has(agent.id):
 			_bring_in(agent, taken)
-	var is_first_snapshot := roster.snapshots > 0 and not _has_drawn_snapshot
-	if is_first_snapshot:
-		_has_drawn_snapshot = true
+	if roster.snapshots > 0:
+		has_drawn_snapshot = true
 	for placement in _by_need():
 		_replace(placement, taken)
-	_close_unused_rooms()
+	_close_unused_rooms(here.size())
 	for placement in placements.values():
 		_show_activity(placement)
 	_show_screens()
-	if is_first_snapshot:
-		first_snapshot_drawn.emit(roster.agents.size(), placements.size())
 
 
 ## Seats the CTO at its desk, typing, its PC on. The office seats it once
@@ -197,11 +203,11 @@ func _open_rooms_for(agents: int) -> void:
 			return
 
 
-## Closes the last extra room while the roster fits the rooms before it and no one is in it.
-func _close_unused_rooms() -> void:
+## Closes the last extra room while the floor's `agents` fit the rooms before it and no one is in it.
+func _close_unused_rooms(agents: int) -> void:
 	while _rooms.rooms.size() > 1:
 		var last := _rooms.rooms.size() - 1
-		if _seating.desks() - _seating.desks_in(last) < roster.agents.size() or _is_in_use(last):
+		if _seating.desks() - _seating.desks_in(last) < agents or _is_in_use(last):
 			return
 		_rooms.close_last_room()
 
@@ -228,7 +234,7 @@ func _bring_in(agent: AgentRoster.Agent, taken: AgentSeating3D.Taken) -> void:
 	placement.place = place
 	placement.character = _spawn(agent, _rooms.walkways[place.room].entry)
 	placements[agent.id] = placement
-	if _has_drawn_snapshot:
+	if has_drawn_snapshot:
 		_come_in(placement)
 	else:
 		_appear(placement)
