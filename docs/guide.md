@@ -36,7 +36,7 @@ Each agent module reads its CLI's own session store. Nothing in the agent needs 
 | Droid               | `--provider droid`      | `~/.factory/sessions`                                                            |
 | Gemini CLI          | `--provider gemini`     | `~/.gemini/tmp`                                                                  |
 | Grok CLI            | `--provider grok`       | `~/.grok/sessions`                                                               |
-| Hermes Agent        | `--provider hermes`     | `~/.hermes/state.db`                                                             |
+| Hermes Agent        | `--provider hermes`     | `~/.hermes/state.db`, plus [Hermes desktop connections](#hermes-over-ssh)        |
 | Kilo Code           | `--provider kilo`       | `~/.local/share/kilo/kilo.db`                                                    |
 | Kimi Code           | `--provider kimi`       | `~/.kimi-code/sessions`                                                          |
 | Kiro CLI            | `--provider kiro`       | `~/.kiro/sessions`                                                               |
@@ -88,7 +88,7 @@ docker run -d --name terrarium \
   --provider codex,opencode --host 0.0.0.0 --port 8790
 ```
 
-Mount SQLite stores (devin, hermes, kilo, mastracode, opencode) read-write: SQLite creates its WAL index beside the database even for readers. Claude Code does not work in a container, because its hooks would point at container paths.
+Mount SQLite stores (devin, hermes, kilo, mastracode, opencode) read-write: SQLite creates its WAL index beside the database even for readers. A Hermes in another container or on another machine needs no mount at all: reach it with a [Hermes desktop connection](#hermes-over-ssh). Claude Code does not work in a container, because its hooks would point at container paths.
 
 Keep the host port equal to the container port: the printed URL carries the container's port. `-p 8790:8790` without `127.0.0.1` publishes the office on every interface. The image runs as UID 1000 and herdr's socket is owner-only: if `id -u` differs, add `--user "$(id -u):$(id -g)"` and keep state in a directory you own (`-v "$HOME/.local/share/terrarium:/home/node/.terrarium"`).
 
@@ -137,15 +137,16 @@ The server mints a new random token on every start, so a restart or a redeploy b
 
 ## Connections
 
-With the herdr module, **Connections** lists every connection the office knows, with its live state, the default first, and lets you add, edit, turn off or remove one. In the Pixi client it is on the bottom plank. In the Godot client, 2D or 3D, a **Connections** button sits at the bottom left of a page opened with the `?token=` URL, and **Alt+Shift+C** opens and closes the same menu over the office. **Escape** closes it and hands the keyboard back to the office. A character from any connection but the default session carries its label (`api @Build box`).
+With the herdr or hermes module, **Connections** lists every connection the office knows, with its live state, the default first, and lets you add, edit, turn off or remove one. In the Pixi client it is on the bottom plank. In the Godot client, 2D or 3D, a **Connections** button sits at the bottom left of a page opened with the `?token=` URL, and **Alt+Shift+C** opens and closes the same menu over the office. **Escape** closes it and hands the keyboard back to the office. A character from any connection but the default session carries its label (`api @Build box`).
 
 Each connection has a label, what runs there, and where:
 
 - **herdr on this machine**: herdr's socket from `HERDR_SOCKET_PATH`, then `HERDR_SESSION`, then `~/.config/herdr/herdr.sock`, or another session (`~/.config/herdr/sessions/<name>/herdr.sock`) when you name one.
 - **herdr over SSH**: herdr on another machine, plus an optional session name. Its agents join the office.
-- **Hermes desktop**, **Claude desktop** or **Generic SSH** over SSH: saved once the SSH login works, and listed as _Not watched_. No module reads those applications over SSH yet, so they bring no agents and no floor.
+- **Hermes desktop** over SSH: Hermes on another machine, read over SSH by the hermes module (see [Hermes over SSH](#hermes-over-ssh)). Its sessions join the office on that machine's floor. Without the hermes module it is only saved, as below.
+- **Claude desktop** or **Generic SSH** over SSH: saved once the SSH login works, and listed as _Not watched_. No module reads those applications over SSH yet, so they bring no agents and no floor.
 
-**Add SSH host** opens the short path: a label, the host (a name, an address or a `~/.ssh/config` alias), an optional user and port, the login, what runs there (**Runs**) and whether it is the default. **SSH agent or key** leaves authentication to OpenSSH. **Password** asks for the SSH password and answers the password prompt for you. **Test login** logs in (and, for herdr, asks it for a `ping`) without saving the connection, and **Add** saves only once that check passes. A failed check shows the last line `ssh` printed (`Host key verification failed.` for a host whose key changed, `Permission denied (publickey,password).` for a wrong password). **Add local session** adds another herdr session on this machine. Shell metacharacters are refused. **Default connection** marks one connection as the default: choosing another clears it.
+**Add SSH host** opens the short path: a label, the host (a name, an address or a `~/.ssh/config` alias), an optional user and port, the login, what runs there (**Runs**) and whether it is the default. **SSH agent or key** leaves authentication to OpenSSH. **Password** asks for the SSH password and answers the password prompt for you. **Test login** logs in (and asks herdr for a `ping`, or reads Hermes' sessions once) without saving the connection, and **Add** saves only once that check passes. A failed check shows the last line `ssh` printed (`Host key verification failed.` for a host whose key changed, `Permission denied (publickey,password).` for a wrong password), or what Hermes is missing there. **Add local session** adds another herdr session on this machine. Shell metacharacters are refused. **Default connection** marks one connection as the default: choosing another clears it.
 
 ![The Connections menu listing three connections: this machine, a herdr host logged in with a password, and a generic SSH host](media/connections-list.png)
 
@@ -153,9 +154,18 @@ Each connection has a label, what runs there, and where:
 
 ![The form refusing a wrong password with the sentence ssh printed](media/connections-error.png)
 
-A connection is saved only once it was reached: herdr answers a `ping`, any other application's SSH login succeeds. Connections live in `~/.terrarium/config.json` and reconnect on their own. A password lives apart from them, in `~/.terrarium/connection-secrets.json` (mode `0600`), and never goes back to the browser: the menu shows only _Password set_, and leaving the password empty when editing keeps the stored one. Switching the login to the SSH agent, or removing the connection, forgets it.
+A connection is saved only once it was reached: herdr answers a `ping`, Hermes' database is read, any other application's SSH login succeeds. Connections live in `~/.terrarium/config.json` and reconnect on their own. A password lives apart from them, in `~/.terrarium/connection-secrets.json` (mode `0600`), and never goes back to the browser: the menu shows only _Password set_, and leaving the password empty when editing keeps the stored one. Switching the login to the SSH agent, or removing the connection, forgets it.
 
-SSH connections run `ssh -N -L` to forward the remote socket to an owner-only socket under `~/.terrarium/herdr/`. They need `ssh` on `PATH`, herdr on the remote, Unix-socket forwarding allowed by sshd (OpenSSH's default) and a POSIX `sh` there. An agent or key login runs in batch mode, so it must already work through your agent, keys and `~/.ssh/config`. A password login hands the password to `ssh` through `SSH_ASKPASS` (a small program at `~/.terrarium/ssh-askpass`), never on the command line. Remote agents show status only: their transcripts are on the other machine.
+herdr SSH connections run `ssh -N -L` to forward the remote socket to an owner-only socket under `~/.terrarium/herdr/`. They need `ssh` on `PATH`, herdr on the remote, Unix-socket forwarding allowed by sshd (OpenSSH's default) and a POSIX `sh` there. An agent or key login runs in batch mode, so it must already work through your agent, keys and `~/.ssh/config`. A password login hands the password to `ssh` through `SSH_ASKPASS` (a small program at `~/.terrarium/ssh-askpass`), never on the command line. Remote herdr agents show status only: their transcripts are on the other machine.
+
+### Hermes over SSH
+
+A **Hermes desktop** connection reads Hermes where it runs, so nothing is mounted and the two need not share a machine, a volume or a Kubernetes node. It needs the hermes module (`--provider hermes`, beside any others) and, on the remote side, what the Hermes image already ships: `node` with `node:sqlite` (Node 22.13 or later) on the `PATH` of a non-interactive SSH login.
+
+- One `ssh` per connection runs `node --no-warnings --input-type=module` there and hands it a small program on its standard input, so the remote command line never changes and never carries a secret. The program opens `$HERMES_HOME/state.db`, or `~/.hermes/state.db` when `HERMES_HOME` is unset, read-only and query-only, and prints one line of JSON per poll: the new messages every second and the sessions active in the last 30 minutes every 3 seconds, as the local module reads them. Nothing is copied and nothing is written there.
+- The sessions move their characters exactly as local Hermes sessions do (tool activity, turn ends, clean exits), on that machine's floor.
+- `HERMES_HOME` must be set for the SSH login itself (in the remote user's environment or a file its non-interactive shell reads) when Hermes keeps its home elsewhere. A container's own environment does not reach an SSH session.
+- The menu shows the connection as _Connected_, or why it cannot read: the last line `ssh` printed, `node not found on <host>`, `no Hermes database at <path> on <host>`, or the SQLite error. It tries again after 5 seconds, then twice as long after each failure in a row, up to a minute. A link that sends nothing for 20 seconds is dropped and set up again. A broken connection holds up no other connection.
 
 ### Host keys
 
@@ -191,3 +201,4 @@ The first start moves `~/.pixel-agents/` to `~/.terrarium/` and repoints the Cla
 - **A Claude session is missing.** With hooks, the server logs `Hooks installed` at startup. Without them, `~/.claude/projects/` is scanned every few seconds, so a new session can take a moment.
 - **No coffee-bean jars.** They appear after a Claude Pro or Max session's first reply, and only once the status line's own consent is granted, separately from the hooks consent above. API-key sessions report no limits. Check that `statusLine.command` in `~/.claude/settings.json` ends with `--status-line` (followed by your own status line, encoded).
 - **An agent never appears.** Its CLI may keep sessions elsewhere: check the store in the [table](#quick-start-per-provider) and the CLI's override variable.
+- **A Hermes desktop connection says `node not found`.** A non-interactive SSH login gets a short `PATH`. Put `node` on it there (a link in `/usr/local/bin`, or the remote user's environment), then turn the connection off and on.

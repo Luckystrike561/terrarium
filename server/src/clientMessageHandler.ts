@@ -238,7 +238,7 @@ function changeableConnections(ctx: ClientMessageContext): MultiplexerConnection
   }
   return (
     ctx.runtime?.connections ??
-    'herdr is not enabled on this server (start it with --provider herdr)'
+    'No module on this server watches connections (start it with --provider herdr, or hermes)'
   );
 }
 

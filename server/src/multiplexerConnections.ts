@@ -1,13 +1,14 @@
 import * as crypto from 'node:crypto';
 
-import type { Connection, ConnectionState } from '../../core/src/messages.js';
+import type { Connection, ConnectionProvider, ConnectionState } from '../../core/src/messages.js';
 import type {
+  LinkState,
   ModuleHandle,
   ModuleHost,
   MultiplexerEndpoint,
-  MultiplexerLinkState,
   MultiplexerModule,
   RunningAgentModule,
+  SshEndpoint,
 } from '../../core/src/provider.js';
 import { readConnections, writeConnections } from './configPersistence.js';
 import { readConnectionPasswords, writeConnectionPasswords } from './connectionSecrets.js';
@@ -15,27 +16,28 @@ import {
   type ConnectionDraft,
   type ConnectionFields,
   type ConnectionSettings,
+  isMultiplexerProvider,
   isSameServer,
-  isWatchedProvider,
 } from './connectionSettings.js';
 import { CONNECTION_ID_BYTES } from './constants.js';
 import { machineIdOf } from './floors.js';
 import { MultiplexerFeed } from './multiplexerFeed.js';
+import { RemoteAgentFeed, type RemoteAgentModule } from './remoteAgentFeed.js';
 import { checkSshLogin, type SshLogin } from './sshLogin.js';
 
 interface LinkStatus {
-  state: MultiplexerLinkState;
+  state: LinkState;
   message?: string;
 }
 
-/** One enabled connection: a feed per multiplexer module, and how each is doing. */
+/** One enabled connection: a feed per module watching it, and how each module's link is doing, by module id. */
 interface RunningConnection {
-  readonly feeds: MultiplexerFeed[];
+  readonly feeds: ReadonlyArray<MultiplexerFeed | RemoteAgentFeed>;
   readonly statuses: Map<string, LinkStatus>;
 }
 
-/** Worst first: a connection reads as its least healthy multiplexer link. */
-const STATE_SEVERITY: Record<MultiplexerLinkState, number> = {
+/** Worst first: a connection reads as its least healthy link. */
+const STATE_SEVERITY: Record<LinkState, number> = {
   error: 3,
   reconnecting: 2,
   connecting: 1,
@@ -44,18 +46,21 @@ const STATE_SEVERITY: Record<MultiplexerLinkState, number> = {
 
 export interface MultiplexerConnectionsOptions {
   readonly multiplexers: readonly MultiplexerModule[];
-  readonly hostFor: (module: MultiplexerModule) => ModuleHost;
+  /** Agent modules that read their CLI on other machines, each through the connections to its own provider. */
+  readonly remoteAgents: readonly RemoteAgentModule[];
+  readonly hostFor: (module: MultiplexerModule | RemoteAgentModule) => ModuleHost;
   /** Running agent modules by id, for panes on this machine to hand their sessions to. */
   readonly agentModules: ReadonlyMap<string, RunningAgentModule>;
-  /** Test seam: logs in to a connection no multiplexer watches. Resolves with the SSH error text, or undefined. */
+  /** Test seam: logs in to a connection no module watches. Resolves with the SSH error text, or undefined. */
   readonly checkLogin?: (login: SshLogin) => Promise<string | undefined>;
 }
 
 /**
  * The connections the office knows (persisted in config.json, their passwords in an owner-only file beside it) and
- * the feeds watching the herdr ones. Every enabled herdr connection feeds the same runtime, so its agents join the
- * office like any other. Saving a connection checks it first, and nothing is saved unless it was reached: a herdr
- * connection answers a probe, any other one logs in over SSH.
+ * the feeds watching them: every multiplexer module watches a herdr connection, and an agent module that reads its
+ * CLI over SSH watches the connections to its provider. Every watched connection feeds the same runtime, so its
+ * agents join the office like any other. Saving a connection checks it first, and nothing is saved unless it was
+ * reached: a watched connection answers what watches it, any other one logs in over SSH.
  */
 export class MultiplexerConnections implements ModuleHandle {
   private settings: ConnectionSettings[];
@@ -104,6 +109,18 @@ export class MultiplexerConnections implements ModuleHandle {
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** Whether a module running here watches connections to `provider` for agents. The others are only saved. */
+  isWatched(provider: ConnectionProvider): boolean {
+    return isMultiplexerProvider(provider)
+      ? this.options.multiplexers.length > 0
+      : this.remoteAgentFor(provider) !== undefined;
+  }
+
+  /** Every connection a module here watches for agents, turned on or not, in the order they were added. */
+  watchedConnections(): ConnectionSettings[] {
+    return this.settings.filter((connection) => this.isWatched(connection.provider));
   }
 
   /** Check, then save and start. Resolves with why the connection was not added, or undefined once it was. */
@@ -222,20 +239,31 @@ export class MultiplexerConnections implements ModuleHandle {
     return draft.password ?? (id === undefined ? undefined : this.passwords.get(id));
   }
 
-  /** Reach the connection as it would run: probe its multiplexers, or log in when none watches it. */
+  /** The agent module that reads connections to `provider`, when one runs here. */
+  private remoteAgentFor(provider: ConnectionProvider): RemoteAgentModule | undefined {
+    return this.options.remoteAgents.find(
+      (module) => module.remote.connectionProvider === provider,
+    );
+  }
+
+  /** Reach the connection as it would run: ask what watches it, or log in when nothing does. A local connection
+   *  nothing watches has nothing to reach. */
   private async check(
     connection: ConnectionSettings,
     password: string | undefined,
   ): Promise<string | undefined> {
-    if (!isWatchedProvider(connection.provider)) {
-      const checkLogin = this.options.checkLogin ?? checkSshLogin;
-      return await checkLogin({ target: connection.target ?? '', password });
+    const remoteAgent = this.remoteAgentFor(connection.provider);
+    if (remoteAgent) return await remoteAgent.remote.probe(sshEndpointOf(connection, password));
+    if (this.isWatched(connection.provider)) {
+      for (const multiplexer of this.options.multiplexers) {
+        const error = await multiplexer.probe(endpointOf(connection, password));
+        if (error) return error;
+      }
+      return undefined;
     }
-    for (const multiplexer of this.options.multiplexers) {
-      const error = await multiplexer.probe(endpointOf(connection, password));
-      if (error) return error;
-    }
-    return undefined;
+    if (connection.kind === 'local') return undefined;
+    const checkLogin = this.options.checkLogin ?? checkSshLogin;
+    return await checkLogin({ target: connection.target ?? '', password });
   }
 
   /** Persist the list and `id`'s password (undefined forgets it). The password lands first, so a connection is never
@@ -253,22 +281,35 @@ export class MultiplexerConnections implements ModuleHandle {
   }
 
   private startConnection(connection: ConnectionSettings): void {
-    if (!connection.enabled || !isWatchedProvider(connection.provider)) return;
+    if (!connection.enabled || !this.isWatched(connection.provider)) return;
     const statuses = new Map<string, LinkStatus>();
-    const endpoint = endpointOf(connection, this.passwords.get(connection.id));
-    const feeds = this.options.multiplexers.map((multiplexer) => {
-      const host = this.options.hostFor(multiplexer);
-      statuses.set(multiplexer.id, { state: 'connecting' });
-      return new MultiplexerFeed({
-        multiplexer,
-        endpoint,
+    const password = this.passwords.get(connection.id);
+    const remoteAgent = this.remoteAgentFor(connection.provider);
+    const watchers: ReadonlyArray<MultiplexerModule | RemoteAgentModule> = remoteAgent
+      ? [remoteAgent]
+      : this.options.multiplexers;
+    const feeds = watchers.map((module) => {
+      const host = this.options.hostFor(module);
+      statuses.set(module.id, { state: 'connecting' });
+      const feedOptions = {
         host,
-        agentModules: this.options.agentModules,
         label: characterLabelOf(connection),
         machineId: machineIdOf(connection),
-        onState: (state, message) =>
-          this.onLinkState(connection.id, multiplexer, host, { state, message }),
-      });
+        onState: (state: LinkState, message?: string) =>
+          this.onLinkState(connection.id, module.id, host, { state, message }),
+      };
+      return module.kind === 'agent'
+        ? new RemoteAgentFeed({
+            ...feedOptions,
+            module,
+            endpoint: sshEndpointOf(connection, password),
+          })
+        : new MultiplexerFeed({
+            ...feedOptions,
+            multiplexer: module,
+            endpoint: endpointOf(connection, password),
+            agentModules: this.options.agentModules,
+          });
     });
     this.running.set(connection.id, { feeds, statuses });
     for (const feed of feeds) feed.start();
@@ -287,17 +328,12 @@ export class MultiplexerConnections implements ModuleHandle {
     }
   }
 
-  private onLinkState(
-    id: string,
-    multiplexer: MultiplexerModule,
-    host: ModuleHost,
-    status: LinkStatus,
-  ): void {
+  private onLinkState(id: string, moduleId: string, host: ModuleHost, status: LinkStatus): void {
     const running = this.running.get(id);
     if (!running) return;
-    const previous = running.statuses.get(multiplexer.id);
+    const previous = running.statuses.get(moduleId);
     if (previous?.state === status.state && previous.message === status.message) return;
-    running.statuses.set(multiplexer.id, status);
+    running.statuses.set(moduleId, status);
     const label = this.settings.find((connection) => connection.id === id)?.label ?? id;
     host.log(`${label}: ${status.state}${status.message ? ` (${status.message})` : ''}`);
     this.notify();
@@ -305,7 +341,7 @@ export class MultiplexerConnections implements ModuleHandle {
 
   private statusOf(connection: ConnectionSettings): { state: ConnectionState; message?: string } {
     if (!connection.enabled) return { state: 'disabled' };
-    if (!isWatchedProvider(connection.provider)) return { state: 'unwatched' };
+    if (!this.isWatched(connection.provider)) return { state: 'unwatched' };
     const statuses = [...(this.running.get(connection.id)?.statuses.values() ?? [])];
     return statuses.reduce<LinkStatus>(
       (worst, status) =>
@@ -347,6 +383,10 @@ function endpointOf(
     password,
     session: connection.session,
   };
+}
+
+function sshEndpointOf(connection: ConnectionSettings, password: string | undefined): SshEndpoint {
+  return { id: connection.id, target: connection.target ?? '', password };
 }
 
 /** Characters name the machine or session they run on, except on this machine's default session. */

@@ -26,6 +26,7 @@ import { MultiplexerConnections } from './multiplexerConnections.js';
 import { assignPaletteIfNeeded } from './paletteAssigner.js';
 import type { ModuleSet } from './providers/index.js';
 import { QuotaBoard } from './quotaBoard.js';
+import type { RemoteAgentModule } from './remoteAgentFeed.js';
 import type { RoutedEvent } from './sessionRouter.js';
 import { SessionRouter } from './sessionRouter.js';
 import type { AgentState } from './types.js';
@@ -46,7 +47,8 @@ export class AgentRuntime {
   /** Persisted agents whose module was asked to resume them, by module and session ref: the session gets its old
    *  id, colors and name back when its module announces it. */
   private readonly pendingRestores = new Map<string, PersistedAgent>();
-  /** The herdr servers this process listens to, once startModules ran with a multiplexer module enabled. */
+  /** The connections this process watches, once startModules ran with a multiplexer module or an agent module that
+   *  reads its CLI over SSH enabled. */
   connections: MultiplexerConnections | undefined;
   /** The latest reading of every quota meter any module reported. */
   readonly quota: QuotaBoard;
@@ -132,10 +134,10 @@ export class AgentRuntime {
     this.runningAgentModules.get(moduleId)?.setHooksEnabled?.(enabled);
   }
 
-  /** Start every enabled module that runs on its own (agent modules' session discovery, then the multiplexer
-   *  connections, whose feeds hand each local pane to the running agent module for its kind), and hand each
-   *  persisted agent back to its module. The persisted list is read before any module starts: a module that
-   *  discovers a session while starting persists it, which would otherwise overwrite the list. */
+  /** Start every enabled module that runs on its own (agent modules' session discovery, then the connections, whose
+   *  feeds hand each local pane to the running agent module for its kind), and hand each persisted agent back to its
+   *  module. The persisted list is read before any module starts: a module that discovers a session while starting
+   *  persists it, which would otherwise overwrite the list. */
   startModules(): void {
     const persisted = this.store.loadPersistedAgents();
     const maxPersistedId = Math.max(0, ...persisted.map((p) => p.id));
@@ -153,10 +155,14 @@ export class AgentRuntime {
     for (const source of this.modules.quotaSources ?? []) {
       this.runningModules.push(source.start(this.hostFor(source)));
     }
-    if (this.modules.multiplexers.length > 0) {
+    const remoteAgents = this.modules.agents.filter(
+      (module): module is RemoteAgentModule => module.remote !== undefined,
+    );
+    if (this.modules.multiplexers.length > 0 || remoteAgents.length > 0) {
       const connections = new MultiplexerConnections({
         multiplexers: this.modules.multiplexers,
-        hostFor: (multiplexer) => this.hostFor(multiplexer),
+        remoteAgents,
+        hostFor: (module) => this.hostFor(module),
         agentModules: this.runningAgentModules,
       });
       this.connections = connections;
@@ -175,7 +181,7 @@ export class AgentRuntime {
   /** Broadcast the floors when a connection was added, removed or renamed in a way that changes them. Every other
    *  connection change (a link state) leaves them as they were. */
   private refreshFloors(): void {
-    const floors = listFloors(this.connections?.list() ?? []);
+    const floors = listFloors(this.connections?.watchedConnections() ?? []);
     const isUnchanged =
       floors.length === this.floorList.length &&
       floors.every(

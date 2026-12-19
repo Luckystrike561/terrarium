@@ -3,7 +3,7 @@
 // Stands in for the OpenSSH client at its process boundary: same argv, same exit codes, the same stderr lines for
 // the failures the server reports. Hosts are read from fake-ssh-hosts.json next to this script:
 //   { "<target>": { "home": "/remote/home", "env": { "HERDR_SESSION": "..." }, "refuse": "Permission denied ...",
-//                   "password": "...", "hostKey": "ssh-ed25519 AAAA...",
+//                   "password": "...", "hostKey": "ssh-ed25519 AAAA...", "failRuns": 1,
 //                   "config": { "StrictHostKeyChecking": "no", "UserKnownHostsFile": "/dev/null" } } }
 // An option comes from the command line first, then from the host's "config" (its ssh_config block), then from
 // OpenSSH's defaults, and `-G` prints the resolved host key options the way `ssh -G` does.
@@ -13,7 +13,11 @@
 // one is added to the first file under accept-new or off, refused under strict checking or batch mode, and otherwise
 // put to askpass as OpenSSH's yes/no question, asked again until the answer is yes, no or empty. A host without a
 // hostKey stands for one the user's known_hosts already holds.
-// A remote path is a path on this machine, so "remote" herdr is any socket the test serves under that home.
+// A host with failRuns drops that many connections before the first that works, as a host that is still booting
+// does: each is counted in fake-ssh-failed-runs.log next to this script.
+// A remote path is a path on this machine, so "remote" herdr is any socket the test serves under that home, and a
+// remote command runs here under the host's home and env, reading this process's stdin and writing its output as it
+// comes, as sshd hands them through.
 // Every run appends its argv, as one JSON line, to fake-ssh-argv.log next to this script.
 
 const fs = require('fs');
@@ -25,6 +29,7 @@ const { spawnSync } = require('child_process');
 const HOSTS_FILE = path.join(__dirname, 'fake-ssh-hosts.json');
 const PID_LOG = path.join(__dirname, 'fake-ssh-pids.log');
 const ARGV_LOG = path.join(__dirname, 'fake-ssh-argv.log');
+const FAILED_RUNS_LOG = path.join(__dirname, 'fake-ssh-failed-runs.log');
 const OPTIONS_WITH_VALUE = new Set(['-o', '-L', '-p', '-i', '-F']);
 const SSH_FAILURE_EXIT_CODE = 255;
 const HOST_KEY_QUESTION = 'Are you sure you want to continue connecting (yes/no/[fingerprint])? ';
@@ -187,6 +192,20 @@ function readHosts() {
   }
 }
 
+/** Whether `target` still drops this connection: it fails its first `failRuns` connections. */
+function dropsConnection(target, failRuns) {
+  if (!failRuns) return false;
+  const failed = fs.existsSync(FAILED_RUNS_LOG)
+    ? fs
+        .readFileSync(FAILED_RUNS_LOG, 'utf8')
+        .split('\n')
+        .filter((line) => line === target).length
+    : 0;
+  if (failed >= failRuns) return false;
+  fs.appendFileSync(FAILED_RUNS_LOG, `${target}\n`);
+  return true;
+}
+
 function forward(spec) {
   const separator = spec.indexOf(':');
   const localPath = spec.slice(0, separator);
@@ -233,6 +252,9 @@ if (isConfigDump) {
   process.exit(0);
 }
 if (!host) fail(`ssh: Could not resolve hostname ${target}: Name or service not known`);
+if (dropsConnection(target, host.failRuns)) {
+  fail(`kex_exchange_identification: read: Connection reset by peer`);
+}
 if (host.hostKey) verifyHostKey(target, host.hostKey, settings);
 if (host.refuse) fail(host.refuse);
 if (
@@ -246,11 +268,9 @@ if (command.length > 0) {
   // sshd hands the joined command to the remote login shell, so run it rather than echoing the hosts file.
   const result = spawnSync('/bin/sh', ['-c', command.join(' ')], {
     env: { PATH: process.env.PATH, HOME: host.home, ...(host.env ?? {}) },
-    encoding: 'utf8',
+    stdio: 'inherit',
   });
   if (result.error) fail(`ssh: ${result.error.message}`);
-  process.stdout.write(result.stdout);
-  process.stderr.write(result.stderr);
   process.exit(result.status ?? SSH_FAILURE_EXIT_CODE);
 }
 if (forwardSpec) forward(forwardSpec);

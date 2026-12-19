@@ -69,7 +69,7 @@ export class SessionStoreTracker implements RunningAgentModule {
   private readonly discoveryTimer: NodeJS.Timeout;
 
   constructor(
-    private readonly host: ModuleHost,
+    private readonly host: Pick<ModuleHost, 'emit'>,
     private readonly store: SessionStore,
     private readonly timing: SessionStoreTiming,
   ) {

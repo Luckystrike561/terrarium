@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
   AgentEvent,
+  LinkState,
   ModuleHost,
   MultiplexedAgent,
   MultiplexerEndpoint,
-  MultiplexerLinkState,
   MultiplexerModule,
   MultiplexerWatcher,
   RunningAgentModule,
@@ -15,7 +15,7 @@ import { MultiplexerFeed, type MultiplexerFeedOptions } from '../src/multiplexer
 interface FakeMultiplexer {
   module: MultiplexerModule;
   publish: (agents: MultiplexedAgent[]) => void;
-  setState: (state: MultiplexerLinkState, message?: string) => void;
+  setState: (state: LinkState, message?: string) => void;
   isConnected: () => boolean;
 }
 
@@ -47,8 +47,8 @@ function startFeed(
   host: ModuleHost,
   agentModules: ReadonlyMap<string, RunningAgentModule>,
   overrides: Partial<MultiplexerFeedOptions> = {},
-): { feed: MultiplexerFeed; states: { state: MultiplexerLinkState; message?: string }[] } {
-  const states: { state: MultiplexerLinkState; message?: string }[] = [];
+): { feed: MultiplexerFeed; states: { state: LinkState; message?: string }[] } {
+  const states: { state: LinkState; message?: string }[] = [];
   const feed = new MultiplexerFeed({
     multiplexer: mux.module,
     endpoint: LOCAL,

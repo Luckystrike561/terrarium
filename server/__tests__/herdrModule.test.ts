@@ -5,11 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type {
-  MultiplexedAgent,
-  MultiplexerLinkState,
-  MultiplexerWatcher,
-} from '../../core/src/provider.js';
+import type { LinkState, MultiplexedAgent, MultiplexerWatcher } from '../../core/src/provider.js';
 import { defaultState, startFakeHerdr } from './fakeHerdr.js';
 
 let tmpHome: string;
@@ -36,10 +32,10 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 
 function watch(): {
   watcher: MultiplexerWatcher;
-  states: MultiplexerLinkState[];
+  states: LinkState[];
   snapshots: (readonly MultiplexedAgent[])[];
 } {
-  const states: MultiplexerLinkState[] = [];
+  const states: LinkState[] = [];
   const snapshots: (readonly MultiplexedAgent[])[] = [];
   return {
     watcher: {

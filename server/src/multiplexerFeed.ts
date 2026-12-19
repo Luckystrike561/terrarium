@@ -1,11 +1,11 @@
 import type {
   AgentEvent,
+  LinkState,
   ModuleHandle,
   ModuleHost,
   MultiplexedAgent,
   MultiplexedAgentStatus,
   MultiplexerEndpoint,
-  MultiplexerLinkState,
   MultiplexerModule,
   RunningAgentModule,
 } from '../../core/src/provider.js';
@@ -32,7 +32,7 @@ export interface MultiplexerFeedOptions {
   readonly label?: string;
   /** Floor id of the machine the endpoint runs on, carried by every pane's `sessionStart`. */
   readonly machineId: string;
-  onState(state: MultiplexerLinkState, message?: string): void;
+  onState(state: LinkState, message?: string): void;
 }
 
 /**

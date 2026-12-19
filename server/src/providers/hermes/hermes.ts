@@ -1,14 +1,16 @@
 /**
  * Hermes Agent module. Hermes keeps every session in one SQLite database (`~/.hermes/state.db`, `HERMES_HOME`
  * overridable), not JSONL transcripts, so its sessions are found by polling that database directly or handed
- * over by a multiplexer that hosts the session. Nothing is written outside `~/.terrarium/`, so there is
- * nothing to consent to.
+ * over by a multiplexer that hosts the session. A Hermes on another machine is read over SSH through a
+ * `hermesDesktop` connection (hermesSsh.ts): Node there reads its database and nothing is mounted. Nothing is
+ * written outside `~/.terrarium/`, so there is nothing to consent to.
  */
 
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import type { AgentModule } from '../../../../core/src/provider.js';
+import type { AgentModule, SshEndpoint } from '../../../../core/src/provider.js';
+import { SSH_COMMAND_TIMEOUT_MS } from '../../constants.js';
 import { DEFAULT_SESSION_STORE_TIMING } from '../sessionStore/constants.js';
 import { SessionStoreTracker } from '../sessionStore/sessionStoreTracker.js';
 import { sqliteSessionStore } from '../sessionStore/sqliteSessionStore.js';
@@ -16,10 +18,13 @@ import {
   HERMES_HOME_DIR_UNIX,
   HERMES_HOME_DIR_WINDOWS,
   HERMES_HOME_ENV_VAR,
+  HERMES_SSH_RETRY_FIRST_MS,
+  HERMES_SSH_RETRY_MAX_MS,
   HERMES_STATE_DB_FILENAME,
   HERMES_STATUS_DETAIL_MAX_LENGTH,
   HERMES_STATUS_MAX_LENGTH,
 } from './constants.js';
+import { HermesSshLink, type HermesSshOptions, probeHermesOverSsh } from './hermesSsh.js';
 import { hermesSqliteFormat } from './hermesTranscript.js';
 
 type ToolInput = Record<string, unknown>;
@@ -39,6 +44,19 @@ function hermesHome(): string {
     return path.join(process.env['LOCALAPPDATA'] ?? os.homedir(), HERMES_HOME_DIR_WINDOWS);
   }
   return path.join(os.homedir(), HERMES_HOME_DIR_UNIX);
+}
+
+/** A remote Hermes is read at the local module's pace, and a reader that stays silent as long as one SSH round trip
+ *  may take is taken for hung. */
+function sshOptions(endpoint: SshEndpoint): HermesSshOptions {
+  return {
+    target: endpoint.target,
+    password: endpoint.password,
+    timing: DEFAULT_SESSION_STORE_TIMING,
+    firstRetryMs: HERMES_SSH_RETRY_FIRST_MS,
+    maxRetryMs: HERMES_SSH_RETRY_MAX_MS,
+    silenceMs: SSH_COMMAND_TIMEOUT_MS,
+  };
 }
 
 export function formatToolStatus(toolName: string, input?: unknown): string {
@@ -96,4 +114,14 @@ export const hermesModule: AgentModule = {
       ),
       DEFAULT_SESSION_STORE_TIMING,
     ),
+
+  remote: {
+    connectionProvider: 'hermesDesktop',
+    connect(endpoint, watcher) {
+      const link = new HermesSshLink(sshOptions(endpoint), watcher);
+      link.start();
+      return link;
+    },
+    probe: (endpoint) => probeHermesOverSsh(sshOptions(endpoint)),
+  },
 };

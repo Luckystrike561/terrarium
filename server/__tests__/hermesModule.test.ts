@@ -1,5 +1,3 @@
-import { DatabaseSync } from 'node:sqlite';
-
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -10,6 +8,16 @@ import { AgentRuntime } from '../src/agentRuntime.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
 import { hermesModule } from '../src/providers/hermes/hermes.js';
 import { SESSION_POLL_INTERVAL_MS } from '../src/providers/sessionStore/constants.js';
+import {
+  appendMessage,
+  endSession,
+  hermesDbPath,
+  hermesSession,
+  openHermesDb as openHermesDbAt,
+  toolStart,
+  turnEnded,
+  userPrompt,
+} from './fakeHermes.js';
 
 // hermes' session store and the server's ~/.terrarium/ both resolve against the home directory.
 let tmpHome: string;
@@ -20,80 +28,8 @@ vi.mock('os', async () => {
 
 type Message = Record<string, unknown>;
 
-function hermesDbPath(): string {
-  return path.join(tmpHome, '.hermes', 'state.db');
-}
-
-/** A subset of hermes_state_common.py's SCHEMA_SQL: only the columns the module's SqliteFormat reads. */
-function openHermesDb(): DatabaseSync {
-  const file = hermesDbPath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  db.exec(`
-    CREATE TABLE sessions (
-      id TEXT PRIMARY KEY,
-      source TEXT NOT NULL,
-      started_at REAL NOT NULL,
-      ended_at REAL,
-      end_reason TEXT,
-      cwd TEXT,
-      last_activity_at REAL,
-      hidden INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE messages (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      session_id TEXT NOT NULL,
-      role TEXT NOT NULL,
-      tool_call_id TEXT,
-      tool_calls TEXT,
-      finish_reason TEXT,
-      timestamp REAL NOT NULL,
-      active INTEGER NOT NULL DEFAULT 1
-    );
-  `);
-  return db;
-}
-
-function appendMessage(db: DatabaseSync, sessionId: string, row: Message): void {
-  const now = Date.now() / 1000;
-  db.prepare(
-    `INSERT INTO messages (session_id, role, tool_call_id, tool_calls, finish_reason, timestamp, active)
-     VALUES (?, ?, ?, ?, ?, ?, 1)`,
-  ).run(
-    sessionId,
-    row['role'] as string,
-    (row['tool_call_id'] as string | undefined) ?? null,
-    row['tool_calls'] ? JSON.stringify(row['tool_calls']) : null,
-    (row['finish_reason'] as string | undefined) ?? null,
-    now,
-  );
-  db.prepare('UPDATE sessions SET last_activity_at = ? WHERE id = ?').run(now, sessionId);
-}
-
-/** Create a hermes session row, laid out as hermes writes it: a `sessions` row, then its `messages` rows. */
-function hermesSession(db: DatabaseSync, id: string, cwd: string, rows: Message[]): void {
-  const now = Date.now() / 1000;
-  db.prepare(
-    'INSERT INTO sessions (id, source, started_at, cwd, last_activity_at, hidden) VALUES (?, ?, ?, ?, ?, 0)',
-  ).run(id, 'cli', now, cwd, now);
-  for (const row of rows) appendMessage(db, id, row);
-}
-
-function endSession(db: DatabaseSync, id: string, reason: string): void {
-  db.prepare('UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ?').run(
-    Date.now() / 1000,
-    reason,
-    id,
-  );
-}
-
-const userPrompt: Message = { role: 'user' };
-const turnEnded: Message = { role: 'assistant', finish_reason: 'stop' };
-function toolStart(toolCallId: string, toolName: string, args: Record<string, unknown>): Message {
-  return {
-    role: 'assistant',
-    tool_calls: [{ id: toolCallId, function: { name: toolName, arguments: JSON.stringify(args) } }],
-  };
+function openHermesDb() {
+  return openHermesDbAt(hermesDbPath(tmpHome));
 }
 
 /** A multiplexer whose snapshots the test publishes. */
