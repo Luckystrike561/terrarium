@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { MultiplexedAgent, MultiplexerLinkState } from '../../core/src/provider.js';
+import type { LinkState, MultiplexedAgent } from '../../core/src/provider.js';
 import {
   HERDR_EVENT_RECONNECT_MS,
   HERDR_RPC_TIMEOUT_MS,
@@ -41,7 +41,7 @@ describe('HerdrBridge', () => {
   let server: net.Server | undefined;
   let bridge: HerdrBridge | undefined;
   let snapshots: (readonly MultiplexedAgent[])[];
-  let states: { state: MultiplexerLinkState; message?: string }[];
+  let states: { state: LinkState; message?: string }[];
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-herdr-'));

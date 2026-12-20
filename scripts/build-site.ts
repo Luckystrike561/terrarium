@@ -144,6 +144,7 @@ const AGENT_COVERAGE: Readonly<Record<string, AgentCoverage>> = {
     approvals: false,
     cleanExit: true,
     store: database('.hermes'),
+    note: 'Hermes on another machine too, read over SSH through a Hermes desktop connection, with nothing mounted.',
   },
   kilo: {
     toolActivity: true,

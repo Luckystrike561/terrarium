@@ -16,7 +16,7 @@
  * dispatches on `AgentEvent.kind` and never on CLI-specific names.
  */
 
-import type { QuotaUnit } from './messages.js';
+import type { ConnectionProvider, QuotaUnit } from './messages.js';
 
 // ── Normalized Events (every agent and multiplexer module produces these) ───────────
 
@@ -179,6 +179,40 @@ export interface HookInstaller {
   consentDisclosure(): { headline: string; disclosure: string; actionLabel: string };
 }
 
+/** A machine reached over SSH, as a connection names it. */
+export interface SshEndpoint {
+  /** Unique among the endpoints one process watches. Session ids carry it, so equal session ids on two machines stay
+   *  two agents. */
+  readonly id: string;
+  /** SSH destination (`host`, `user@host`, `ssh://user@host:2222`, an SSH config alias). */
+  readonly target: string;
+  /** SSH password to answer the login prompt with. Absent leaves authentication to OpenSSH (agent, keys,
+   *  `~/.ssh/config`). */
+  readonly password?: string;
+}
+
+/** What a module reading its CLI on another machine reports to. */
+export interface RemoteSessionWatcher {
+  /** An event of a session on that machine, under the module's own id for the session. Counts only while the link is
+   *  `connected`: losing the link ends every session it reported, and a session is reported again with a new
+   *  `sessionStart` once the link is back. */
+  emit(sessionId: string, event: AgentEvent): void;
+  /** `message` is the SSH or CLI error text, for `error` and `reconnecting`. */
+  onState(state: LinkState, message?: string): void;
+  log(message: string): void;
+}
+
+/** An agent CLI on another machine, read over SSH through the connections to it. */
+export interface RemoteAgentSource {
+  /** The connection provider whose SSH connections reach this CLI. */
+  readonly connectionProvider: ConnectionProvider;
+  /** Watch the CLI's sessions at `endpoint` until the handle is stopped. Stopping ends every process it started. */
+  connect(endpoint: SshEndpoint, watcher: RemoteSessionWatcher): ModuleHandle;
+  /** Read the CLI's sessions at `endpoint` once, holding nothing open afterwards. Resolves with the SSH or CLI error
+   *  text, or undefined when they were read. */
+  probe(endpoint: SshEndpoint): Promise<string | undefined>;
+}
+
 export interface AgentModule {
   readonly kind: 'agent';
   readonly id: string;
@@ -215,6 +249,9 @@ export interface AgentModule {
 
   /** Start this module's own session discovery. Absent for modules that never report a session on their own. */
   start?(host: ModuleHost): RunningAgentModule;
+  /** Read this CLI on other machines, through the connections to `remote.connectionProvider`. Absent for CLIs read on
+   *  this machine only. */
+  readonly remote?: RemoteAgentSource;
 }
 
 // ── Multiplexer modules ───────────────────────────────────────
@@ -255,9 +292,9 @@ export interface MultiplexerEndpoint {
   readonly session?: string;
 }
 
-/** How a watched endpoint is doing. `connected` once the multiplexer answered, `reconnecting` after a connection that
- *  worked was lost, `error` when an attempt failed. Both of the last two keep retrying in the background. */
-export type MultiplexerLinkState = 'connecting' | 'connected' | 'reconnecting' | 'error';
+/** How a watched endpoint is doing. `connected` once it answered, `reconnecting` after a connection that worked was
+ *  lost, `error` when an attempt failed. Both of the last two keep retrying in the background. */
+export type LinkState = 'connecting' | 'connected' | 'reconnecting' | 'error';
 
 export interface MultiplexerWatcher {
   /** The full list of live agents, every time it may have changed. An agent missing from a snapshot has ended. Never
@@ -265,7 +302,7 @@ export interface MultiplexerWatcher {
    *  snapshot that arrives after the link was lost is ignored. */
   onSnapshot(agents: readonly MultiplexedAgent[]): void;
   /** `message` is the SSH or multiplexer error text, for `error` and `reconnecting`. */
-  onState(state: MultiplexerLinkState, message?: string): void;
+  onState(state: LinkState, message?: string): void;
   log(message: string): void;
 }
 

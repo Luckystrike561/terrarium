@@ -1277,11 +1277,13 @@ components:
 
     Connection:
       description: |
-        One connection the office knows. A `herdr` connection is watched: its
-        agents join the same office as every other agent, and their session
-        ids carry the connection id, so equal pane ids on two servers stay two
-        characters. Any other provider is saved once its SSH login worked, and
-        reads as `unwatched`: no module reads that application over SSH.
+        One connection the office knows. A `herdr` connection is watched by
+        the multiplexer modules, and a `hermesDesktop` one by the hermes
+        module, which reads Hermes there over SSH. Their agents join the same
+        office as every other agent, and their session ids carry the
+        connection id, so equal pane or session ids on two machines stay two
+        characters. A connection no running module watches is saved once its
+        SSH login worked, and reads as `unwatched`.
       type: object
       additionalProperties: false
       required: [id, label, kind, provider, hasPassword, isDefault, enabled, state]
@@ -1314,7 +1316,7 @@ components:
           $ref: '#/components/schemas/ConnectionState'
         message:
           type: string
-          description: Last error from SSH or herdr, set while the state is `error` or `reconnecting`.
+          description: Last error from SSH, herdr or the remote Hermes reader, set while the state is `error` or `reconnecting`.
 
     Floor:
       description: One floor of the office, holding every agent of one machine.
@@ -1333,17 +1335,18 @@ components:
       description: >-
         `local` reaches herdr on this machine through its socket. `ssh`
         reaches another machine over OpenSSH, forwarding its herdr socket for
-        a `herdr` connection.
+        a `herdr` connection, and running Node there to read Hermes'
+        database for a `hermesDesktop` one.
       type: string
       enum: [local, ssh]
 
     ConnectionProvider:
       description: >-
-        What runs at the far end. `herdr` is watched for its agents.
-        `hermesDesktop` (the Hermes desktop app), `claudeDesktop` (the Claude
-        desktop app) and `genericSsh` (an SSH host with nothing more) are
-        saved once their SSH login worked. A `local` connection is always
-        `herdr`.
+        What runs at the far end. `herdr` is watched for its agents, and
+        `hermesDesktop` (Hermes, read over SSH) too when the hermes module
+        runs. `claudeDesktop` (the Claude desktop app) and `genericSsh` (an
+        SSH host with nothing more) are saved once their SSH login worked. A
+        `local` connection is always `herdr`.
       type: string
       enum: [herdr, hermesDesktop, claudeDesktop, genericSsh]
 
@@ -1357,10 +1360,11 @@ components:
 
     ConnectionState:
       description: >-
-        `connecting` before the first answer, `connected` while herdr answers,
-        `reconnecting` after a connection that worked was lost, `error` when an
-        attempt failed (retried in the background), `disabled` when turned off,
-        `unwatched` for an enabled connection whose provider is not watched.
+        `connecting` before the first answer, `connected` while herdr or the
+        Hermes reader answers, `reconnecting` after a connection that worked
+        was lost, `error` when an attempt failed (retried in the background),
+        `disabled` when turned off, `unwatched` for an enabled connection no
+        running module watches.
       type: string
       enum: [connecting, connected, reconnecting, error, disabled, unwatched]
 

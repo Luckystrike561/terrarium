@@ -10,6 +10,7 @@ import type {
   MultiplexerWatcher,
 } from '../../core/src/provider.js';
 import { sshDraft } from './connectionDrafts.js';
+import { fakeRemoteAgent } from './fakeRemoteAgent.js';
 
 let tmpHome: string;
 
@@ -22,6 +23,7 @@ vi.mock('os', async () => {
 const { machineIdOf, listFloors } = await import('../src/floors.js');
 const { AgentRuntime } = await import('../src/agentRuntime.js');
 const { AgentStateStore } = await import('../src/agentStateStore.js');
+const { writeConnections } = await import('../src/configPersistence.js');
 
 beforeEach(() => {
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-floors-'));
@@ -68,8 +70,8 @@ describe('listFloors', () => {
     expect(
       listFloors(
         [
-          { kind: 'local', provider: 'herdr', label: 'This machine' },
-          { kind: 'local', provider: 'herdr', label: 'Night' },
+          { kind: 'local', label: 'This machine' },
+          { kind: 'local', label: 'Night' },
         ],
         'laptop',
       ),
@@ -80,10 +82,10 @@ describe('listFloors', () => {
     expect(
       listFloors(
         [
-          { kind: 'local', provider: 'herdr', label: 'This machine' },
-          { kind: 'ssh', provider: 'herdr', target: 'vps', label: 'VPS' },
-          { kind: 'ssh', provider: 'herdr', target: 'luc@pi', label: 'Raspberry Pi' },
-          { kind: 'ssh', provider: 'herdr', target: 'ssh://pi:2222', label: 'Pi again' },
+          { kind: 'local', label: 'This machine' },
+          { kind: 'ssh', target: 'vps', label: 'VPS' },
+          { kind: 'ssh', target: 'luc@pi', label: 'Raspberry Pi' },
+          { kind: 'ssh', target: 'ssh://pi:2222', label: 'Pi again' },
         ],
         'laptop',
       ),
@@ -91,21 +93,6 @@ describe('listFloors', () => {
       { id: 'local', name: 'laptop' },
       { id: sshFloor('vps'), name: 'VPS' },
       { id: sshFloor('pi'), name: 'Raspberry Pi' },
-    ]);
-  });
-
-  it('gives a connection no module watches no floor: it brings no agents', () => {
-    expect(
-      listFloors(
-        [
-          { kind: 'ssh', provider: 'claudeDesktop', target: 'studio', label: 'Studio' },
-          { kind: 'ssh', provider: 'herdr', target: 'vps', label: 'VPS' },
-        ],
-        'laptop',
-      ),
-    ).toEqual([
-      { id: 'local', name: 'laptop' },
-      { id: sshFloor('vps'), name: 'VPS' },
     ]);
   });
 });
@@ -135,10 +122,14 @@ function pane(paneId: string): MultiplexedAgent {
 describe('AgentRuntime floors', () => {
   function startRuntime() {
     const herdr = fakeHerdr();
+    const hermes = fakeRemoteAgent();
     const store = new AgentStateStore();
     const broadcasts: Record<string, unknown>[] = [];
     store.on('broadcast', (message) => broadcasts.push(message));
-    const runtime = new AgentRuntime(store, { agents: [], multiplexers: [herdr.module] });
+    const runtime = new AgentRuntime(store, {
+      agents: [hermes.module],
+      multiplexers: [herdr.module],
+    });
     runtime.startModules();
     const connections = runtime.connections!;
     const floorBroadcasts = () => broadcasts.filter((m) => m.type === 'floorsLoaded');
@@ -148,7 +139,7 @@ describe('AgentRuntime floors', () => {
       link.onState('connected');
       link.onSnapshot([pane(paneId)]);
     };
-    return { runtime, store, connections, floorBroadcasts, showPane };
+    return { runtime, store, connections, floorBroadcasts, showPane, hermes };
   }
 
   it('adds a floor for a new host, shares it with a second connection there, and drops it with the last one', async () => {
@@ -202,6 +193,43 @@ describe('AgentRuntime floors', () => {
     expect(floorBroadcasts().at(-1)).toMatchObject({
       floors: [{ id: 'local' }, { id: sshFloor('vps'), name: 'Hermes box' }],
     });
+    runtime.dispose();
+  });
+
+  it('gives a connection no module watches no floor, and one an agent module reads over SSH its own', async () => {
+    writeConnections([
+      {
+        id: 'shell',
+        label: 'Studio shell',
+        kind: 'ssh',
+        provider: 'claudeDesktop',
+        target: 'studio',
+        auth: 'agent',
+        isDefault: false,
+        enabled: true,
+      },
+    ]);
+    const { runtime, store, connections, hermes } = startRuntime();
+    expect(connections.list()).toMatchObject([{ id: 'shell', state: 'unwatched' }]);
+    expect(runtime.floors()).toEqual([{ id: 'local', name: os.hostname() }]);
+
+    await connections.add(sshDraft('Mac Studio', 'luc@studio', { provider: 'hermesDesktop' }));
+    expect(runtime.floors()).toEqual([
+      { id: 'local', name: os.hostname() },
+      { id: sshFloor('studio'), name: 'Mac Studio' },
+    ]);
+
+    const link = hermes.links.get(connections.list()[1].id)!;
+    link.onState('connected');
+    link.emit('s1', { kind: 'sessionStart', source: 'startup', sessionRef: 's1', cwd: '/srv/app' });
+    link.emit('s1', { kind: 'working' });
+    expect([...store.values()]).toEqual([
+      expect.objectContaining({
+        providerId: 'hermes',
+        machineId: sshFloor('studio'),
+        folderName: 'app @Mac Studio',
+      }),
+    ]);
     runtime.dispose();
   });
 });

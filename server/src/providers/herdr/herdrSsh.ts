@@ -13,11 +13,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 
-import type {
-  ModuleHandle,
-  MultiplexerLinkState,
-  MultiplexerWatcher,
-} from '../../../../core/src/provider.js';
+import type { LinkState, ModuleHandle, MultiplexerWatcher } from '../../../../core/src/provider.js';
 import { SSH_COMMAND_TIMEOUT_MS } from '../../constants.js';
 import {
   describeSpawnError,
@@ -268,11 +264,7 @@ export class HerdrSshLink implements ModuleHandle {
     this.bridge.start();
   }
 
-  private onBridgeState(
-    forward: SshForward,
-    state: MultiplexerLinkState,
-    message: string | undefined,
-  ): void {
+  private onBridgeState(forward: SshForward, state: LinkState, message: string | undefined): void {
     // This link reported its own `connecting` already, and a bridge restarted after a lost forward must keep reading
     // as reconnecting.
     if (state === 'connecting') return;

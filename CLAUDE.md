@@ -43,7 +43,7 @@ core/                                Protocol + interface definitions
   src/
     messages.ts                      AUTO-GENERATED discriminated unions (do not edit)
     schemas.ts                       AgentMeta, SpriteData, FurnitureCatalogEntry, PersistedAgent
-    provider.ts                      AgentModule, RunningAgentModule, MultiplexerModule, QuotaSourceModule, AgentEvent, QuotaReading (the integration boundary)
+    provider.ts                      AgentModule, RunningAgentModule, RemoteAgentSource, MultiplexerModule, QuotaSourceModule, AgentEvent, QuotaReading (the integration boundary)
     transport.ts                     MessageTransport, TransportState
     adapter.ts                       StateAdapter, AssetCache, PersistedAgent, AgentSeat
     paletteUtils.ts                  Palette diversity for character assignment
@@ -66,7 +66,8 @@ server/                              Runtime + Fastify HTTP/WS server + CLI
     agentActivityResend.ts           Replays an agent's active state to a connecting client
     sessionRouter.ts                 session_id → agent_id, event buffering, pending sessions (generic, also used by the Claude module)
     multiplexerFeed.ts               Diffs one endpoint's snapshots into AgentEvents
-    multiplexerConnections.ts        Persisted connection list: add (checked), edit, on/off, remove, one default, one feed per enabled herdr connection
+    remoteAgentFeed.ts               An agent module's sessions on another machine as AgentEvents: namespaced ids, the machine's floor, ended when the link drops
+    multiplexerConnections.ts        Persisted connection list: add (checked), edit, on/off, remove, one default, a feed per enabled watched connection (herdr, or a CLI an agent module reads over SSH)
     connectionSettings.ts            Connection model (provider, login, default), defaults, validation
     connectionSecrets.ts             Connection passwords, owner-only, apart from config.json, never sent to a client
     sshLogin.ts                      Every ssh the server runs: agent or password (askpass) login, host key options from ssh -G, the login check
@@ -110,9 +111,11 @@ server/                              Runtime + Fastify HTTP/WS server + CLI
         hooks/claude-hook.ts         Hook script (and, with --status-line, the status line), bundled to dist/hooks/claude-hook.js
       sessionStore/                  sessionStoreTracker.ts + jsonl / jsonDocument / sqlite stores, constants.ts
       herdr/                         herdr.ts, herdrBridge.ts, herdrSocket.ts, herdrSsh.ts, constants.ts
-      <cli>/                         omp, pi, codex, copilot, cursor, opencode, kilo, kimi, droid, devin, hermes,
+      hermes/                        hermes.ts, hermesTranscript.ts (queries and row mappers), and over SSH: hermesSsh.ts (link, probe),
+                                     hermesRemoteScript.ts (the reader Node runs there), hermesRemoteStore.ts (its mirror), constants.ts
+      <cli>/                         omp, pi, codex, copilot, cursor, opencode, kilo, kimi, droid, devin,
                                      qodercli, qwen, letta, mastracode, agy, grok, kiro, maki, gemini, cline
-  __tests__/                         Vitest suites (+ fakeHerdr.ts)
+  __tests__/                         Vitest suites (+ fakeHerdr.ts, fakeHermes.ts, fakeRemoteAgent.ts)
   manual-hook-events.http            Manual hook testing (REST-Client format)
 
 webview-ui/                          React 19 HUD + PixiJS (WebGL) office
@@ -183,11 +186,11 @@ godot/                               Godot 4 client (office, characters, live ag
 
 e2e/                                 Playwright, Chromium only
   playwright.config.ts, global-setup.ts, run-config.ts
-  fixtures/                          standalone.ts, mock-claude(.cmd), mock-claude-runner.cjs, fake-ssh.cjs
-  helpers/                           mock-claude.ts, office.ts, hooks.ts, standalone.ts, lifecycle.ts, team.ts, herdr.ts, intro.ts, …
+  fixtures/                          standalone.ts, mock-claude(.cmd), mock-claude-runner.cjs, fake-ssh.cjs (runs remote commands here, stdin and output streamed)
+  helpers/                           mock-claude.ts, office.ts, hooks.ts, standalone.ts, lifecycle.ts, team.ts, herdr.ts, hermes.ts, intro.ts, …
   tests/claude/hooks-on/             basic, consent, clear-resume, subagent-and-teammate-spawns, teammate-routing-and-dismissal, cross-cutting-invariants, teams
   tests/claude/hooks-off/            lifecycle, matrix, areas, areas-multiroot, carpet, pets
-  tests/standalone/                  hooks, omp, herdr, connections, ui, client-switch
+  tests/standalone/                  hooks, omp, herdr, hermes, connections, ui, client-switch
   demo/                              record.demo.ts (README demo GIF)
 
 scripts/
@@ -227,6 +230,7 @@ Hub and spoke. The server is the single aggregation point for all agent activity
 Hook scripts ─POST /api/hooks/:providerId─→ that running module's receiveHook() ─┐
 Agent modules (session stores, Claude transcripts + hooks) ─ModuleHost.emit────┤
 Multiplexer snapshots ─MultiplexerFeed─ModuleHost.emit─────────────────────────┤
+Agent modules over SSH (Hermes) ─RemoteAgentFeed─ModuleHost.emit───────────────┤
                                                                               ↓
                                                         AgentEvent → AgentRuntime → AgentStateStore
                                                                               ↓
@@ -263,7 +267,7 @@ export interface MessageTransport {
 
 Three kinds, any combination per process, chosen with `--provider <ids>` and saved in `config.json` `modules` (default `['claude']`):
 
-- **Agent module** (one per CLI, Claude included) owns that CLI's vocabulary and how to read it: `hooks: HookInstaller` for consent-gated hook installs, and `start(host)` returning a `RunningAgentModule` for its own session discovery (built on `providers/sessionStore/`, or Claude's transcripts and hooks). The running module takes hook payloads (`receiveHook`), the hooks preference (`setHooksEnabled`), persisted sessions after a restart (`restoreSession`) and closed characters (`dismissSession`).
+- **Agent module** (one per CLI, Claude included) owns that CLI's vocabulary and how to read it: `hooks: HookInstaller` for consent-gated hook installs, and `start(host)` returning a `RunningAgentModule` for its own session discovery (built on `providers/sessionStore/`, or Claude's transcripts and hooks). The running module takes hook payloads (`receiveHook`), the hooks preference (`setHooksEnabled`), persisted sessions after a restart (`restoreSession`) and closed characters (`dismissSession`). A module that reads its CLI on another machine adds `remote: RemoteAgentSource`, watched per connection to its provider: Hermes runs a read-only reader under Node there over SSH (`hermesDesktop` connections), nothing mounted.
 - **Multiplexer module** (herdr) reports live panes and its link state per connection, never parses a transcript, and hands each pane to the agent module for its kind when that module runs.
 - **Quota source module** (none shipped yet) reads an account quota of a provider that runs no agent CLI here and reports `QuotaReading`s through its `QuotaHost`. An agent module that sees its provider's quota reports it through `ModuleHost.reportQuota` instead: Claude does, from Claude Code's status line `rate_limits`. `QuotaBoard` keeps the latest reading per meter and the office draws each as a coffee-bean jar on the break-room coffee machine. Ollama Cloud is deferred: it has no usage API.
 

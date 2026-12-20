@@ -11,9 +11,11 @@ import type {
   MultiplexerEndpoint,
   MultiplexerModule,
   MultiplexerWatcher,
+  SshEndpoint,
 } from '../../core/src/provider.js';
 import type { SshLogin } from '../src/sshLogin.js';
 import { localDraft, sshDraft } from './connectionDrafts.js';
+import { fakeRemoteAgent } from './fakeRemoteAgent.js';
 
 let tmpHome: string;
 
@@ -23,6 +25,7 @@ vi.mock('os', async () => {
 });
 
 const { MultiplexerConnections } = await import('../src/multiplexerConnections.js');
+const { machineIdOf } = await import('../src/floors.js');
 const { parseConnectionDraft, parseStoredConnection } =
   await import('../src/connectionSettings.js');
 const { readConnections } = await import('../src/configPersistence.js');
@@ -69,10 +72,12 @@ function pane(paneId: string, name = 'alpha'): MultiplexedAgent {
 interface SetUpOptions {
   probeError?: (endpoint: MultiplexerEndpoint) => string | undefined;
   loginError?: (login: SshLogin) => string | undefined;
+  remoteReadError?: (endpoint: SshEndpoint) => string | undefined;
 }
 
-function setUp({ probeError, loginError }: SetUpOptions = {}) {
+function setUp({ probeError, loginError, remoteReadError }: SetUpOptions = {}) {
   const mux = fakeMultiplexer(probeError);
+  const hermes = fakeRemoteAgent(remoteReadError);
   const logins: SshLogin[] = [];
   const emitted: { sessionId: string; event: AgentEvent }[] = [];
   const host: ModuleHost = {
@@ -82,6 +87,7 @@ function setUp({ probeError, loginError }: SetUpOptions = {}) {
   };
   const connections = new MultiplexerConnections({
     multiplexers: [mux.module],
+    remoteAgents: [hermes.module],
     hostFor: () => host,
     agentModules: new Map(),
     checkLogin: (login) => {
@@ -92,7 +98,7 @@ function setUp({ probeError, loginError }: SetUpOptions = {}) {
   let changes = 0;
   connections.onChange(() => changes++);
   connections.start();
-  return { mux, logins, emitted, connections, changes: () => changes };
+  return { mux, hermes, logins, emitted, connections, changes: () => changes };
 }
 
 function terrariumFile(name: string): string {
@@ -484,7 +490,7 @@ describe('connections no module watches', () => {
     });
 
     expect(
-      await connections.add(sshDraft('Studio', 'luc@studio', { provider: 'hermesDesktop' })),
+      await connections.add(sshDraft('Studio', 'luc@studio', { provider: 'genericSsh' })),
     ).toBe('luc@studio: Permission denied (publickey,password).');
     expect(connections.list()).toHaveLength(1);
   });
@@ -502,6 +508,99 @@ describe('connections no module watches', () => {
       'Studio Hermes',
       'Studio shell',
     ]);
+  });
+});
+
+describe('connections an agent module reads over SSH', () => {
+  const studioDraft = (label = 'Studio') =>
+    sshDraft(label, 'luc@studio', { provider: 'hermesDesktop', auth: 'password' }, FAKE_PASSWORD);
+
+  it('reads the connection through the module instead of only logging in, and shows its link state', async () => {
+    const { mux, hermes, logins, connections } = setUp();
+
+    expect(await connections.add(studioDraft())).toBeUndefined();
+
+    const added = connections.list()[1];
+    expect(hermes.probed).toEqual([
+      { id: added.id, target: 'luc@studio', password: FAKE_PASSWORD },
+    ]);
+    expect(logins).toEqual([]);
+    expect(mux.probed).toEqual([]);
+    expect(added).toMatchObject({ provider: 'hermesDesktop', state: 'connecting' });
+
+    hermes.links
+      .get(added.id)
+      ?.onState('error', 'no Hermes database at /srv/state.db on luc@studio');
+    expect(connections.list()[1]).toMatchObject({
+      state: 'error',
+      message: 'no Hermes database at /srv/state.db on luc@studio',
+    });
+    hermes.links.get(added.id)?.onState('connected');
+    expect(connections.list()[1]).toMatchObject({ state: 'connected', message: undefined });
+  });
+
+  it('saves nothing the module cannot read, and returns why', async () => {
+    const { hermes, connections } = setUp({
+      remoteReadError: () => 'node not found on luc@studio',
+    });
+
+    expect(await connections.add(studioDraft())).toBe('node not found on luc@studio');
+    expect(connections.list()).toHaveLength(1);
+    expect(hermes.links.size).toBe(0);
+  });
+
+  it("announces each session on its machine's floor, named after the connection, and ends them all when the link drops", async () => {
+    const { hermes, emitted, connections } = setUp();
+    await connections.add(studioDraft());
+    const { id } = connections.list()[1];
+    const link = hermes.links.get(id)!;
+
+    link.emit('early', { kind: 'working' });
+    link.onState('connected');
+    link.emit('s1', { kind: 'sessionStart', source: 'startup', sessionRef: 's1', cwd: '/srv/app' });
+    link.emit('s1', { kind: 'working' });
+    link.onState('reconnecting', 'Connection reset by peer');
+    link.emit('s1', { kind: 'turnEnd' });
+
+    const sessionId = `hermes-${id}-s1`;
+    expect(emitted).toEqual([
+      {
+        sessionId,
+        event: {
+          kind: 'sessionStart',
+          source: 'startup',
+          sessionRef: 's1',
+          cwd: '/srv/app',
+          folderName: 'app @Studio',
+          machineId: machineIdOf({ kind: 'ssh', target: 'luc@studio' }),
+        },
+      },
+      { sessionId, event: { kind: 'working' } },
+      { sessionId, event: { kind: 'sessionEnd', reason: 'exit' } },
+    ]);
+    expect(connections.list()[1]).toMatchObject({
+      state: 'reconnecting',
+      message: 'Connection reset by peer',
+    });
+  });
+
+  it('renames its characters on a new label without reading it again, and ends them when turned off', async () => {
+    const { hermes, emitted, connections } = setUp();
+    await connections.add(studioDraft());
+    const { id } = connections.list()[1];
+    const link = hermes.links.get(id)!;
+    link.onState('connected');
+    link.emit('s1', { kind: 'sessionStart', source: 'startup', sessionRef: 's1', cwd: '/srv/app' });
+
+    expect(await connections.edit(id, studioDraft('Mac Studio'))).toBeUndefined();
+    connections.update(id, false);
+
+    expect(emitted.slice(1).map((e) => e.event)).toEqual([
+      { kind: 'sessionInfo', name: 'app @Mac Studio' },
+      { kind: 'sessionEnd', reason: 'exit' },
+    ]);
+    expect(hermes.probed).toHaveLength(1);
+    expect(hermes.links.size).toBe(0);
   });
 });
 

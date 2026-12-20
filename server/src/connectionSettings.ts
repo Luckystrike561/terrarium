@@ -74,8 +74,9 @@ const SSH_DESTINATION =
 const SSH_URI =
   /^ssh:\/\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?(?:[A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
 
-/** Whether a module watches connections to this provider for agents. The others are only saved. */
-export function isWatchedProvider(provider: ConnectionProvider): boolean {
+/** Whether connections to this provider reach a multiplexer, watched by the multiplexer modules. Agent modules
+ *  declare the providers they read themselves (`RemoteAgentSource.connectionProvider`). */
+export function isMultiplexerProvider(provider: ConnectionProvider): boolean {
   return provider === 'herdr';
 }
 
