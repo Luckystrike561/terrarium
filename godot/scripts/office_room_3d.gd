@@ -15,8 +15,11 @@ extends Node3D
 ## A room opened at an origin tile stands that many tiles along the office's
 ## grid, and everything it reports (tiles, seats' roots, the door) is in the
 ## office's grid and space. A room opened with a key prefix names its seats,
-## their keyboards and its placements with it, so the copies of one model
-## opened side by side never share a name.
+## their keyboards, its placements and the CTO's seat with it, so the copies
+## of one model opened side by side never share a name.
+##
+## A machine room belongs to one machine and carries its marks: the plaque
+## on its back wall and the band round its plinth, in the machine's colour.
 
 const PLACEMENT_KEY := "uid"
 const SEAT_KEY := "seat"
@@ -25,11 +28,25 @@ const DOOR := "Door"
 const WALKWAYS := "Walkways"
 ## A seat with a keyboard before it; any other seat is a lounge seat.
 const WORKSTATION_POSE := "desk"
+## The shell's meshes the marks stand on.
+const WALLS := "walls"
+const PLANKS := "floor"
+const SLAB := "slab"
 
-## Its index among the office's open rooms: 0 for the main room.
-var index := 0
+## Its id among the office's rooms, kept while it is open, never reused.
+var id := 0
+## The module it is a copy of: `cto_office`, `break_room` or `machine_room`.
+var model := ""
 ## The office tile its own tile (0, 0) stands on.
 var origin := Vector2i.ZERO
+## What its seats, keyboards and placements are named after.
+var key_prefix := ""
+## The machine whose room it is, "" for the hub's rooms.
+var machine_id := ""
+## Which of its machine's rooms it is: 1 for the first, 2 for the one it opens next.
+var ordinal := 0
+## Its cell on the office's grid of modules.
+var cell := Vector2i.ZERO
 ## Every placed item's marker extras, in layout order, its uid prefixed.
 var placements: Array[Dictionary] = []
 ## The model standing for each placement, in the same order.
@@ -43,13 +60,15 @@ var door_transform := Transform3D.IDENTITY
 ## The Walkways marker's extras, empty when the room has none.
 var walkways: Dictionary = {}
 var _shell: Node3D
+var _plaque: MachinePlaque3D
+var _plinth: MachinePlinth3D
 
 
 class Seat:
 	## The current client's name for the seat, which saved seat assignments
 	## use, after the room's key prefix.
 	var id: String
-	## The index of the room it is in.
+	## The id of the room it is in.
 	var room := 0
 	var tile: Vector2i
 	var facing: String
@@ -73,23 +92,31 @@ class Seat:
 
 ## Null, with the reason logged, when the room cannot be read or places an
 ## item or a prop the library lacks.
-static func open(path: String, library: FurnitureLibrary3D, room_index := 0, origin_tile := Vector2i.ZERO, key_prefix := "") -> OfficeRoom3D:
+static func open(path: String, library: FurnitureLibrary3D) -> OfficeRoom3D:
 	var shell := GltfModel.instantiate(path)
 	if shell == null:
 		return null
+	return of_shell(shell, library)
+
+
+## A room round `shell`, which it keeps, standing at `origin_tile` as room
+## `room_id`, or null, with the reason logged, when it places an item or a
+## prop the library lacks.
+static func of_shell(shell: Node3D, library: FurnitureLibrary3D, room_id := 0, origin_tile := Vector2i.ZERO, prefix := "") -> OfficeRoom3D:
 	var room := OfficeRoom3D.new()
-	room.index = room_index
+	room.id = room_id
 	room.origin = origin_tile
+	room.key_prefix = prefix
 	room.position = Vector3(origin_tile.x, 0.0, origin_tile.y)
 	room.add_child(shell)
 	room._shell = shell
-	if room._read_markers(shell, library, key_prefix):
+	if room._read_markers(shell, library):
 		return room
 	room.free()
 	return null
 
 
-func _read_markers(shell: Node3D, library: FurnitureLibrary3D, key_prefix: String) -> bool:
+func _read_markers(shell: Node3D, library: FurnitureLibrary3D) -> bool:
 	for marker: Node3D in shell.get_children():
 		var extras: Dictionary = marker.get_meta("extras", {})
 		if extras.has(PLACEMENT_KEY):
@@ -112,7 +139,7 @@ func _read_markers(shell: Node3D, library: FurnitureLibrary3D, key_prefix: Strin
 			add_child(prop)
 			props[key_prefix + extras.seat] = prop
 		elif extras.has(SEAT_KEY):
-			seats.append(_seat_of(extras, marker.transform, key_prefix))
+			seats.append(_seat_of(extras, marker.transform))
 		elif marker.name == DOOR:
 			door = extras
 			door_transform = _in_office(marker.transform)
@@ -121,10 +148,10 @@ func _read_markers(shell: Node3D, library: FurnitureLibrary3D, key_prefix: Strin
 	return true
 
 
-func _seat_of(extras: Dictionary, marker: Transform3D, key_prefix: String) -> Seat:
+func _seat_of(extras: Dictionary, marker: Transform3D) -> Seat:
 	var seat := Seat.new()
 	seat.id = key_prefix + extras.seat
-	seat.room = index
+	seat.room = id
 	seat.tile = origin + Vector2i(int(extras.col), int(extras.row))
 	seat.facing = extras.facing
 	seat.pose = extras.get("pose", "")
@@ -188,3 +215,32 @@ func first_model_of(item_id: String) -> Node3D:
 		if placements[placement_index].item == item_id:
 			return models[placement_index]
 	return null
+
+
+## Sets up the room's marks, or repaints them: `label` on the plaque on the
+## top of its back wall, centred along it, the pictogram's screen and the
+## band round its plinth in `colour`.
+func mark(label: String, colour: Color) -> void:
+	if _plaque == null:
+		_plaque = MachinePlaque3D.new()
+		var walls := shell_bounds(WALLS)
+		var planks := shell_bounds(PLANKS)
+		# The back wall stands between the walls' back face and the planks'
+		# first row: the plaque stands on its top, centred along it.
+		_plaque.position = Vector3(walls.get_center().x, walls.end.y, (walls.position.z + planks.position.z) / 2)
+		add_child(_plaque)
+		_plinth = MachinePlinth3D.new()
+		_plinth.cover(shell_bounds(SLAB))
+		add_child(_plinth)
+	_plaque.show_name(label, colour)
+	_plinth.colour = colour
+
+
+## The name its plaque shows, ellipsis included, "" for a room with none.
+func plaque_text() -> String:
+	return _plaque.shown_name if _plaque != null else ""
+
+
+## The colour its marks are painted in, white for a room with none.
+func mark_colour() -> Color:
+	return _plinth.colour if _plinth != null else Color.WHITE

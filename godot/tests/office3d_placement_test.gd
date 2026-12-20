@@ -1,8 +1,8 @@
 extends Node
 
-## Where the 3D office puts the CTO and every agent, on synthetic rosters, in
-## the rooms Blender generated from the default layout, time sped up so the
-## characters walk where they belong within a test:
+## Where the 3D office puts the CTO and every agent, on synthetic rosters of
+## the server's own machine, in the modules Blender generated, time sped up
+## so the characters walk where they belong within a test:
 ##
 ## - the CTO sits at its desk at every load, typing, an empty roster
 ##   included, and is never an agent: no agent is given its seat and the
@@ -11,15 +11,14 @@ extends Node
 ##   no other character ever steps into it, and an agent leaves it on the
 ##   very state change that answers its request;
 ## - an agent that is done or waits for input waits in the break room and
-##   never on a workstation, and only an agent at work holds one;
-## - the office opens an extra room once the roster outgrows its desks, never
-##   one it does not need, at most OfficeRooms3D.MAX_EXTRA_ROOMS, and closes
-##   it once no one is in it and the roster fits without it;
-## - no place is in a wall or out of its room, and every open room is whole
-##   inside the fitted frame.
+##   never on a workstation, and only an agent at work holds one, in a room
+##   of its own machine;
+## - the machine opens another room once its agents outnumber the desks of
+##   its rooms, never one it does not need, and closes it once no one is in
+##   it and the roster fits without it;
+## - no place is in a wall or out of its room.
 
 const FURNITURE_MODEL := "res://models/furniture.glb"
-const ROOM_MODEL := "res://models/room.glb"
 const CHARACTER_MODEL := "res://models/character.glb"
 const ROSTER_SIZES: Array[int] = [0, 1, 8, 24, 40]
 ## What the agents of a mixed roster do, in turn.
@@ -84,8 +83,9 @@ func test_every_agent_at_work_holds_a_desk() -> PackedStringArray:
 	var office := _open_office()
 	_apply(office, _roster(40, ["work"]))
 	var failures := _rule_failures(office, "40 at work")
-	if office.rooms.rooms.size() != 2:
-		failures.append("40 agents at work opened %d rooms, 2 hold their desks" % office.rooms.rooms.size())
+	var rooms := office.rooms.rooms_of(AgentRoster.LOCAL_MACHINE_ID).size()
+	if rooms != 8:
+		failures.append("40 agents at work opened %d rooms, 8 hold their desks" % rooms)
 	office.free()
 	return failures
 
@@ -133,43 +133,28 @@ func test_an_answered_permission_leaves_the_cto_office() -> PackedStringArray:
 func test_rooms_open_for_the_roster_and_close_once_empty() -> PackedStringArray:
 	var failures := PackedStringArray()
 	var office := _open_office()
-	var main_desks := office.seating.desks()
-	_apply(office, _roster(main_desks, ["work"]))
-	if office.rooms.rooms.size() != 1:
-		failures.append("%d agents at work opened an extra room for the main room's %d desks" % [main_desks, main_desks])
-	_apply(office, [_created(main_desks + 1)])
-	if office.rooms.rooms.size() != 2:
-		failures.append("one agent past the main room's desks left %d rooms open" % office.rooms.rooms.size())
+	var desks := OfficeRooms3D.DESKS_PER_ROOM
+	_apply(office, _roster(desks, ["work"]))
+	if _local_rooms(office) != 1:
+		failures.append("%d agents at work opened another room for one room's %d desks" % [desks, desks])
+	_apply(office, [_created(desks + 1)])
+	if _local_rooms(office) != 2:
+		failures.append("one agent past a room's desks left %d rooms open" % _local_rooms(office))
 	failures.append_array(_rule_failures(office, "one past the desks"))
 	if not await _settle(office):
-		failures.append("the office did not settle with an extra room open")
-	_apply(office, [{"type": "agentClosed", "id": main_desks + 1}])
+		failures.append("the office did not settle with a second room open")
+	_apply(office, [{"type": "agentClosed", "id": desks + 1}])
 	if not await _settle(office):
-		failures.append("the office did not settle after the extra room's agent left")
-	if office.rooms.rooms.size() != 1:
-		failures.append("the empty extra room stayed open with the roster back at %d" % main_desks)
+		failures.append("the office did not settle after the second room's agent left")
+	if _local_rooms(office) != 1:
+		failures.append("the empty second room stayed open with the roster back at %d" % desks)
 	office.free()
 	var crowded := _open_office()
-	_apply(crowded, _roster(150, ["work"]))
-	if crowded.rooms.rooms.size() != 1 + OfficeRooms3D.MAX_EXTRA_ROOMS:
-		failures.append("150 agents opened %d rooms, %d at the most" % [crowded.rooms.rooms.size(), 1 + OfficeRooms3D.MAX_EXTRA_ROOMS])
-	failures.append_array(_rule_failures(crowded, "150 at work"))
+	_apply(crowded, _roster(400, ["work"]))
+	if crowded.rooms.rooms.size() - 2 != OfficeRooms3D.MAX_MACHINE_ROOMS:
+		failures.append("400 agents opened %d machine rooms, %d at the most" % [crowded.rooms.rooms.size() - 2, OfficeRooms3D.MAX_MACHINE_ROOMS])
+	failures.append_array(_rule_failures(crowded, "400 at work"))
 	crowded.free()
-	return failures
-
-
-func test_the_fitted_frame_holds_every_open_room() -> PackedStringArray:
-	var failures := PackedStringArray()
-	var office := _open_office()
-	while true:
-		var label := "%d rooms open" % office.rooms.rooms.size()
-		failures.append_array(_framing_failures(office, label))
-		var is_main_alone := office.rooms.rooms.size() == 1
-		if is_main_alone != (office.camera.zoom == OfficeCamera3D.ZOOM_MIN):
-			failures.append("%s: fitted at zoom %.3f" % [label, office.camera.zoom])
-		if not office.rooms.open_room():
-			break
-	office.free()
 	return failures
 
 
@@ -203,19 +188,17 @@ func _open_office() -> Office:
 	var office := Office.new()
 	office.camera = OfficeCamera3D.new()
 	office.add_child(office.camera)
-	var room := OfficeRoom3D.open(ROOM_MODEL, _library)
 	var random := RandomNumberGenerator.new()
 	random.seed = SEED
-	office.building = OfficeBuilding3D.new(room, OfficeWalkways3D.of(room), _library, GltfModel.instantiate(CHARACTER_MODEL), random)
+	office.building = OfficeBuilding3D.open(_library, GltfModel.instantiate(CHARACTER_MODEL), random)
 	office.add_child(office.building)
 	add_child(office)
-	var ground := office.building.ground()
-	office.rooms = ground.rooms
-	office.seating = ground.seating
-	office.live = ground.live
+	office.rooms = office.building.rooms
+	office.seating = office.building.seating
+	office.live = office.building.live
 	office.live.seat_cto()
-	office.camera.fit(office.building.corners())
-	office.building.changed.connect(func() -> void: office.camera.fit(office.building.corners()))
+	office.camera.fit(office.building.corners(), office.building.focus())
+	office.building.changed.connect(func() -> void: office.camera.fit(office.building.corners(), office.building.focus()))
 	return office
 
 
@@ -224,7 +207,6 @@ func _apply(office: Office, messages: Array) -> void:
 	for message: Dictionary in messages:
 		office.building.apply(message)
 	office.building._process(0.0)
-	office.live._process(0.0)
 
 
 ## The snapshot of agents 1 to `size`, then what each does, `activities` in turn.
@@ -257,6 +239,10 @@ func _doing(id: int, activity: String) -> Array:
 		"permission":
 			return [editing, {"type": "agentToolPermission", "id": id}]
 	return [editing]
+
+
+func _local_rooms(office: Office) -> int:
+	return office.rooms.rooms_of(AgentRoster.LOCAL_MACHINE_ID).size()
 
 
 ## Waits for every character to reach its place, failing for any character
@@ -300,18 +286,25 @@ func _is_still(office: Office) -> bool:
 
 
 func _zone_at(office: Office, tile: Vector2i) -> OfficeWalkways3D.Zone:
-	var index := office.rooms.index_at(tile)
-	return office.rooms.walkways[index].zone_of(tile) if index >= 0 else OfficeWalkways3D.Zone.NONE
+	var room_id := office.rooms.room_at(tile)
+	return office.rooms.walkways_of(room_id).zone_of(tile) if room_id >= 0 else OfficeWalkways3D.Zone.NONE
 
 
 ## Every rule, on where the office has placed each agent.
-func _rule_failures(office: Office, label: String) -> PackedStringArray:
+static func _rule_failures(office: Office, label: String) -> PackedStringArray:
 	var failures := _cto_failures(office, label)
 	var live := office.live
 	var seating := office.seating
 	var rooms := office.rooms
-	var cto_seat_id := rooms.main_walkways().cto_seat_id
-	if live.placements.size() != live.roster.agents.size() and seating.desks() >= live.roster.agents.size():
+	var cto_seat_id := rooms.walkways_of(rooms.cto_office().id).cto_seat_id
+	var wanted := live.wanted_rooms()
+	var has_every_room := true
+	for machine_id in wanted:
+		if rooms.rooms_of(machine_id).size() < wanted[machine_id]:
+			has_every_room = false
+			if rooms.rooms.size() - 2 < OfficeRooms3D.MAX_MACHINE_ROOMS:
+				failures.append("%s: %s has %d rooms for its %d wanted" % [label, machine_id, rooms.rooms_of(machine_id).size(), wanted[machine_id]])
+	if live.placements.size() != live.roster.agents.size() and has_every_room:
 		failures.append("%s: %d characters for %d agents" % [label, live.placements.size(), live.roster.agents.size()])
 	var held := {}
 	for placement: OfficeLive3D.Placement in live.placements.values():
@@ -324,33 +317,34 @@ func _rule_failures(office: Office, label: String) -> PackedStringArray:
 		held[where] = agent.id
 		if place.seat != null and place.seat.id == cto_seat_id:
 			failures.append("%s, the CTO's own seat" % said)
-		var walkways := rooms.walkways[place.room]
+		var walkways := rooms.walkways_of(place.room)
 		if not walkways.contains(place.tile()) or not walkways.is_walkable(place.destination()):
 			failures.append("%s, reached from %s: in a wall or out of its room" % [said, place.destination()])
-		var zone := _zone_at(office, place.tile())
-		var is_desk: bool = place.seat != null and place.seat.is_workstation() and zone != OfficeWalkways3D.Zone.CTO_OFFICE
+		var machine := seating.machine_of(place)
+		if not machine.is_empty() and machine != agent.machine_id:
+			failures.append("%s, in a room of %s, not of its machine %s" % [said, machine, agent.machine_id])
+		var zone := seating.zone_of(place)
+		var is_desk: bool = place.seat != null and place.seat.is_workstation() and not machine.is_empty()
 		if agent.wait == AgentRoster.Wait.PERMISSION_REQUEST:
 			if zone != OfficeWalkways3D.Zone.CTO_OFFICE:
 				failures.append("%s, asking for a permission outside the CTO's office" % said)
 		elif agent.is_active and agent.wait == AgentRoster.Wait.NONE:
-			if not is_desk and seating.desks() >= live.roster.agents.size():
+			if not is_desk and has_every_room:
 				failures.append("%s, at work away from a desk" % said)
 		elif zone != OfficeWalkways3D.Zone.BREAK_ROOM or is_desk:
 			failures.append("%s, idle outside the break room or at a desk" % said)
-	if seating.desks() < live.roster.agents.size() and rooms.can_open_room():
-		failures.append("%s: %d desks for %d agents with a room left to open" % [label, seating.desks(), live.roster.agents.size()])
-	var last := rooms.rooms.size() - 1
-	if last > 0 and seating.desks() - seating.desks_in(last) >= live.roster.agents.size():
-		failures.append("%s: %d rooms open, the roster fits fewer" % [label, rooms.rooms.size()])
-	failures.append_array(_framing_failures(office, label))
+	for room in rooms.rooms:
+		if seating.desks_in(room.id) > OfficeRooms3D.DESKS_PER_ROOM:
+			failures.append("%s: room %d has %d desks" % [label, room.id, seating.desks_in(room.id)])
 	return failures
 
 
 ## The CTO at its desk, typing, its PC on.
-func _cto_failures(office: Office, label: String) -> PackedStringArray:
+static func _cto_failures(office: Office, label: String) -> PackedStringArray:
 	var failures := PackedStringArray()
 	var cto := office.live.cto
-	var seat := office.rooms.main().seat_of(office.rooms.main_walkways().cto_seat_id)
+	var room := office.rooms.cto_office()
+	var seat := room.seat_of(office.rooms.walkways_of(room.id).cto_seat_id)
 	if cto == null or seat == null:
 		failures.append("%s: no CTO" % label)
 		return failures
@@ -358,12 +352,12 @@ func _cto_failures(office: Office, label: String) -> PackedStringArray:
 		failures.append("%s: the CTO is not seated at %s" % [label, seat.id])
 	if cto.current_clip() != OfficeLive3D.TYPE:
 		failures.append("%s: the CTO plays %s at its desk" % [label, cto.current_clip()])
-	if not _is_on(office.rooms.main(), seat.keyboard):
+	if not _is_on(room, seat.keyboard):
 		failures.append("%s: the CTO's PC is off" % label)
 	return failures
 
 
-func _is_on(room: OfficeRoom3D, uid: String) -> bool:
+static func _is_on(room: OfficeRoom3D, uid: String) -> bool:
 	for index in room.placements.size():
 		if room.placements[index].uid != uid:
 			continue
@@ -374,7 +368,7 @@ func _is_on(room: OfficeRoom3D, uid: String) -> bool:
 
 
 ## Every character on its place: seated on its seat's root, or standing on its spot.
-func _settled_failures(office: Office, label: String) -> PackedStringArray:
+static func _settled_failures(office: Office, label: String) -> PackedStringArray:
 	var failures := PackedStringArray()
 	for placement: OfficeLive3D.Placement in office.live.placements.values():
 		var character := placement.character
@@ -384,16 +378,4 @@ func _settled_failures(office: Office, label: String) -> PackedStringArray:
 				failures.append("%s: agent %d is not seated on %s" % [label, placement.agent_id, place.seat.id])
 		elif character.posture != Character3D.Posture.STANDING or character.tile != place.spot:
 			failures.append("%s: agent %d is not standing on %s" % [label, placement.agent_id, place.spot])
-	return failures
-
-
-## Every corner of every open room inside the frame at the fitted view.
-func _framing_failures(office: Office, label: String) -> PackedStringArray:
-	var failures := PackedStringArray()
-	var frame := Rect2(Vector2.ZERO, office.get_viewport().get_visible_rect().size)
-	for corner in office.rooms.corners():
-		var point := office.camera.frame_point(corner)
-		if not frame.has_point(point):
-			failures.append("%s: %s lands at %s, outside the %s frame at zoom %.3f" % [label, corner, point, frame.size, office.camera.zoom])
-			break
 	return failures

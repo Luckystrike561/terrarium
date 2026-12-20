@@ -1,33 +1,32 @@
-class_name FloorPlaque3D
+class_name MachinePlaque3D
 extends Node3D
 
-## A floor's name plate, set up on the top of its main room's back wall,
-## centred along it: above every wall item, and where the floor stacked over
-## it leaves the most room. A charcoal board faces into the room, against
-## the mint wall, with a pictogram of the machine (a paper-white monitor on
-## its stand, its screen lit in the floor's colour) and the floor's name in
-## paper white, as the server reports it, cut short with an ellipsis where
-## it would run past the board. The name is drawn unshaded in Godot's own
-## font, so it keeps its colour in any light and needs nothing fetched: its
-## em is EM_M, about 7 frame px at zoom 1.
+## A machine room's name plate, set up on the top of its back wall, centred
+## along it, above every wall item. A charcoal board faces into the room,
+## against the mint wall, with a pictogram of the machine (a paper-white
+## monitor on its stand, its screen lit in the machine's colour) and the
+## room's name in paper white, as the server reports the machine's, cut
+## short with an ellipsis where it would run past the board. The name is
+## drawn unshaded in Godot's own font, so it keeps its colour in any light
+## and needs nothing fetched: its em is EM_M, about 10 frame px at zoom 1.
 ##
 ## Its origin is the middle of the board's foot, on the wall's top.
 
-const BOARD_SIZE_M := Vector3(2.6, 0.56, 0.05)
+const BOARD_SIZE_M := Vector3(4.0, 0.8, 0.05)
 const BOARD_COLOR := Color8(0x33, 0x35, 0x37) # charcoal
 const INK_COLOR := Color8(0xf1, 0xf4, 0xf4) # paper
 const FONT_SIZE := 64
-const EM_M := 0.36
-const MARGIN_M := 0.12
+const EM_M := 0.5
+const MARGIN_M := 0.16
 ## How far the pictogram and the name stand off the board's face.
 const RELIEF_M := 0.01
 const ELLIPSIS := "…"
 ## The monitor: its bezel, the screen lit in it, the neck under it and its foot, centred on the pictogram's column.
-const BEZEL_SIZE_M := Vector3(0.34, 0.22, 0.02)
-const SCREEN_SIZE_M := Vector3(0.28, 0.16, 0.01)
-const NECK_SIZE_M := Vector3(0.05, 0.07, 0.02)
-const FOOT_SIZE_M := Vector3(0.18, 0.025, 0.02)
-const PICTOGRAM_WIDTH_M := 0.34
+const BEZEL_SIZE_M := Vector3(0.48, 0.31, 0.02)
+const SCREEN_SIZE_M := Vector3(0.4, 0.22, 0.01)
+const NECK_SIZE_M := Vector3(0.07, 0.1, 0.02)
+const FOOT_SIZE_M := Vector3(0.25, 0.035, 0.02)
+const PICTOGRAM_WIDTH_M := 0.48
 ## The name as the board shows it, ellipsis included.
 var shown_name := ""
 
@@ -70,10 +69,10 @@ func _init() -> void:
 	add_child(_label)
 
 
-## Writes `floor_name` on the board and paints the pictogram `colour`.
-func show_floor(floor_name: String, colour: Color) -> void:
+## Writes `room_name` on the board and paints the pictogram `colour`.
+func show_name(room_name: String, colour: Color) -> void:
 	_colour_material.albedo_color = colour
-	shown_name = _fitted(floor_name)
+	shown_name = _fitted(room_name)
 	_label.text = shown_name
 	var text_start := -BOARD_SIZE_M.x / 2 + MARGIN_M + PICTOGRAM_WIDTH_M + MARGIN_M
 	_label.position.x = text_start + _width_m(shown_name) / 2
@@ -90,12 +89,12 @@ static func matte(color: Color) -> StandardMaterial3D:
 	return material
 
 
-## `floor_name`, or as much of it as fits the board after the pictogram, an ellipsis after it.
-func _fitted(floor_name: String) -> String:
+## `room_name`, or as much of it as fits the board after the pictogram, an ellipsis after it.
+func _fitted(room_name: String) -> String:
 	var room := BOARD_SIZE_M.x - 3 * MARGIN_M - PICTOGRAM_WIDTH_M
-	if _width_m(floor_name) <= room:
-		return floor_name
-	var kept := floor_name
+	if _width_m(room_name) <= room:
+		return room_name
+	var kept := room_name
 	while not kept.is_empty() and _width_m(kept + ELLIPSIS) > room:
 		kept = kept.left(-1)
 	return kept.strip_edges() + ELLIPSIS

@@ -120,10 +120,10 @@ The whole simulated world: the layout plus its inhabitants — characters and pe
 _Avoid_: map, scene, room, level
 
 **Building**:
-The office as a stack of floors, one per machine, all on screen at once. The first floor is the machine the server runs on.
+The office as a stack of floors, one per machine, all on screen at once, as the pixel client draws it. The first floor is the machine the server runs on. The 3D office lays the same machines out on one floor instead: the hub at its centre and each machine's machine rooms round it.
 
 **Floor**:
-One floor of the building: the whole office of one machine, with its own seats, lounge and CTO queue. Every agent of that machine works there and never on another floor. Several connections to the same SSH host share one floor.
+One floor of the building: the whole office of one machine, with its own seats, lounge and CTO queue. Every agent of that machine works there and never on another floor. Several connections to the same SSH host share one floor. The 3D office has no floors: there a machine is its machine rooms.
 _Avoid_: level, storey
 
 **Layout**:
@@ -177,9 +177,12 @@ The room holding the CTO's desk. No agent works there. Agents that need the huma
 The room holding the coffee machine, the one the quota jars stand on. In the 3D office every agent that is done or waiting for input waits there, never at a desk, and only agents at work hold one.
 _Avoid_: kitchen, lounge (the lounge is the rest seats, wherever they stand)
 
-**Extra room**:
-A room of desks the 3D office opens beside its others once the roster outgrows the desks of the open rooms, and closes again once no one is in it and the roster fits without it.
-_Avoid_: annex, overflow room
+**Hub**:
+The 3D office's centre: the CTO office and the break room every machine shares, always open, the rooms of the machines round it.
+
+**Machine room**:
+A room of the 3D office that belongs to one machine: five desks and a small kitchen corner, a plaque on its back wall naming the machine in the machine's colour. Only that machine's agents ever sit or stand in it. A machine opens another once its agents outnumber the desks of its rooms, and closes it again once no one is in it and its agents fit without it.
+_Avoid_: extra room, annex, overflow room, floor (the pixel client's)
 
 **Pet**:
 An animated creature that lives in the office and belongs to no agent. Purely decorative; wanders like a character.

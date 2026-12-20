@@ -3,15 +3,15 @@ extends RefCounted
 
 ## The 3D scene's check's view of the live office, read when the check asks:
 ## a page function that writes, synchronously, how many agents the roster
-## holds, the floors (machine, name, plaque, colour, how high each stands
-## and its agents), every agent's character (floor, room, zone, seat,
-## standing spot, tile, posture, body, clip, the tiles it walked, where its
-## feet and the top of its head land in the frame), the first floor's CTO,
-## the characters on their way out, the first floor's open rooms, where the
-## building lands in the frame, the triangles drawn, the first floor's
-## workstation PCs' states, and every overlay drawn (work icons, the label, the jars), geometry
-## in frame px, with the work icons' colours. Read on request, it costs the
-## office nothing while no one asks.
+## holds, the machines (name, colour, rooms), every open room (module,
+## machine, cell, tiles, plaque, door, walkable tiles, zones, desks), every
+## agent's character (machine, room, zone, seat, standing spot, tile,
+## posture, body, clip, the tiles it walked, where its feet and the top of
+## its head land in the frame), the CTO, the characters on their way out,
+## where the office lands in the frame, the triangles drawn, the
+## workstation PCs' states, and every overlay drawn (work icons, the label,
+## the jars), geometry in frame px, with the work icons' colours. Read on
+## request, it costs the office nothing while no one asks.
 
 const REQUEST_HOOK := "__terrariumOffice3dLive"
 const STATE_HOOK := "__terrariumOffice3dLiveState"
@@ -37,17 +37,17 @@ func _init(building: OfficeBuilding3D, overlays: OfficeOverlays3D, camera: Offic
 
 
 func _publish(_args: Array) -> void:
-	var ground := _building.ground()
 	var state := {
 		"frames": Engine.get_frames_drawn(),
 		"zoom": _camera.zoom,
+		"origin": [_camera.origin_px.x, _camera.origin_px.y],
 		"snapshots": _building.roster.snapshots,
 		"roster": _building.roster.agents.size(),
-		"floors": _floors(),
+		"machines": _machines(),
+		"rooms": _open_rooms(),
 		"characters": _characters(),
-		"cto": _cto(ground.live.cto),
-		"leaving": _leaving(),
-		"rooms": _open_rooms(ground.rooms),
+		"cto": _cto(_building.live.cto),
+		"leaving": _building.live.leaving.size(),
 		"frameBounds": SceneStats3D.frame_bounds(_camera, _building.corners()),
 		"triangles": SceneStats3D.triangles(_building),
 		"screens": _screens(),
@@ -60,37 +60,38 @@ func _publish(_args: Array) -> void:
 	JavaScriptBridge.eval("window.%s = %s" % [STATE_HOOK, JSON.stringify(state, "", false, true)])
 
 
-func _floors() -> Array:
-	var floors := []
-	for storey in _building.floors:
-		floors.append({
-			"id": storey.id,
-			"name": storey.floor_name,
-			"plaque": storey.plaque_text(),
-			"colour": _channels(storey.colour()),
-			"elevation": storey.position.y,
-			"agents": storey.live.placements.keys(),
+func _machines() -> Array:
+	var rooms := _building.rooms
+	var machines := []
+	for machine_id in rooms.open_machines():
+		machines.append({
+			"id": machine_id,
+			"name": rooms.name_of(machine_id),
+			"colour": _channels(rooms.colour_of(machine_id)),
+			"rooms": rooms.rooms_of(machine_id).map(func(room: OfficeRoom3D) -> int: return room.id),
 		})
-	return floors
+	return machines
 
 
-func _leaving() -> int:
-	var count := 0
-	for storey in _building.floors:
-		count += storey.live.leaving.size()
-	return count
-
-
-func _open_rooms(open: OfficeRooms3D) -> Array:
+func _open_rooms() -> Array:
 	var rooms := []
-	for index in open.rooms.size():
-		var walkways := open.walkways[index]
+	for room in _building.rooms.rooms:
+		var walkways := _building.rooms.walkways_of(room.id)
 		var region := walkways.region
 		rooms.append({
+			"id": room.id,
+			"model": room.model,
+			"machine": room.machine_id,
+			"ordinal": room.ordinal,
+			"cell": [room.cell.x, room.cell.y],
 			"origin": [region.position.x, region.position.y],
 			"size": [region.size.x, region.size.y],
+			"plaque": room.plaque_text(),
+			"colour": _channels(room.mark_colour()),
 			"door": {"wall": [walkways.wall.x, walkways.wall.y], "entry": [walkways.entry.x, walkways.entry.y]},
-			"walkable": open.rooms[index].walkways.walkable,
+			"walkable": room.walkways.walkable,
+			"zones": room.walkways.get("zones", []),
+			"desks": _building.seating.desks_in(room.id),
 		})
 	return rooms
 
@@ -111,14 +112,13 @@ func _cto(cto: Character3D) -> Variant:
 
 func _characters() -> Array:
 	var characters := []
-	for storey in _building.floors:
-		for id in storey.live.placements:
-			characters.append(_character(storey, id))
+	for id in _building.live.placements:
+		characters.append(_character(id))
 	return characters
 
 
-func _character(storey: OfficeFloor3D, id: int) -> Dictionary:
-	var placement := storey.live.placements[id]
+func _character(id: int) -> Dictionary:
+	var placement := _building.live.placements[id]
 	var character := placement.character
 	var agent: AgentRoster.Agent = _building.roster.agents.get(id)
 	var place := placement.place
@@ -128,9 +128,10 @@ func _character(storey: OfficeFloor3D, id: int) -> Dictionary:
 		trail.append([tile.x, tile.y])
 	return {
 		"id": id,
-		"floor": storey.id,
+		"machine": agent.machine_id if agent != null else null,
 		"room": place.room,
-		"zone": ZONE_NAMES[storey.rooms.walkways[place.room].zone_of(place.tile())],
+		"roomMachine": _building.seating.machine_of(place),
+		"zone": ZONE_NAMES[_building.seating.zone_of(place)],
 		"seat": seat.id if seat != null else null,
 		"pose": seat.pose if seat != null else null,
 		"keyboard": seat.keyboard if seat != null else "",
@@ -171,10 +172,10 @@ static func _channels(color: Color) -> Array:
 	return [color.r8, color.g8, color.b8]
 
 
-## The first floor's workstation PCs: on every floor they share the layout's uids.
+## Every open room's stateful items (the PCs) by uid, in the state they show.
 func _screens() -> Dictionary:
 	var screens := {}
-	for room in _building.ground().rooms.rooms:
+	for room in _building.rooms.rooms:
 		for index in room.placements.size():
 			var placement: Dictionary = room.placements[index]
 			if placement.state.is_empty():

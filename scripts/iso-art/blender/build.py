@@ -1,7 +1,7 @@
 """Builds the 3D office's models in direction B and exports them as glTF for
 the Godot client.
 
-    blender -b --factory-startup -P scripts/iso-art/blender/build.py -- [--stages furniture,character,room,extra_room,scale,catalogue] [--layout PATH]
+    blender -b --factory-startup -P scripts/iso-art/blender/build.py -- [--stages furniture,character,cto_office,break_room,machine_room,scale,catalogue]
 
 `furniture` builds every item of the office manifest by its archetype and
 the laptop a workstation with no PC calls for, bakes their occlusion one by
@@ -11,27 +11,25 @@ one, saves sources/furniture.blend and exports godot/models/furniture.glb.
 (`type`) and reading with its hands on it (`read`), and its rest, hands on
 its thighs (`sit`) or one raised (`sit_raise_hand`), names the agents'
 outfits and the CTO's, saves sources/character.blend and exports
-godot/models/character.glb. `room`
-generates the shell from the manifest and a layout (the bundled default
-layout unless --layout names another), refuses a shell whose parts overlap,
-lays out where characters walk and sets the entrance door on the wall,
-seats a sitter on every seat and proves its soles on its floor, its thighs
-on its seat's cushion and a workstation's hands on its keys, on every frame
-of every seated clip the seat plays, bakes the shell with every item and
-laptop standing in it, and exports godot/models/room.glb with the markers
-that place the furniture, the seats, their laptops, the door and the
-walkways: the layout is its source, so it has no .blend. `extra_room` does
-the same for the workroom of desk pods the scene opens beside the office
-once its roster outgrows its desks, into extra_room.glb. `scale` and
-`catalogue` do the same, with no one living in them, for the scale check's
-and the catalogue's layouts into scale.glb and catalogue.glb. Prints each
-stage's timings, counts, sizes and proofs as one JSON line.
+godot/models/character.glb. `cto_office`, `break_room` and `machine_room`
+each generate one module of the modular office (`office3d/modules.py`)
+from the manifest: they build its shell, refuse a shell whose parts
+overlap, lay out where characters walk and set the entrance door on the
+wall, seat a sitter on every seat and prove its soles on its floor, its
+thighs on its seat's cushion and a workstation's hands on its keys, on
+every frame of every seated clip the seat plays, bake the shell with every
+item and laptop standing in it, and export godot/models/<stage>.glb with
+the markers that place the furniture, the seats, their laptops, the door
+and the walkways: the module's layout is its source, so it has no .blend.
+`scale` and `catalogue` do the same, with no one living in them, for the
+scale check's and the catalogue's layouts into scale.glb and
+catalogue.glb. Prints each stage's timings, counts, sizes and proofs as one
+JSON line.
 """
 
 import argparse
 import json
 import logging
-import re
 import sys
 import time
 from collections.abc import Callable
@@ -47,16 +45,16 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from office3d.clips import READ, SIT, SIT_RAISE_HAND, TYPE  # noqa: E402
 from office3d.contact_proof import SeatContact, prove_contacts  # noqa: E402
 from office3d.ergonomics import keyboard_target  # noqa: E402
-from office3d.extra_room import extra_room_layout  # noqa: E402
 from office3d.figure import CTO_OUTFIT, FAR, FIGURE_RIG, OFFICE_HEAD_RATIO, OFFICE_OUTFITS, build_body, build_figure, proportions  # noqa: E402
 from office3d.figure_motion import WALK_CYCLE_SECONDS, bake_raised_hand, bake_walk_and_idle, walk_stride_m  # noqa: E402
 from office3d.furniture import SURFACE_PLACEMENT, WALL_PLACEMENT, LibraryItem, bake_library, build_library  # noqa: E402
 from office3d.gltf import export_glb  # noqa: E402
-from office3d.layout import OfficeLayout, load_layout  # noqa: E402
+from office3d.layout import OfficeLayout  # noqa: E402
 from office3d.manifest import OfficeManifest, load_manifest  # noqa: E402
 from office3d.markers import add_plan_markers, add_seat_markers, placement_matrix  # noqa: E402
 from office3d.materials import Palette  # noqa: E402
 from office3d.meshes import MeshBuilder  # noqa: E402
+from office3d.modules import break_room_layout, cto_office_layout, machine_room_layout  # noqa: E402
 from office3d.occlusion import OcclusionBake, bake_occlusion  # noqa: E402
 from office3d.overlaps import overlapping_parts  # noqa: E402
 from office3d.placements import OfficePlan, plan_office  # noqa: E402
@@ -72,25 +70,16 @@ logger = logging.getLogger("terrarium.blender")
 REPO_ROOT = SCRIPT_DIR.parents[2]
 ASSETS_DIR = REPO_ROOT / "webview-ui/public/assets"
 MANIFEST_PATH = ASSETS_DIR / "office-manifest.json"
-DEFAULT_LAYOUT_PATTERN = re.compile(r"^default-layout-(\d+)\.json$")
 SOURCES_DIR = SCRIPT_DIR / "sources"
 CHARACTER_SOURCE = SOURCES_DIR / "character.blend"
 MODELS_DIR = REPO_ROOT / "godot/models"
-STAGES = ("furniture", "character", "room", "extra_room", "scale", "catalogue")
+STAGES = ("furniture", "character", "cto_office", "break_room", "machine_room", "scale", "catalogue")
 
 FURNITURE_BAKE = OcclusionBake(distance_units=0.35, strength=0.65)
 """Direction B's contact occlusion: soft, short, no sun's shadow, so nothing goes crisp or black."""
 ROOM_BAKE = FURNITURE_BAKE
 CHARACTER_BAKE = OcclusionBake(distance_units=0.15, strength=0.4)
 GROUND_SIZE_UNITS = 6.0
-
-
-def default_layout_path() -> Path:
-    """The bundled default layout the server serves: the highest N."""
-    numbered = [(int(match.group(1)), path) for path in ASSETS_DIR.iterdir() if (match := DEFAULT_LAYOUT_PATTERN.match(path.name))]
-    if not numbered:
-        raise FileNotFoundError(f"no default-layout-<N>.json in {ASSETS_DIR}")
-    return max(numbered)[1]
 
 
 def reset_scene() -> None:
@@ -102,7 +91,7 @@ def triangle_count(obj: bpy.types.Object) -> int:
     return len(obj.data.loop_triangles)
 
 
-def stage_furniture(manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
+def stage_furniture(manifest: OfficeManifest) -> dict[str, object]:
     reset_scene()
     palette = Palette()
     library = build_library(manifest, palette)
@@ -118,7 +107,7 @@ def stage_furniture(manifest: OfficeManifest, _layout: Path) -> dict[str, object
     return _save_and_export("furniture", metrics)
 
 
-def stage_character(_manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
+def stage_character(_manifest: OfficeManifest) -> dict[str, object]:
     reset_scene()
     palette = Palette()
     body = proportions(OFFICE_HEAD_RATIO)
@@ -190,21 +179,23 @@ def _require_hands_on_thighs(loops: dict[str, RestLoop]) -> None:
                 raise RuntimeError(f"{clip}: the {side} hand misses its thigh by {worst} mm")
 
 
-def stage_room(manifest: OfficeManifest, layout_path: Path) -> dict[str, object]:
-    layout = load_layout(layout_path, manifest.void_tile, manifest.wall_tile)
-    source = str(layout_path.relative_to(REPO_ROOT)) if layout_path.is_relative_to(REPO_ROOT) else str(layout_path)
-    return {"layout": source, **_furnished_room(manifest, layout, "room", lived_in=True)}
+def stage_cto_office(manifest: OfficeManifest) -> dict[str, object]:
+    return _furnished_room(manifest, cto_office_layout(manifest), "cto_office", lived_in=True)
 
 
-def stage_extra_room(manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
-    return _furnished_room(manifest, extra_room_layout(manifest), "extra_room", lived_in=True)
+def stage_break_room(manifest: OfficeManifest) -> dict[str, object]:
+    return _furnished_room(manifest, break_room_layout(manifest), "break_room", lived_in=True)
 
 
-def stage_scale(manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
+def stage_machine_room(manifest: OfficeManifest) -> dict[str, object]:
+    return _furnished_room(manifest, machine_room_layout(manifest), "machine_room", lived_in=True)
+
+
+def stage_scale(manifest: OfficeManifest) -> dict[str, object]:
     return _furnished_room(manifest, scale_check_layout(manifest), "scale", lived_in=False)
 
 
-def stage_catalogue(manifest: OfficeManifest, _layout: Path) -> dict[str, object]:
+def stage_catalogue(manifest: OfficeManifest) -> dict[str, object]:
     layout = catalogue_layout(manifest)
     items = {manifest.variant_of_type(placed.type)[0].id for placed in layout.furniture}
     if items != set(manifest.furniture):
@@ -329,7 +320,7 @@ def _contact_summary(contacts: list[SeatContact]) -> dict[str, object]:
         "seat_clips": len(contacts),
         "by_pose_and_clip": {f"{pose}/{clip}": sum(1 for contact in contacts if (contact.pose, contact.clip) == (pose, clip)) for pose, clip in sorted({(contact.pose, contact.clip) for contact in contacts})},
         "frames_each": sorted({contact.frames for contact in contacts}),
-        "hand_gap_mm": [min(contact.hand_gap_mm[0] for contact in on_keys), max(contact.hand_gap_mm[1] for contact in on_keys)],
+        "hand_gap_mm": [min(contact.hand_gap_mm[0] for contact in on_keys), max(contact.hand_gap_mm[1] for contact in on_keys)] if on_keys else None,
         "sole_gap_mm": [min(contact.sole_gap_mm[0] for contact in contacts), max(contact.sole_gap_mm[1] for contact in contacts)],
         "seat_gap_mm": [min(contact.seat_gap_mm[0] for contact in contacts), max(contact.seat_gap_mm[1] for contact in contacts)],
         "all_on_keyboard": all(contact.on_keyboard for contact in on_keys),
@@ -356,11 +347,12 @@ def _save_and_export(name: str, metrics: dict[str, object]) -> dict[str, object]
     return {**metrics, "export_s": round(time.perf_counter() - started, 2), "bytes": path.stat().st_size}
 
 
-STAGE_RUNNERS: dict[str, Callable[[OfficeManifest, Path], dict[str, object]]] = {
+STAGE_RUNNERS: dict[str, Callable[[OfficeManifest], dict[str, object]]] = {
     "furniture": stage_furniture,
     "character": stage_character,
-    "room": stage_room,
-    "extra_room": stage_extra_room,
+    "cto_office": stage_cto_office,
+    "break_room": stage_break_room,
+    "machine_room": stage_machine_room,
     "scale": stage_scale,
     "catalogue": stage_catalogue,
 }
@@ -369,7 +361,6 @@ STAGE_RUNNERS: dict[str, Callable[[OfficeManifest, Path], dict[str, object]]] = 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="build.py")
     parser.add_argument("--stages", default=",".join(STAGES))
-    parser.add_argument("--layout", type=Path, default=None, help="layout.json the room is generated from (default: the bundled default layout)")
     args = parser.parse_args(argv)
     unknown = set(args.stages.split(",")) - set(STAGES)
     if unknown:
@@ -384,12 +375,11 @@ def main() -> None:
     logger.setLevel(logging.INFO)
     args = parse_args(sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else [])
     manifest = load_manifest(MANIFEST_PATH)
-    layout_path = (args.layout or default_layout_path()).resolve()
     requested = args.stages.split(",")
     metrics: dict[str, object] = {"blender": bpy.app.version_string}
     for stage in (name for name in STAGES if name in requested):
         started = time.perf_counter()
-        metrics[stage] = {**STAGE_RUNNERS[stage](manifest, layout_path), "stage_s": round(time.perf_counter() - started, 2)}
+        metrics[stage] = {**STAGE_RUNNERS[stage](manifest), "stage_s": round(time.perf_counter() - started, 2)}
         logger.info("stage %s done in %.1f s", stage, metrics[stage]["stage_s"])
     print(json.dumps(metrics))
 

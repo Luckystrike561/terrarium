@@ -1,15 +1,20 @@
 /**
  * What `npm run godot:office3d` holds the 3D scenes to, worked out from the
- * same sources the 2D clients read: the office's furniture against the
- * bundled default layout and the office manifest, its seats against the
- * current client's own `layoutToSeats` and CTO's office, its framing against
- * the frame, the scale check's measurements against the office's ergonomic
- * scale, and the catalogue against every item of the manifest.
+ * same sources the 2D clients read: every module's furniture against the
+ * office manifest, its seats and rooms against the current client's own
+ * `layoutToSeats` and `computeOfficeTiles` run on the module's layout rebuilt
+ * from the placements it published, the office's framing against the frame,
+ * the scale check's measurements against the office's ergonomic scale, and
+ * the catalogue against every item of the manifest.
  */
 import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
-import { layoutToSeats } from '../../webview-ui/src/office/layout/layoutSerializer.js';
-import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
-import { Direction } from '../../webview-ui/src/office/types.js';
+import { computeOfficeTiles, findCtoSeatId } from '../../webview-ui/src/office/engine/ctoOffice.js';
+import {
+  layoutToSeats,
+  layoutToTileMap,
+} from '../../webview-ui/src/office/layout/layoutSerializer.js';
+import type { OfficeLayout, Seat } from '../../webview-ui/src/office/types.js';
+import { Direction, TileType } from '../../webview-ui/src/office/types.js';
 import { SeatRules } from './liveExpectations.js';
 import type { DepthBypasses } from './office3dOcclusion.js';
 
@@ -55,8 +60,17 @@ export interface FrameBounds {
   bottom: number;
 }
 
-/** `office3d.gd`'s SCENE_HOOK. */
-export interface OfficeScene3D {
+export type RoomModel3D = 'cto_office' | 'break_room' | 'machine_room';
+
+/** One open room as `office3d.gd`'s SCENE_HOOK publishes it: placements and zones in the module's own tiles, the rest in the office's. */
+export interface SceneRoom3D {
+  id: number;
+  model: RoomModel3D;
+  /** The machine it belongs to, "" for the hub's rooms. */
+  machine: string;
+  /** The office tile of the module's tile (0, 0). */
+  origin: [number, number];
+  size: [number, number];
   placements: PlacedModel3D[];
   seats: Seat3D[];
   /** The wall tile the entrance door stands on and the floor tile before it. */
@@ -65,8 +79,14 @@ export interface OfficeScene3D {
   standing: Array<[number, number]>;
   /** One string per row, a character per tile: `C` the CTO's office, `B` the break room, `-` neither. */
   zones: string[];
-  /** The CTO's own seat. */
+  /** The CTO's own seat, "" in any room but the CTO's office. */
   ctoSeat: string;
+}
+
+/** `office3d.gd`'s SCENE_HOOK. */
+export interface OfficeScene3D {
+  /** The rooms open at the first frame, the hub's first. */
+  rooms: SceneRoom3D[];
   libraryItems: string[];
   /** Item id to the height of its seat surface, in metres, as the library's models carry it. */
   librarySeatHeights: Record<string, number>;
@@ -140,79 +160,118 @@ const ORIENTATION_FACINGS: Record<string, string> = {
   left: 'left',
 };
 
-/** Every item of the layout at its cell, as the manifest's variant of its frame
- * and turned to its orientation, and nothing else. */
-export function placementFailures(
-  placements: readonly PlacedModel3D[],
-  layout: OfficeLayout,
-  manifest: OfficeManifest,
-): string[] {
-  const failures: string[] = [];
-  if (placements.length !== layout.furniture.length) {
-    failures.push(
-      `the office places ${placements.length} items, the layout ${layout.furniture.length}`,
-    );
+/** The module of `room` as the current client would hold it: its two back
+ * walls and floor, as Blender's `grid_layout` lays a module out, and the
+ * furniture the room published. */
+export function moduleLayout(room: SceneRoom3D): OfficeLayout {
+  const [cols, rows] = room.size;
+  const tiles: OfficeLayout['tiles'] = [];
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++)
+      tiles.push(row === 0 || col === 0 ? TileType.WALL : TileType.FLOOR_5);
   }
-  const byUid = new Map(placements.map((placement) => [placement.uid, placement]));
-  for (const placed of layout.furniture) {
-    const actual = byUid.get(placed.uid);
-    const found = variantOf(manifest, placed.type);
-    if (!actual || !found) {
-      failures.push(`${placed.uid} (${placed.type}) is not in the office`);
+  return {
+    version: 1,
+    cols,
+    rows,
+    tiles,
+    furniture: room.placements.map((placement) => ({
+      uid: placement.uid,
+      type: placement.frame,
+      col: placement.col,
+      row: placement.row,
+    })),
+  };
+}
+
+/** Every item of a room as the manifest's variant of its frame, turned to its
+ * orientation, named after the room, standing inside the module and, on the
+ * floor, on no tile another floor item stands on. */
+export function placementFailures(room: SceneRoom3D, manifest: OfficeManifest): string[] {
+  const failures: string[] = [];
+  const prefix = `room-${room.id}/`;
+  const uids = new Set<string>();
+  const floorTiles = new Map<string, string>();
+  for (const placed of room.placements) {
+    if (!placed.uid.startsWith(prefix)) failures.push(`${placed.uid} is not named after ${prefix}`);
+    if (uids.has(placed.uid)) failures.push(`${placed.uid} is placed twice`);
+    uids.add(placed.uid);
+    const found = variantOf(manifest, placed.frame);
+    if (!found) {
+      failures.push(`${placed.uid} (${placed.frame}) is not in the manifest`);
       continue;
     }
     const expected = {
-      frame: placed.type,
       item: found.item,
       orientation: found.orientation ?? '',
       state: found.state ?? '',
-      col: placed.col,
-      row: placed.row,
     };
     for (const [key, value] of Object.entries(expected)) {
-      const got = actual[key as keyof typeof expected];
-      if (got !== value) failures.push(`${placed.uid}: ${key} ${got}, the layout says ${value}`);
+      const got = placed[key as keyof typeof expected];
+      if (got !== value) failures.push(`${placed.uid}: ${key} ${got}, the manifest says ${value}`);
     }
     const yawDeg = facingYawDeg(ORIENTATION_FACINGS[expected.orientation]);
-    if (yawGapDeg(actual.yawDeg, yawDeg) > YAW_TOLERANCE_DEG) {
+    if (yawGapDeg(placed.yawDeg, yawDeg) > YAW_TOLERANCE_DEG) {
       failures.push(
-        `${placed.uid}: turned ${actual.yawDeg.toFixed(1)}°, ${expected.orientation || 'front'} is ${yawDeg}°`,
+        `${placed.uid}: turned ${placed.yawDeg.toFixed(1)}°, ${expected.orientation || 'front'} is ${yawDeg}°`,
       );
+    }
+    if (
+      placed.col < 0 ||
+      placed.row < 0 ||
+      placed.col + found.width > room.size[0] ||
+      placed.row + found.depth > room.size[1]
+    ) {
+      failures.push(
+        `${placed.uid} at ${placed.col},${placed.row} leaves the ${room.size.join(' × ')} module`,
+      );
+    }
+    if (found.kind !== 'floor') continue;
+    for (let row = 0; row < found.depth; row++) {
+      for (let col = 0; col < found.width; col++) {
+        const tile = `${placed.col + col},${placed.row + row}`;
+        const other = floorTiles.get(tile);
+        if (other) failures.push(`${placed.uid} and ${other} both stand on ${tile}`);
+        floorTiles.set(tile, placed.uid);
+      }
     }
   }
   return failures;
 }
 
-/** The current client's seats exactly, each on an item the library gives a
- * seat height, turned to its facing, its sitter's root on the floor or a
- * rug, reserved exactly when the current client keeps it for the CTO, and
- * approached from a tile the door reaches unless reserved. */
-export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string[] {
+/** The current client's seats of the module exactly (in the office's tiles,
+ * named after the room), each turned to its facing, its sitter's root on the
+ * floor or a rug, reserved exactly when the current client keeps it for the
+ * CTO, and approached from a tile the door reaches unless reserved. */
+export function seatFailures(
+  room: SceneRoom3D,
+  layout: OfficeLayout,
+  scene: OfficeScene3D,
+): string[] {
   const failures: string[] = [];
+  const [originCol, originRow] = room.origin;
   const key = (id: string, col: number, row: number, facing: string) =>
     `${id}@${col},${row}:${facing}`;
   const expected = new Set(
     [...layoutToSeats(layout.furniture).values()].map((seat) =>
-      key(seat.uid, seat.seatCol, seat.seatRow, FACING_NAMES[seat.facingDir]),
+      key(
+        seat.uid,
+        seat.seatCol + originCol,
+        seat.seatRow + originRow,
+        FACING_NAMES[seat.facingDir],
+      ),
     ),
   );
-  const actual = new Set(scene.seats.map((seat) => key(seat.id, seat.col, seat.row, seat.facing)));
+  const actual = new Set(room.seats.map((seat) => key(seat.id, seat.col, seat.row, seat.facing)));
   const missing = [...expected].filter((seat) => !actual.has(seat));
   const extra = [...actual].filter((seat) => !expected.has(seat));
-  if (missing.length > 0) failures.push(`seats the office lacks: ${missing.join(' ')}`);
+  if (missing.length > 0) failures.push(`seats the room lacks: ${missing.join(' ')}`);
   if (extra.length > 0) failures.push(`seats the current client lacks: ${extra.join(' ')}`);
-  const [min, max] = SCALE_RANGES.seatM;
-  for (const [item, seatHeight] of Object.entries(scene.librarySeatHeights)) {
-    if (seatHeight < min || seatHeight > max) {
-      failures.push(`${item}'s seat at ${seatHeight} m, outside ${min} to ${max} m`);
-    }
-  }
   const agentSeats = new Set(new SeatRules(layout).agentSeats().map((seat) => seat.uid));
-  const itemOf = new Map(scene.placements.map((placement) => [placement.uid, placement.item]));
-  for (const seat of scene.seats) {
+  const itemOf = new Map(room.placements.map((placement) => [placement.uid, placement.item]));
+  for (const seat of room.seats) {
     const item = itemOf.get(seat.id.split(':')[0]) ?? '';
-    const seatHeight = scene.librarySeatHeights[item];
-    if (seatHeight === undefined) {
+    if (scene.librarySeatHeights[item] === undefined) {
       failures.push(`seat ${seat.id}: ${item || 'no item'} has no seat height in the library`);
     }
     if (yawGapDeg(seat.yawDeg, facingYawDeg(seat.facing)) > YAW_TOLERANCE_DEG) {
@@ -228,6 +287,246 @@ export function seatFailures(scene: OfficeScene3D, layout: OfficeLayout): string
     }
     if (!seat.reserved && seat.approach === null)
       failures.push(`seat ${seat.id}: the door reaches no tile beside it`);
+  }
+  return failures;
+}
+
+/** Every seat height the library gives inside the ergonomic range. */
+export function seatHeightFailures(scene: OfficeScene3D): string[] {
+  const [min, max] = SCALE_RANGES.seatM;
+  return Object.entries(scene.librarySeatHeights)
+    .filter(([, seatHeight]) => seatHeight < min || seatHeight > max)
+    .map(([item, seatHeight]) => `${item}'s seat at ${seatHeight} m, outside ${min} to ${max} m`);
+}
+
+const MACHINE_ROOM_DESKS = 5;
+const MACHINE_ROOM_ITEMS = ['FRIDGE', 'KITCHEN_COUNTER', 'SMALL_TABLE'];
+const CTO_CHAIR_ITEM = 'EXEC_CHAIR';
+const COFFEE_MACHINE_ITEM = 'COFFEE_MACHINE';
+const PC_ITEM = 'PC';
+const WORKSTATION = 'desk';
+/** The zone character each module's floor is. */
+const MODULE_ZONES: Record<RoomModel3D, string> = {
+  cto_office: 'C',
+  break_room: 'B',
+  machine_room: '-',
+};
+
+/** What each kind of module must be: a machine room five workstations with a
+ * PC each and a kitchen corner, the CTO's office nothing an agent at work may
+ * take, the break room a coffee machine, and who holds the CTO's seat. */
+export function moduleFailures(room: SceneRoom3D, layout: OfficeLayout): string[] {
+  const failures: string[] = [];
+  const items = room.placements.map((placement) => placement.item);
+  const itemOf = new Map(room.placements.map((placement) => [placement.uid, placement.item]));
+  const types = new Map(layout.furniture.map((f) => [f.uid, f.type]));
+  const ctoSeat = findCtoSeatId(layoutToSeats(layout.furniture), types) ?? '';
+  if (room.ctoSeat !== ctoSeat)
+    failures.push(`the CTO's seat is "${room.ctoSeat}", the current client's "${ctoSeat}"`);
+  const [hasChair, hasMachine] = [CTO_CHAIR_ITEM, COFFEE_MACHINE_ITEM].map((item) =>
+    items.some((placed) => placed === item),
+  );
+  if (hasChair !== (room.model === 'cto_office'))
+    failures.push(`a ${room.model} ${hasChair ? 'has' : 'lacks'} the CTO's chair`);
+  if (hasMachine !== (room.model === 'break_room'))
+    failures.push(`a ${room.model} ${hasMachine ? 'has' : 'lacks'} a coffee machine`);
+  if ((room.machine === '') !== (room.model !== 'machine_room'))
+    failures.push(`a ${room.model} belongs to machine "${room.machine}"`);
+  if (room.model === 'cto_office') {
+    const open = room.seats.filter((seat) => !seat.reserved);
+    if (room.seats.length === 0 || open.length > 0)
+      failures.push(`the CTO's office has ${open.length} seats an agent at work may take`);
+  }
+  if (room.model === 'machine_room') {
+    const workstations = room.seats.filter(
+      (seat) =>
+        seat.pose === WORKSTATION &&
+        !seat.reserved &&
+        seat.approach !== null &&
+        itemOf.get(seat.keyboard) === PC_ITEM,
+    );
+    if (workstations.length !== MACHINE_ROOM_DESKS)
+      failures.push(`${workstations.length} workstations with a PC, not ${MACHINE_ROOM_DESKS}`);
+    for (const item of MACHINE_ROOM_ITEMS)
+      if (!items.includes(item)) failures.push(`the kitchen corner has no ${item}`);
+  }
+  failures.push(...doorFailures(room));
+  return failures;
+}
+
+/** The door a wall tile of the module's back walls, its entry the floor tile before it. */
+function doorFailures(room: SceneRoom3D): string[] {
+  const [wallCol, wallRow] = [
+    room.door.wall[0] - room.origin[0],
+    room.door.wall[1] - room.origin[1],
+  ];
+  const [entryCol, entryRow] = [
+    room.door.entry[0] - room.origin[0],
+    room.door.entry[1] - room.origin[1],
+  ];
+  const failures: string[] = [];
+  if (wallCol !== 0 && wallRow !== 0)
+    failures.push(`the door stands at module tile ${wallCol},${wallRow}, not on a back wall`);
+  if (Math.abs(entryCol - wallCol) + Math.abs(entryRow - wallRow) !== 1)
+    failures.push(
+      `the door's entry ${entryCol},${entryRow} is not beside its wall ${wallCol},${wallRow}`,
+    );
+  if (entryCol < 1 || entryRow < 1 || entryCol >= room.size[0] || entryRow >= room.size[1])
+    failures.push(`the door's entry ${entryCol},${entryRow} is not floor of the module`);
+  return failures;
+}
+
+/** The module's zones against the current client's rooms: the room round the
+ * first EXEC_CHAIR is the CTO's office, the room round the first
+ * COFFEE_MACHINE the break room, each reached from there without stepping
+ * through a doorway, and a module holds one room and its kind's zone only. */
+export function zoneFailures(room: SceneRoom3D, layout: OfficeLayout): string[] {
+  const failures: string[] = [];
+  const tileMap = layoutToTileMap(layout);
+  const floor = new Set<string>();
+  for (let row = 0; row < layout.rows; row++)
+    for (let col = 0; col < layout.cols; col++)
+      if (tileMap[row][col] !== TileType.WALL) floor.add(`${col},${row}`);
+  const seats = layoutToSeats(layout.furniture);
+  const types = new Map(layout.furniture.map((f) => [f.uid, f.type]));
+  const ctoSeatId = findCtoSeatId(seats, types);
+  const ctoSeat = ctoSeatId ? seats.get(ctoSeatId) : undefined;
+  const machine = layout.furniture.find((f) => f.type.startsWith(COFFEE_MACHINE_ITEM));
+  const reached = {
+    C: ctoSeat ? computeOfficeTiles(tileMap, ctoSeat) : new Set<string>(),
+    B: machine
+      ? computeOfficeTiles(tileMap, { seatCol: machine.col, seatRow: machine.row } as Seat)
+      : new Set<string>(),
+  };
+  const kind = MODULE_ZONES[room.model];
+  for (const zone of ['C', 'B'] as const) {
+    const expected = kind === zone ? floor : new Set<string>();
+    const same =
+      reached[zone].size === expected.size &&
+      [...expected].every((tile) => reached[zone].has(tile));
+    if (!same)
+      failures.push(
+        `the current client's rule makes ${reached[zone].size} tiles zone ${zone}, a ${room.model} has ${expected.size}`,
+      );
+  }
+  if (room.zones.length !== layout.rows)
+    failures.push(`${room.zones.length} zone rows for ${layout.rows} tile rows`);
+  room.zones.forEach((cells, row) => {
+    if (cells.length !== layout.cols)
+      failures.push(`zone row ${row} is ${cells.length} tiles wide`);
+    for (let col = 0; col < cells.length; col++) {
+      const expected = floor.has(`${col},${row}`) ? kind : '-';
+      if (cells[col] !== expected)
+        failures.push(`tile ${col},${row} is in zone ${cells[col]}, not ${expected}`);
+    }
+  });
+  return failures;
+}
+
+/** The first frame opens the CTO's office and the break room, both unowned,
+ * and the server's own machine's room, every module the same size, on the
+ * grid's cells (a module and its two tiles of gap apart). */
+export function openingFailures(scene: OfficeScene3D): string[] {
+  const failures: string[] = [];
+  const expected: Array<[RoomModel3D, string, [number, number]]> = [
+    ['cto_office', '', [0, 0]],
+    ['break_room', '', [CELL_PITCH[0], 0]],
+    ['machine_room', LOCAL_MACHINE, [CELL_PITCH[0], CELL_PITCH[1]]],
+  ];
+  if (scene.rooms.length !== expected.length)
+    failures.push(`${scene.rooms.length} rooms open at the first frame, not ${expected.length}`);
+  expected.forEach(([model, machine, origin], index) => {
+    const room = scene.rooms[index];
+    if (!room) return;
+    if (room.model !== model || room.machine !== machine)
+      failures.push(
+        `room ${index} is a ${room.model} of "${room.machine}", not a ${model} of "${machine}"`,
+      );
+    if (room.origin.join() !== origin.join())
+      failures.push(`room ${index} starts at ${room.origin}, not ${origin}`);
+    if (room.size.join() !== scene.rooms[0].size.join())
+      failures.push(
+        `room ${index} is ${room.size.join(' × ')}, not ${scene.rooms[0].size.join(' × ')}`,
+      );
+  });
+  return failures;
+}
+
+/** Tiles from one cell of the grid to the next: the module's size and its gap. */
+const CELL_PITCH: [number, number] = [12, 10];
+const LOCAL_MACHINE = 'local';
+const FRAME_CENTRE_TOLERANCE_PX = 1;
+
+/** The middle of the hub's floor, in office tiles: where the camera looks first. */
+export function hubMiddle(
+  rooms: ReadonlyArray<{ model: string; origin: [number, number]; size: [number, number] }>,
+): [number, number] {
+  const hub = rooms.filter((room) => room.model !== 'machine_room');
+  const [minCol, minRow, maxCol, maxRow] = [
+    Math.min(...hub.map((room) => room.origin[0])),
+    Math.min(...hub.map((room) => room.origin[1])),
+    Math.max(...hub.map((room) => room.origin[0] + room.size[0])),
+    Math.max(...hub.map((room) => room.origin[1] + room.size[1])),
+  ];
+  return [(minCol + maxCol) / 2, (minRow + maxRow) / 2];
+}
+
+/** Where office tile (`col`, `row`), `heightM` metres up, lands in the frame: the 32 × 16 projection, a metre spanning cos(30)·32/√2 px at zoom 1. */
+export function framePoint(
+  view: { zoom: number; origin: [number, number] },
+  col: number,
+  row: number,
+  heightM = 0,
+): [number, number] {
+  return [
+    view.origin[0] + (col - row) * 16 * view.zoom,
+    view.origin[1] +
+      (col + row) * 8 * view.zoom -
+      heightM * ((Math.cos(Math.PI / 6) * 32) / Math.SQRT2) * view.zoom,
+  ];
+}
+
+/** The view of an office the camera never takes under zoom 1: on an axis the
+ * office fills past the frame, the frame lies within it, and where the view
+ * is still the one the camera fitted, the hub's middle is the frame's, unless
+ * the office's edge stops it there. On an axis the office fits, it is
+ * centred. */
+export function viewFailures(
+  label: string,
+  view: { zoom: number; origin: [number, number]; bounds: FrameBounds },
+  frame: { width: number; height: number },
+  rooms: Parameters<typeof hubMiddle>[0],
+  { fitted }: { fitted: boolean },
+): string[] {
+  const failures: string[] = [];
+  if (view.zoom < 1) failures.push(`${label}: zoom ${view.zoom}, under 1`);
+  const [hubX, hubY] = framePoint(view, ...hubMiddle(rooms));
+  const axes = [
+    { name: 'x', size: frame.width, lo: view.bounds.left, hi: view.bounds.right, hub: hubX },
+    { name: 'y', size: frame.height, lo: view.bounds.top, hi: view.bounds.bottom, hub: hubY },
+  ];
+  for (const { name, size, lo, hi, hub } of axes) {
+    const tolerance = FRAME_CENTRE_TOLERANCE_PX;
+    if (hi - lo <= size) {
+      if (
+        Math.abs((lo + hi) / 2 - size / 2) > tolerance ||
+        lo < -tolerance ||
+        hi > size + tolerance
+      )
+        failures.push(
+          `${label}: the office fits the frame on ${name} (${lo.toFixed(1)} to ${hi.toFixed(1)}) but is not centred in it`,
+        );
+      continue;
+    }
+    if (lo > tolerance || hi < size - tolerance)
+      failures.push(
+        `${label}: the frame leaves the office on ${name}: it spans ${lo.toFixed(1)} to ${hi.toFixed(1)} of ${size}`,
+      );
+    const stopped = lo >= -tolerance || hi <= size + tolerance;
+    if (fitted && !stopped && Math.abs(hub - size / 2) > tolerance)
+      failures.push(
+        `${label}: the hub's middle is at ${hub.toFixed(1)} on ${name}, not the frame's ${size / 2}`,
+      );
   }
   return failures;
 }
@@ -312,11 +611,25 @@ export function catalogueFailures(
 function variantOf(
   manifest: OfficeManifest,
   frameId: string,
-): { item: string; orientation: string | null; state: string | null } | null {
+): {
+  item: string;
+  orientation: string | null;
+  state: string | null;
+  kind: string;
+  width: number;
+  depth: number;
+} | null {
   for (const item of manifest.furniture) {
     for (const variant of item.variants) {
       if (variant.frames.some((frame) => frame.id === frameId)) {
-        return { item: item.id, orientation: variant.orientation, state: variant.state };
+        return {
+          item: item.id,
+          orientation: variant.orientation,
+          state: variant.state,
+          kind: item.placement,
+          width: variant.footprint.width,
+          depth: variant.footprint.depth,
+        };
       }
     }
   }

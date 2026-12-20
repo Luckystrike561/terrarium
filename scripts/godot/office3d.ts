@@ -13,25 +13,32 @@
  * Office: the real server launches the export into the 3D office
  * (TERRARIUM_GODOT_SCENE=office3d), on the LAN godot:check states its budget
  * for. Its first frame and every byte it fetched are measured against the
- * pixel client's numbers, it must place every item of the bundled default
- * layout at its cell, orientation and state, have every one of the current
- * client's seats posed by what stands before it (a workstation only where a
- * drawn-up chair faces a desk-height top with a keyboard on it), hold one
- * model per manifest item and frame the whole room with a margin. Its CTO's
- * office and break room must be the current client's rooms, and the CTO
- * must type at its desk before any agent comes in. Then its /ws runs
+ * pixel client's numbers. It opens the CTO's office and the break room at the
+ * hub and the server's own machine's room beside them, every module the same
+ * size, and each room's module, rebuilt from the placements it published,
+ * must hold every item as the manifest's variant of its frame turned to its
+ * orientation, have every one of the current client's seats posed by what
+ * stands before it (a workstation only where a drawn-up chair faces a
+ * desk-height top with a keyboard on it), its zones the current client's
+ * rooms, and be what its kind is: a machine room five workstations with a PC
+ * and a kitchen corner, the CTO's office nothing an agent at work may take.
+ * It must hold one model per manifest item and frame the office at zoom 1
+ * centred on the hub, the frame within the office where the office is larger.
+ * The CTO must type at its desk before any agent comes in. Then its /ws runs
  * through the check's proxy and the live agents are taken through
- * `office3dLive.ts`, and rosters of one, eight, twenty-four and forty agents
- * through `office3dRosters.ts`, each saved as
- * docs/architecture/img/office3d-roster-<n>.png. It must be drawn at the
- * canvas's own pixels with antialiased edges, as direction B's reference
- * render is, not at the 640 × 360 frame scaled up. The office full of
- * agents, one hovered, is saved as docs/architecture/img/office3d.png, six
- * agents in the six work states as office3d-icons-zoom1.png, -zoom2.png
- * and -zoom3.png, and two floors stacked as office3d-floors.png. Before any
- * agent comes in, the office must hold nothing that decides what covers
- * what other than the depth buffer, its glass aside, and its empty frame
- * must be the same, byte for byte, as each frame-time browser's.
+ * `office3dLive.ts`. On a page of its own, whose view was never moved,
+ * rosters of one, eight, twenty-four and forty agents run through
+ * `office3dRosters.ts`, each saved as docs/architecture/img/office3d-roster-<n>.png,
+ * and three machines with their rooms, plaques and colours through
+ * `office3dMachines.ts`. It must be drawn at the canvas's own pixels with
+ * antialiased edges, as direction B's reference render is, not at the
+ * 640 × 360 frame scaled up. The office full of agents, one hovered, is saved
+ * as docs/architecture/img/office3d.png, six agents in the six work states as
+ * office3d-icons-zoom1.png, -zoom2.png and -zoom3.png, and the view dragged
+ * to two machine plaques and the break room as office3d-machines.png. Before
+ * any agent comes in, the office must hold nothing that decides what covers
+ * what other than the depth buffer, its glass aside, and its empty frame must
+ * be the same, byte for byte, as each frame-time browser's.
  *
  * Frame time: in a browser of its own that draws as fast as it can, the
  * office's frames are timed empty and with twenty agents seated at the
@@ -57,7 +64,7 @@
  * Any console error or warning fails the run. Needs `npm run build` and
  * `npm run godot:export` first.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -80,15 +87,19 @@ import {
 import {
   type Catalogue3D,
   catalogueFailures,
-  framingFailures,
   libraryFailures,
+  moduleFailures,
+  moduleLayout,
   type OfficeScene3D,
+  openingFailures,
   placementFailures,
   type ScaleCheck3D,
   scaleFailures,
   seatFailures,
+  seatHeightFailures,
+  viewFailures,
+  zoneFailures,
 } from './office3dExpectations.js';
-import { FLOORS_IMAGE, stackFloors } from './office3dFloors.js';
 import {
   AGENTS_ON_SCREEN,
   type BootRecord,
@@ -96,7 +107,7 @@ import {
   checkBoot,
   checkOverlays,
   emptyTheOffice,
-  FRAME_MARGIN_PX,
+  floorsMessage,
   growTheOffice,
   ICON_ZOOMS,
   iconImage,
@@ -104,23 +115,25 @@ import {
   measureFrames,
   readLive3D,
   seatAgents,
+  SETTLE_TIMEOUT_MS,
   shrinkTheOffice,
+  waitForLive3D,
 } from './office3dLive.js';
 import {
   ctoFailures,
   LOUNGE_POSE,
-  officeZones,
+  machineRooms,
   seatPoseFailures,
   WORKSTATION_POSE,
-  zoneFailures,
 } from './office3dLiveExpectations.js';
+import { MACHINES_IMAGE, showMachines } from './office3dMachines.js';
 import {
   bypassFailures,
   checkOcclusion,
   type OcclusionCase,
   type OcclusionView,
 } from './office3dOcclusion.js';
-import { proveRosters, rosterImage, ROSTER_SIZES } from './office3dRosters.js';
+import { proveRosters, ROSTER_SIZES, rosterImage } from './office3dRosters.js';
 import { loadReferenceOffice } from './officeReference.js';
 import { OmpSessions } from './ompSessions.js';
 import { type Message, SERVER_TIMEOUT_MS, TransportProxy } from './transportProxy.js';
@@ -192,6 +205,13 @@ const NO_LOD_ARGUMENT = '--no-lod';
 const UNCAPPED_ARGS = ['--disable-gpu-vsync', '--disable-frame-rate-limit'];
 /** The frame budget: how much twenty seated agents may add to the empty office's median frame. */
 const MAX_AGENTS_FRAME_SHARE = 1 / 3;
+/** The machines the frame time is measured over: a room each, five of the twenty agents on each. */
+const FRAME_TIME_MACHINES = [
+  { id: 'local', name: 'terrarium' },
+  { id: 'machine-a', name: 'omarchy' },
+  { id: 'machine-b', name: 'work' },
+  { id: 'machine-c', name: 'lab' },
+];
 /** The driver warning a canvas capture can trigger: this script's own readback, not the page. */
 const READ_PIXELS_WARNING = 'GPU stall due to ReadPixels';
 /** Frame px around the CTO's head and feet its typing arms and head may reach into. */
@@ -507,6 +527,113 @@ async function runProof(
   return { results, failures };
 }
 
+/** What every room of the first frame must be, each held to the rules on its own module. */
+function roomFailures(scene: OfficeScene3D, manifest: OfficeManifest): string[] {
+  return [
+    ...openingFailures(scene),
+    ...seatHeightFailures(scene),
+    ...scene.rooms.flatMap((room) => {
+      const layout = moduleLayout(room);
+      return [
+        ...placementFailures(room, manifest),
+        ...seatFailures(room, layout, scene),
+        ...seatPoseFailures(scene, room, layout, manifest),
+        ...moduleFailures(room, layout),
+        ...zoneFailures(room, layout),
+      ].map((failure) => `room ${room.id} (${room.model}): ${failure}`);
+    }),
+  ];
+}
+
+/** The agents' seats of the first frame's rooms by pose, and the rest of what the rooms hold, for the summary. */
+function roomSummary(scene: OfficeScene3D): object {
+  const seats = scene.rooms.flatMap((room) => room.seats);
+  const agentSeats = seats.filter((seat) => !seat.reserved && seat.approach !== null);
+  return {
+    rooms: scene.rooms.map((room) => ({
+      id: room.id,
+      model: room.model,
+      machine: room.machine,
+      origin: room.origin,
+      size: room.size,
+      placements: room.placements.length,
+      seats: room.seats.length,
+      door: room.door,
+      standingSpots: room.standing.length,
+    })),
+    placements: scene.rooms.reduce((sum, room) => sum + room.placements.length, 0),
+    distinctItems: new Set(scene.rooms.flatMap((r) => r.placements.map((p) => p.item))).size,
+    seats: seats.length,
+    agentSeats: Object.fromEntries(
+      [WORKSTATION_POSE, LOUNGE_POSE].map((pose) => [
+        pose,
+        agentSeats.filter((seat) => seat.pose === pose).length,
+      ]),
+    ),
+    reservedSeats: seats.filter((seat) => seat.reserved).map((seat) => seat.id),
+    laptops: seats.filter((seat) => seat.laptop).length,
+  };
+}
+
+/** The live run's handles on a page whose scene hook is up: screenshots are saved when `saving`. */
+function liveRun(
+  page: Page,
+  proxy: TransportProxy,
+  scene: OfficeScene3D,
+  manifest: OfficeManifest,
+  shotFailures: string[] | null,
+): LiveRun {
+  const save = async (file: string) => {
+    if (shotFailures === null) return;
+    const { frame, blurredPixels, png } = await captureFrame(page);
+    fs.writeFileSync(file, png);
+    shotFailures.push(...windowDensityFailures(path.basename(file), frame, blurredPixels));
+  };
+  return {
+    page,
+    proxy,
+    scene,
+    manifest,
+    frame: GODOT_FRAME,
+    stretch: STRETCH,
+    screenshot: () => save(OFFICE_IMAGE),
+    shoot: (fileName) => save(path.join(IMAGE_DIR, fileName)),
+  };
+}
+
+/**
+ * Rosters and machines on a page of their own: the camera still holds the
+ * view it fitted, since nothing wheeled or dragged it, so the hub is
+ * centred at every step until the machines' view is dragged.
+ */
+async function runRostersAndMachines(
+  browser: Browser,
+  url: string,
+  manifest: OfficeManifest,
+): Promise<{ summary: object; failures: string[] }> {
+  const proxy = new TransportProxy();
+  const { page, consoleProblems } = await openExport(browser, url, null, {
+    prepare: (opened) => proxy.attach(opened),
+  });
+  const scene = await waitForHook<OfficeScene3D>(page, SCENE_HOOK);
+  await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
+  await loadReferenceOffice(DIST_ROOT, null);
+  const shotFailures: string[] = [];
+  const run = liveRun(page, proxy, scene, manifest, shotFailures);
+  const rosters = await proveRosters(run);
+  const machines = await showMachines(run);
+  await page.close();
+  return {
+    summary: { rosters: rosters.summary },
+    failures: [
+      ...consoleProblems.map((problem) => `office3d: console ${problem}`),
+      ...shotFailures,
+      ...rosters.failures,
+      ...machines,
+    ],
+  };
+}
+
 async function runOffice(
   browser: Browser,
   url: string,
@@ -526,52 +653,40 @@ async function runOffice(
   const scene = await waitForHook<OfficeScene3D>(page, SCENE_HOOK);
   const fitted = await waitForHook<OfficeView>(page, OFFICE_HOOK);
   await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
-  const { layout } = await loadReferenceOffice(DIST_ROOT, null);
-  const zones = officeZones(layout);
+  // Builds the current client's furniture catalog, which its seat and room rules read.
+  await loadReferenceOffice(DIST_ROOT, null);
   const emptyOffice = await captureEmptyOffice(page);
   const shotFailures: string[] = [];
-  const run: LiveRun = {
-    page,
-    proxy,
-    scene,
-    layout,
-    manifest,
-    zones,
-    frame: GODOT_FRAME,
-    stretch: STRETCH,
-    screenshot: async () => {
-      const { frame, blurredPixels, png } = await captureFrame(page);
-      fs.writeFileSync(OFFICE_IMAGE, png);
-      shotFailures.push(...windowDensityFailures('office3d', frame, blurredPixels));
-    },
-    shoot: async (fileName) => {
-      const { frame, blurredPixels, png } = await captureFrame(page);
-      fs.writeFileSync(path.join(IMAGE_DIR, fileName), png);
-      shotFailures.push(...windowDensityFailures(fileName, frame, blurredPixels));
-    },
-  };
+  const run = liveRun(page, proxy, scene, manifest, shotFailures);
   const live = ctoFailures(await readLive3D(page), scene).map((f) => `before any agent: ${f}`);
   const seated = await seatAgents(run);
   live.push(...seated.failures, ...(await changeActivities(run, seated.ids)));
   const grown = await growTheOffice(run, seated.ids);
   const shrunk = await shrinkTheOffice(run, grown.ids);
-  live.push(...grown.failures, ...shrunk.failures, ...(await stackFloors(run, shrunk.ids)));
+  live.push(...grown.failures, ...shrunk.failures);
   live.push(...(await checkOverlays(run)));
   live.push(...(await emptyTheOffice(run, shrunk.ids)));
-  const rosters = await proveRosters(run);
-  live.push(...rosters.failures);
   await page.close();
+  const modular = await runRostersAndMachines(browser, url, manifest);
   const failures = [
     ...consoleProblems.map((problem) => `office3d: console ${problem}`),
     ...shotFailures,
-    ...placementFailures(scene.placements, layout, manifest).map((f) => `office3d: ${f}`),
-    ...seatFailures(scene, layout).map((f) => `office3d: ${f}`),
-    ...seatPoseFailures(scene, layout, manifest).map((f) => `office3d: ${f}`),
+    ...roomFailures(scene, manifest).map((f) => `office3d: ${f}`),
     ...libraryFailures(scene.libraryItems, manifest).map((f) => `office3d: ${f}`),
-    ...framingFailures('office3d', scene.frameBounds, GODOT_FRAME, FRAME_MARGIN_PX),
+    ...viewFailures(
+      'office3d',
+      {
+        zoom: fitted.zoom,
+        origin: [fitted.originX, fitted.originY],
+        bounds: scene.frameBounds,
+      },
+      GODOT_FRAME,
+      scene.rooms,
+      { fitted: true },
+    ),
     ...bypassFailures('office3d', scene.depthBypasses, true),
-    ...zoneFailures(scene, zones).map((f) => `office3d: ${f}`),
     ...live.map((f) => `office3d: ${f}`),
+    ...modular.failures,
   ];
   if (readyMs >= MAX_FIRST_FRAME_MS)
     failures.push(
@@ -579,7 +694,6 @@ async function runOffice(
     );
   if (payload >= MAX_PAYLOAD_BYTES)
     failures.push(`office3d: payload ${payload} bytes, budget ${MAX_PAYLOAD_BYTES}`);
-  const agentSeats = scene.seats.filter((seat) => !seat.reserved && seat.approach !== null);
   return {
     summary: {
       firstFrameMs: Math.round(readyMs),
@@ -587,26 +701,13 @@ async function runOffice(
       payloadVsPixelClient: `${(payload / 1e6).toFixed(2)} MB of the pixel client's ${PIXEL_CLIENT_PAYLOAD_BYTES / 1e6} MB`,
       fittedZoom: fitted.zoom,
       frameBounds: scene.frameBounds,
-      placements: scene.placements.length,
-      distinctItems: new Set(scene.placements.map((placement) => placement.item)).size,
-      seats: scene.seats.length,
-      agentSeats: Object.fromEntries(
-        [WORKSTATION_POSE, LOUNGE_POSE].map((pose) => [
-          pose,
-          agentSeats.filter((seat) => seat.pose === pose).length,
-        ]),
-      ),
-      reservedSeats: scene.seats.filter((seat) => seat.reserved).map((seat) => seat.id),
-      laptops: scene.seats.filter((seat) => seat.laptop).length,
-      door: scene.door,
-      standingSpots: scene.standing.length,
-      ctoSeat: scene.ctoSeat,
+      ...roomSummary(scene),
       triangles: scene.triangles,
       characterTriangles: { near: scene.characterTriangles, far: scene.farCharacterTriangles },
       [`trianglesWithAgents${AGENTS_ON_SCREEN}`]: seated.triangles,
       modelLoadMs: scene.modelLoadMs,
       depthBypasses: scene.depthBypasses,
-      rosters: rosters.summary,
+      ...modular.summary,
     },
     failures,
     emptyOffice,
@@ -614,9 +715,12 @@ async function runOffice(
 }
 
 /**
- * The frame time over the empty office and with AGENTS_ON_SCREEN agents
- * seated, at the fitted zoom, in a browser of its own that draws as fast as
- * it can: with the LOD, held to the frame budget, or with `launchArguments`
+ * The frame time over the empty office, over the office with a room open for
+ * each of FRAME_TIME_MACHINES, and with AGENTS_ON_SCREEN agents seated in
+ * those same rooms (a room's five desks each), at the fitted zoom, in a
+ * browser of its own that draws as fast as it can: with the LOD, held to the
+ * frame budget over the empty rooms, so that the agents' own share is what
+ * is measured and not the rooms they would open, or with `launchArguments`
  * turning it off, reported only. The empty office's frame is captured first.
  */
 async function runFrameTime(
@@ -633,32 +737,36 @@ async function runFrameTime(
     });
     const scene = await waitForHook<OfficeScene3D>(page, SCENE_HOOK);
     await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
-    const { layout } = await loadReferenceOffice(DIST_ROOT, null);
-    const run: LiveRun = {
-      page,
-      proxy,
-      scene,
-      layout,
-      manifest,
-      zones: officeZones(layout),
-      frame: GODOT_FRAME,
-      stretch: STRETCH,
-      screenshot: async () => {},
-      shoot: async () => {},
-    };
+    const run = liveRun(page, proxy, scene, manifest, null);
     const emptyOffice = await captureEmptyOffice(page);
     const empty = await measureFrames(page);
-    const seated = await seatAgents(run);
+    run.proxy.send([floorsMessage(FRAME_TIME_MACHINES)]);
+    await waitForLive3D(
+      page,
+      (state) => machineRooms(state).length === FRAME_TIME_MACHINES.length,
+      SETTLE_TIMEOUT_MS,
+      'a room open for every machine',
+    );
+    const emptyRooms = await measureFrames(page);
+    const seated = await seatAgents(
+      run,
+      FRAME_TIME_MACHINES.map((machine) => machine.id),
+    );
     const withAgents = await measureFrames(page);
     const failures = [...consoleProblems, ...seated.failures];
-    const budgetMs = empty.medianMs * (1 + MAX_AGENTS_FRAME_SHARE);
+    const budgetMs = emptyRooms.medianMs * (1 + MAX_AGENTS_FRAME_SHARE);
     if (launchArguments === null && withAgents.medianMs > budgetMs) {
       failures.push(
-        `${AGENTS_ON_SCREEN} agents take the median frame to ${withAgents.medianMs} ms, over ${budgetMs.toFixed(1)} ms, a third over the empty office's ${empty.medianMs} ms`,
+        `${AGENTS_ON_SCREEN} agents take the median frame to ${withAgents.medianMs} ms, over ${budgetMs.toFixed(1)} ms, a third over the same rooms' empty ${emptyRooms.medianMs} ms`,
       );
     }
     return {
-      summary: { empty, [`agents${AGENTS_ON_SCREEN}`]: withAgents, triangles: seated.triangles },
+      summary: {
+        empty,
+        emptyWithTheAgentsRooms: emptyRooms,
+        [`agents${AGENTS_ON_SCREEN}`]: withAgents,
+        triangles: seated.triangles,
+      },
       failures: failures.map((failure) => `${label}: ${failure}`),
       emptyOffice,
     };
@@ -839,9 +947,11 @@ async function runBoot(browser: Browser): Promise<{ summary: object; failures: s
       (mark) => performance.getEntriesByName(mark)[0]?.startTime ?? null,
       ROSTER_MARK,
     );
+    const scene = await waitForHook<OfficeScene3D>(page, SCENE_HOOK);
     const failures = await checkBoot({
       page,
       proxy,
+      scene,
       record,
       agents: folders.length,
       workingFolder,
@@ -912,7 +1022,7 @@ async function main(): Promise<void> {
       OFFICE_IMAGE,
       ...ROSTER_SIZES.map((size) => path.join(IMAGE_DIR, rosterImage(size))),
       ...ICON_ZOOMS.map((zoom) => path.join(IMAGE_DIR, iconImage(zoom))),
-      path.join(IMAGE_DIR, FLOORS_IMAGE),
+      path.join(IMAGE_DIR, MACHINES_IMAGE),
       SCALE_IMAGE,
       CATALOGUE_IMAGE,
       OCCLUSION_IMAGE,

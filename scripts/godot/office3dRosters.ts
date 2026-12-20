@@ -5,23 +5,26 @@
  * reached where it belongs the office is held to the placement rules (the
  * CTO alone at its desk, an agent with a permission request the only one in
  * the CTO's office, the rest of the idle ones in the break room, only agents
- * at work at a workstation), opens exactly the rooms the roster needs, frames
- * them whole, and is saved as docs/architecture/img/office3d-roster-<n>.png.
- * Then every agent leaves before the next roster joins.
+ * at work at a workstation of their own machine's rooms), opens exactly the
+ * machine rooms the roster needs (a room for every five agents, one at
+ * least), holds the camera at zoom 1 on the hub, every overlay in the frame,
+ * and is saved as docs/architecture/img/office3d-roster-<n>.png. Then every
+ * agent leaves before the next roster joins.
  */
-import { framingFailures } from './office3dExpectations.js';
+import { viewFailures } from './office3dExpectations.js';
 import {
-  FRAME_MARGIN_PX,
   type LiveRun,
-  mainRoomDesks,
   readLive3D,
+  roomsNeeded,
   SETTLE_TIMEOUT_MS,
   settled,
+  viewOf,
   waitForLive3D,
 } from './office3dLive.js';
 import {
   ctoFailures,
   type LiveState3D,
+  machineRooms,
   overlayFailures,
   placeFailures,
   settledFailures,
@@ -41,6 +44,9 @@ export function rosterImage(size: number): string {
 
 /** Every roster of ROSTER_SIZES in turn, held to the rules and saved. */
 export async function proveRosters(run: LiveRun): Promise<{ summary: object; failures: string[] }> {
+  run.proxy.send([
+    JSON.stringify({ type: 'providerCapabilities', providers: [{ readingTools: [READING_TOOL] }] }),
+  ]);
   const failures: string[] = [];
   const summary: Record<string, object> = {};
   for (const size of ROSTER_SIZES) {
@@ -62,15 +68,15 @@ async function proveRoster(
       ...doing(id, MIXED_ACTIVITIES[index % MIXED_ACTIVITIES.length]),
     ]),
   );
-  const expectedRooms = size > mainRoomDesks(run.scene) ? 2 : 1;
+  const expectedRooms = roomsNeeded(size);
   let state: LiveState3D;
   try {
     state = await waitForLive3D(
       run.page,
       (s) =>
         settled(size)(s) &&
-        s.rooms.length === expectedRooms &&
-        placeFailures(s, run.scene, run.zones).length === 0,
+        machineRooms(s).length === expectedRooms &&
+        placeFailures(s, run.scene).length === 0,
       SETTLE_TIMEOUT_MS,
       `${size} agents where they belong`,
     );
@@ -78,15 +84,16 @@ async function proveRoster(
     const last = await readLive3D(run.page);
     return {
       summary: {},
-      failures: [(error as Error).message, ...placeFailures(last, run.scene, run.zones)],
+      failures: [(error as Error).message, ...placeFailures(last, run.scene)],
     };
   }
   await run.page.mouse.move(1, 1);
   await run.shoot(rosterImage(size));
   const failures = [
-    ...placeFailures(state, run.scene, run.zones),
+    ...(state.zoom === 1 ? [] : [`the office at zoom ${state.zoom}`]),
+    ...placeFailures(state, run.scene),
     ...ctoFailures(state, run.scene),
-    ...framingFailures('the open rooms', state.frameBounds, run.frame, FRAME_MARGIN_PX),
+    ...viewFailures('the open rooms', viewOf(state), run.frame, state.rooms, { fitted: true }),
     ...overlayFailures('the fitted view', state, run.frame),
   ];
   for (const [index, id] of ids.entries()) {
@@ -102,7 +109,7 @@ async function proveRoster(
   try {
     await waitForLive3D(
       run.page,
-      (s) => settled(0)(s) && s.rooms.length === 1,
+      (s) => settled(0)(s) && machineRooms(s).length === 1,
       SETTLE_TIMEOUT_MS,
       'the office empty again',
     );
@@ -155,17 +162,16 @@ function clipActivity(activity: Activity): 'typing' | 'reading' | 'permission' |
   }
 }
 
-/** Where the roster's agents ended up: rooms open, zoom, and agents by room and zone. */
+/** Where the roster's agents ended up: machine rooms open, zoom, and agents by place. */
 function summaryOf(state: LiveState3D): object {
   const count = (keep: (c: LiveState3D['characters'][number]) => boolean) =>
     state.characters.filter(keep).length;
   return {
-    rooms: state.rooms.length,
+    roomsOpen: machineRooms(state).length,
     zoom: Math.round(state.zoom * 1000) / 1000,
     atWorkstations: count((c) => c.pose === 'desk' && c.zone !== 'ctoOffice'),
-    inExtraRooms: count((c) => c.room > 0),
     inCtoOffice: count((c) => c.zone === 'ctoOffice'),
     idleInBreakRoom: count((c) => c.zone === 'breakRoom' && c.pose !== 'desk'),
-    elsewhere: count((c) => c.room === 0 && c.zone === '' && c.pose !== 'desk'),
+    inLobby: count((c) => c.zone === '' && c.spot !== null),
   };
 }

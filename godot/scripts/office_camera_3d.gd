@@ -8,15 +8,14 @@ extends Camera3D
 ## elevation e is sin(e) times as tall as it is wide, and only sin(30) is
 ## 1/2: 26.565 degrees is the slope of the diamond's edges on screen, not the
 ## elevation. The world origin always sits on a pixel corner, so every tile
-## corner does too at a whole zoom. Zooms one whole step per wheel gesture
-## around the cursor. An office too large for zoom 1, once it has opened
-## extra rooms or stacks floors, is fitted at the zoom under 1 that frames it
-## whole, and the wheel steps from there to zoom 1 and back. It is never
-## fitted under `min_fit_zoom`: an office that needs less is framed there,
-## centred, and scrolls instead, as the current client's does past its
-## least zoom. Dragging with the left or middle button scrolls the view, as
-## far as keeps the office covering the frame on an axis it overflows and
-## centred on one it fits.
+## corner does too. Zooms one whole step per wheel gesture around the
+## cursor, never under zoom 1, where the office is readable: an office
+## larger than the frame at zoom 1 is framed there, centred on its focus
+## (the hub), and scrolls, as the current client's does past its least
+## zoom. Dragging with the left or middle button scrolls the view, as far as
+## keeps the office covering the frame on an axis it overflows and centred
+## on one it fits. Once the view was dragged or wheeled, the office growing
+## or shrinking keeps it where it is.
 
 signal view_changed(zoom: float, origin_px: Vector2i)
 
@@ -33,22 +32,17 @@ const DEPTH_MARGIN_UNITS := 1.0
 ## Wheel events closer together than this are one gesture and zoom one step,
 ## as the 2D office's camera counts them.
 const WHEEL_GESTURE_GAP_MS := 150
-## Frame px an office fitted under zoom 1 keeps clear on every side, where a
-## whole zoom leaves what its rounding down spares.
-const FIT_MARGIN_PX := 12.0
 ## The buttons that scroll the view while held.
 const PAN_BUTTONS := MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_MIDDLE
 
-## The least zoom `fit` frames an office at, 0 for none.
-var min_fit_zoom := 0.0
 var zoom := float(ZOOM_MIN)
 var elevation_deg := ELEVATION_DEG
 ## Frame px, from the frame's top-left corner, the world origin sits on.
 var origin_px := Vector2i.ZERO
+## Whether the view was dragged or wheeled since it was last fitted.
+var is_moved := false
 var _last_wheel_ms := -WHEEL_GESTURE_GAP_MS
 var _depth_units := DEFAULT_DEPTH_UNITS
-## The zoom the wheel stops at going out: the fitted zoom when it is under ZOOM_MIN.
-var _zoom_floor := float(ZOOM_MIN)
 ## What `fit` framed last, in frame px at zoom 1 from the world origin's pixel.
 var _content := Rect2()
 ## Frame px dragged that the view has not moved by yet: it moves in whole px.
@@ -83,7 +77,7 @@ static func view_basis_at(elevation: float) -> Basis:
 
 
 func set_view(next_zoom: float, next_origin_px: Vector2i) -> void:
-	zoom = clampf(next_zoom, _zoom_floor, ZOOM_MAX)
+	zoom = clampf(next_zoom, ZOOM_MIN, ZOOM_MAX)
 	origin_px = next_origin_px
 	var frame := _frame_size()
 	var px := px_per_unit()
@@ -95,34 +89,33 @@ func set_view(next_zoom: float, next_origin_px: Vector2i) -> void:
 	view_changed.emit(zoom, origin_px)
 
 
-## The largest whole zoom at which every point shows, centred, with the near
-## and far planes just outside the nearest and farthest point, so an office of
-## any size is neither clipped nor behind the camera. Points that do not fit
-## at zoom 1 are fitted at the zoom under it that frames them whole, keeping
-## FIT_MARGIN_PX clear, but never under `min_fit_zoom`.
-func fit(points: PackedVector3Array) -> void:
-	zoom = ZOOM_MIN
-	_zoom_floor = ZOOM_MIN
-	origin_px = Vector2i.ZERO
+## Frames `points` with the near and far planes just outside the nearest and
+## farthest one, so an office of any size is neither clipped nor behind the
+## camera: at the largest whole zoom at which every point shows, centred, or
+## at zoom 1 centred on `focus` when they do not fit there, the view kept on
+## them. Once the view was moved, only the planes and the scroll's bounds
+## follow the points, and the view stays where it is, kept on them.
+func fit(points: PackedVector3Array, focus := Vector3.ZERO) -> void:
 	var back := view_basis().z
-	var bounds := Rect2(frame_point(points[0]), Vector2.ZERO)
+	var bounds := Rect2(_at_zoom_1(points[0]), Vector2.ZERO)
 	var nearest := points[0].dot(back)
 	var farthest := nearest
 	for point in points:
-		bounds = bounds.expand(frame_point(point))
+		bounds = bounds.expand(_at_zoom_1(point))
 		nearest = maxf(nearest, point.dot(back))
 		farthest = minf(farthest, point.dot(back))
 	_depth_units = nearest + DEPTH_MARGIN_UNITS
 	near = DEPTH_MARGIN_UNITS / 2
 	far = nearest - farthest + 2 * DEPTH_MARGIN_UNITS
-	var frame := _frame_size()
-	var fitted := float(clampi(floori(minf(frame.x / bounds.size.x, frame.y / bounds.size.y)), ZOOM_MIN, ZOOM_MAX))
-	if bounds.size.x > frame.x or bounds.size.y > frame.y:
-		var inside := frame - Vector2.ONE * 2.0 * FIT_MARGIN_PX
-		fitted = maxf(minf(inside.x / bounds.size.x, inside.y / bounds.size.y), min_fit_zoom)
-		_zoom_floor = fitted
 	_content = bounds
-	set_view(fitted, Vector2i((frame / 2 - bounds.get_center() * fitted).round()))
+	if is_moved:
+		set_view(zoom, clamped_origin(origin_px))
+		return
+	var frame := _frame_size()
+	var fitted := clampi(floori(minf(frame.x / bounds.size.x, frame.y / bounds.size.y)), ZOOM_MIN, ZOOM_MAX)
+	var centre := bounds.get_center() if bounds.size.x <= frame.x and bounds.size.y <= frame.y else _at_zoom_1(focus)
+	set_view(fitted, Vector2i((frame / 2 - centre * fitted).round()))
+	set_view(zoom, clamped_origin(origin_px))
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -144,6 +137,7 @@ func _drag(relative: Vector2) -> void:
 	_drag_rest -= Vector2(step)
 	var next := clamped_origin(origin_px + step)
 	if next != origin_px:
+		is_moved = true
 		set_view(zoom, next)
 
 
@@ -169,19 +163,19 @@ func _wheel_at(step: int, anchor: Vector2) -> void:
 	var now := Time.get_ticks_msec()
 	var starts_gesture := now - _last_wheel_ms >= WHEEL_GESTURE_GAP_MS
 	_last_wheel_ms = now
-	var next_zoom := _zoom_after(step)
+	var next_zoom := clampf(zoom + step, ZOOM_MIN, ZOOM_MAX)
 	if not starts_gesture or next_zoom == zoom:
 		return
+	is_moved = true
 	var point := (anchor - Vector2(origin_px)) / zoom
-	set_view(next_zoom, Vector2i((anchor - point * next_zoom).round()))
+	zoom = next_zoom
+	set_view(next_zoom, clamped_origin(Vector2i((anchor - point * next_zoom).round())))
 
 
-## The zoom one wheel step in (`step` 1) or out (-1) leads to: whole steps,
-## and the fitted zoom under ZOOM_MIN below them when the office needs one.
-func _zoom_after(step: int) -> float:
-	if step > 0:
-		return float(ZOOM_MIN) if zoom < ZOOM_MIN else minf(zoom + 1, ZOOM_MAX)
-	return _zoom_floor if zoom <= ZOOM_MIN else zoom - 1
+## Where `world` lands at zoom 1, in frame px from the world origin's pixel.
+func _at_zoom_1(world: Vector3) -> Vector2:
+	var view := view_basis()
+	return Vector2(world.dot(view.x), -world.dot(view.y)) * TILE_WIDTH_PX / sqrt(2.0)
 
 
 func _frame_size() -> Vector2:

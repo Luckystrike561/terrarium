@@ -8,8 +8,9 @@ furniture: the Godot scene's A* takes the same steps.
 
 The door is a closed oak door on the room's solid wall, on a wall tile no
 wall item hangs on, framed by wall on both sides and opening onto free
-floor outside the CTO's office: of those, the one from which the walks to
-every agent seat are shortest in total. Agents come in and leave there.
+floor outside the CTO's office, or onto any free floor in a room that is
+the CTO's office whole: of those, the one from which the walks to every
+agent seat are shortest in total. Agents come in and leave there.
 
 A room is every floor tile reachable from one of its tiles without
 stepping through a doorway, furniture ignored, as the current client bounds
@@ -203,11 +204,12 @@ def _is_doorway(layout: OfficeLayout, col: int, row: int) -> bool:
 
 def _door(layout: OfficeLayout, plan: OfficePlan, reachable: set[Tile], cto_office: set[Tile], approaches: list[Tile]) -> Door:
     hung = {tile for placed in plan.items if placed.item.placement == WALL_PLACEMENT for tile in placed.tiles}
+    has_outside = not reachable <= cto_office
     best: tuple[float, int, int, Door] | None = None
     for row in range(layout.rows):
         for col in range(layout.cols):
             door = _door_at(layout, col, row)
-            if door is None or (col, row) in hung or door.entry not in reachable or door.entry in cto_office:
+            if door is None or (col, row) in hung or door.entry not in reachable or (door.entry in cto_office and has_outside):
                 continue
             lengths = path_lengths(reachable, door.entry)
             total = sum(lengths.get(tile, math.inf) for tile in approaches)
@@ -219,13 +221,13 @@ def _door(layout: OfficeLayout, plan: OfficePlan, reachable: set[Tile], cto_offi
 
 
 def _door_at(layout: OfficeLayout, col: int, row: int) -> Door | None:
-    """A door on the solid wall tile (col, row), framed by solid wall on both sides, or None."""
+    """A door on the solid wall tile (col, row), framed on both sides by solid wall with floor before it, so never against a corner, or None."""
     for inward in ((0, 1), (1, 0)):
         behind = (col - inward[0], row - inward[1])
         along = (inward[1], inward[0])
         if not (layout.is_solid_wall(col, row) and layout.is_open(*behind)):
             continue
         sides = [(col + along[0], row + along[1]), (col - along[0], row - along[1])]
-        if all(layout.is_solid_wall(*side) and layout.is_open(side[0] - inward[0], side[1] - inward[1]) for side in sides):
+        if all(layout.is_solid_wall(*side) and layout.is_open(side[0] - inward[0], side[1] - inward[1]) and layout.is_floor(side[0] + inward[0], side[1] + inward[1]) for side in sides):
             return Door((col, row), (col + inward[0], row + inward[1]), inward)
     return None

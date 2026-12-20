@@ -1,12 +1,12 @@
-class_name FloorColour
+class_name MachineColour
 extends RefCounted
 
-## The colour that tells one floor of the 3D office from the next, on its
-## plaque and along its plinth: one of direction B's accents, picked by a
-## stable hash of the floor's name (FNV-1a over its UTF-8 bytes, case
-## folded), so a floor keeps its colour from one load, one server and one
-## build to the next. The floors the operator already knows by name keep the
-## colour chosen for each.
+## The colour that tells one machine's rooms of the 3D office from the next,
+## on their plaques and along their plinths: one of direction B's accents,
+## picked by a stable hash of the machine's name (FNV-1a over its UTF-8
+## bytes, case folded), so a machine keeps its colour from one load, one
+## server and one build to the next. The machines the operator already knows
+## by name keep the colour chosen for each.
 
 const ANCHORS: Dictionary[String, Color] = {
 	"terrarium": Color8(0x4d, 0xc5, 0xb3), # the reception accent
@@ -30,8 +30,8 @@ const FNV_PRIME := 0x01000193
 const UINT32_MASK := 0xffffffff
 
 
-static func of(floor_name: String) -> Color:
-	var key := floor_name.strip_edges().to_lower()
+static func of(machine_name: String) -> Color:
+	var key := machine_name.strip_edges().to_lower()
 	if ANCHORS.has(key):
 		return ANCHORS[key]
 	return PALETTE[fnv1a_of(key) % PALETTE.size()]
