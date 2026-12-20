@@ -1,18 +1,8 @@
-"""A saved office layout: its tile grid, tile colours, carpets, area labels
-and furniture, read as the current client reads `layout.json`. Only the
-current revision is read: the client's migrations of older layouts are not
-ported."""
+"""An office layout in the current client's shape: its tile grid, tile
+colours, carpets, area labels and furniture, as the modules, the scale
+check and the catalogue lay theirs out."""
 
-import json
 from dataclasses import dataclass
-from pathlib import Path
-
-SUPPORTED_LAYOUT_VERSION = 1
-SUPPORTED_LAYOUT_REVISION = 3
-
-
-class LayoutError(ValueError):
-    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,9 +11,6 @@ class TileColor:
     saturation: float
     brightness: float
     contrast: float
-
-
-NEUTRAL_COLOR = TileColor(0, 0, 0, 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,42 +77,3 @@ class OfficeLayout:
         label = self.areas[index] if self.contains(col, row) and index < len(self.areas) else None
         return label if isinstance(label, str) else ""
 
-
-def load_layout(path: Path, void_tile: int, wall_tile: int) -> OfficeLayout:
-    document = json.loads(path.read_text())
-    version = document.get("version")
-    revision = document.get("layoutRevision")
-    if version != SUPPORTED_LAYOUT_VERSION or revision != SUPPORTED_LAYOUT_REVISION:
-        raise LayoutError(
-            f"{path}: layout version {version!r} revision {revision!r}, expected version {SUPPORTED_LAYOUT_VERSION} revision {SUPPORTED_LAYOUT_REVISION}"
-        )
-    cols, rows = document["cols"], document["rows"]
-    tiles = document["tiles"]
-    if len(tiles) != cols * rows:
-        raise LayoutError(f"{path}: {len(tiles)} tiles for a {cols} x {rows} grid")
-    colors = document.get("tileColors") or [None] * len(tiles)
-    carpets = document.get("carpetTiles") or [None] * len(tiles)
-    return OfficeLayout(
-        cols=cols,
-        rows=rows,
-        tiles=tiles,
-        tile_colors=[_tile_color(color) for color in colors],
-        carpets=[_carpet(carpet) for carpet in carpets],
-        furniture=[PlacedFurniture(item["uid"], item["type"], item["col"], item["row"]) for item in document["furniture"]],
-        void_tile=void_tile,
-        wall_tile=wall_tile,
-        areas=tuple(document.get("areaTiles") or ()),
-    )
-
-
-def _tile_color(color: dict | None) -> TileColor | None:
-    if color is None:
-        return None
-    return TileColor(color["h"], color["s"], color["b"], color["c"])
-
-
-def _carpet(carpet: dict | None) -> CarpetTile | None:
-    """A carpet as the current client colours it: an uncoloured one takes the neutral colour."""
-    if carpet is None:
-        return None
-    return CarpetTile(carpet["variant"], _tile_color(carpet.get("color")) or NEUTRAL_COLOR, _tile_color(carpet.get("accentColor")) or NEUTRAL_COLOR)

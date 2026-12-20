@@ -8,6 +8,8 @@ The web export draws the same office at the same density in a 1920 × 1080 page,
 
 ![The web export's 3D office in a 1920 × 1080 Chromium page](../media/art-direction/style-b-live.png)
 
+The 3D office no longer draws the default layout: it is now the modular office of [godot-3d.md](godot-3d.md#the-modular-office), the CTO's office, the break room and one room per machine, each module built by the same archetypes, shell, sitters and contact proof from the manifest. The two images above and the section below record direction B's full-office pass on the default layout, the office it was proved on.
+
 ## The whole office
 
 The default layout (22 × 16 tiles, revision 3) places 92 items of 32 distinct manifest items and gives 33 seats. Every one of the manifest's 38 items is built (the catalogue scene shows the six the layout leaves out), each by its archetype from its own manifest entry: footprint, height through the height line, seat height, variants and their states, category. No item is placed by hand: the room's markers put each model where the layout puts it, so a changed manifest or layout is a new build of `build.py`, not an edit.
@@ -38,7 +40,7 @@ The proof, `contact_proof.py`, runs in the `room` stage and stops the build when
 
 Gaps are printed to the micrometre, and the build fails past 0.02 mm, the thighs' gap measured from the 8 mm they were solved to sink into the cushion, so no sitter hovers over its seat or sinks into it deeper. The seven seats on a rug (the CTO's chair, its two visitors' and the four lounge sofa seats) stand with their furniture on the rug's top, 14 mm up, and their soles are measured against it. A resting hand's contact is the figure's own, the same on every seat, so the `character` stage measures it: the lowest point of each resting hand 0.0 mm above its thigh's top on every frame of `sit` and `sit_raise_hand`.
 
-The workers are one character mesh, 1 896 triangles on 16 bones with seven clips ([godot-3d.md](godot-3d.md#the-character)), one per live agent of every floor, dressed in one of eight outfits, each outfit one mesh with its colours in the vertices: the office holds 1 896 unique character triangles and draws 1 896 per agent, 37 920 with twenty.
+The workers are one character mesh, 1 896 triangles on 16 bones with seven clips ([godot-3d.md](godot-3d.md#the-character)), one per live agent of every machine, dressed in one of eight outfits, each outfit one mesh with its colours in the vertices: the office holds 1 896 unique character triangles and draws 1 896 per agent, 37 920 with twenty.
 
 ## Items
 
@@ -90,13 +92,14 @@ The 38 items hold 12 956 unique triangles and the laptop 112. The "Drawn there" 
 
 ## Triangles, payload and first frame
 
-| Model                               | Triangles |      `.glb` |    Brotli | Before the reduction           |
-| ----------------------------------- | --------: | ----------: | --------: | ------------------------------ |
-| `furniture.glb`: 38 items, a laptop |    13 068 |   967 076 B |  86 308 B | 14 036, 1 030 900 B, 93 863 B  |
-| `room.glb`: the shell and markers   |    22 634 | 1 211 136 B | 116 162 B | 33 608, 1 676 592 B, 161 823 B |
-| `character.glb`: seven clips        |     1 896 |   483 068 B |  44 442 B | unchanged                      |
-| `scale.glb`                         |       716 |    39 740 B |   5 045 B | 942, 50 072 B, 6 262 B         |
-| `catalogue.glb`                     |    11 202 |   545 552 B |  52 029 B | 13 766, 661 704 B, 62 240 B    |
+| Model                                                                                   |           Triangles |                      `.glb` |                   Brotli | Before the reduction           |
+| --------------------------------------------------------------------------------------- | ------------------: | --------------------------: | -----------------------: | ------------------------------ |
+| `furniture.glb`: 38 items, a laptop                                                     |              13 068 |                   967 076 B |                 86 308 B | 14 036, 1 030 900 B, 93 863 B  |
+| `room.glb`: the shell and markers (the default layout, before the modular office)       |              22 634 |                 1 211 136 B |                116 162 B | 33 608, 1 676 592 B, 161 823 B |
+| `cto_office.glb`, `break_room.glb`, `machine_room.glb`: the modules' shells and markers | 4 654, 4 588, 4 648 | 237 276, 238 384, 242 624 B | 25 373, 25 745, 25 839 B | none                           |
+| `character.glb`: seven clips                                                            |               1 896 |                   483 068 B |                 44 442 B | unchanged                      |
+| `scale.glb`                                                                             |                 716 |                    39 740 B |                  5 045 B | 942, 50 072 B, 6 262 B         |
+| `catalogue.glb`                                                                         |              11 202 |                   545 552 B |                 52 029 B | 13 766, 661 704 B, 62 240 B    |
 
 The shell's 22 634 are the floor's 11 768, the walls' 4 180 (the door, its casing and handle, and the baseboard broken for it among them), the partitions' 2 984 frame and 1 188 glass, the rugs' 1 920 and the slab's 594. The empty office draws 54 842 triangles: the shell and 32 208 of furniture and laptops. Each live agent adds 536 at the fitted view, its far body, and 1 896 from zoom 2 on: twenty add 10 720 at the fitted view, and a full office of 28 seated and two standing 16 080. Before the live agents the office drew 119 858, 64 464 of them the 34 hard-coded workers. The furniture lost the laptop on a lap (112 unique, 896 drawn), and the room gained the door (344). The character's four new clips (`raise_hand`, `read`, `sit`, `sit_raise_hand`), less `type_lap`, and its far body take its `.glb` from 360 156 B to 555 716 B, 10 595 B more Brotli.
 
@@ -165,21 +168,21 @@ godot --path godot res://style_b/zone.tscn -- --capture=$PWD/docs/media/art-dire
 
 `--capture=<png>` freezes every clip at a fixed time, saves the 1920 × 1080 render and quits. The scenes are desktop runs of the same project, renderer (GL Compatibility) and camera code as the web export. `godot/style_b/.gdignore` keeps Godot from scanning the folder, so nothing in it is imported or exported: its scripts load each other by path and its models through `GltfModel`, which needs no import. `office_view.tscn` hosts the office scene itself in a 1920 × 1080 render target, so its camera fits the office at zoom 3 of that target, the game's zoom 1 drawn at three times its frame. Captured, the office opens no `/ws`: it brings in a roster of its own, an agent for every workstation of the main room, in turn typing, reading, done or waiting for a permission, waits for each to reach where it belongs ([godot-3d.md](godot-3d.md#where-each-agent-belongs)), the CTO at its desk, its seat picks seeded, so the capture is the same on every run. The image above was captured before those rules, an agent on every seat an agent was then given.
 
-| File                                       | What                                                                                                    |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `scripts/iso-art/blender/build.py`         | The office: `furniture`, `character`, `room`, `extra_room`, `scale`, `catalogue` (godot-3d.md)          |
-| `scripts/iso-art/blender/build_style_b.py` | Stages `zone`, `desk_set`, `cast`, and one JSON line of measurements                                    |
-| `office3d/palette.py`                      | Every colour B uses                                                                                     |
-| `office3d/ergonomics.py`                   | The desk, seat, keyboard and laptop numbers, shared by the models and the poses                         |
-| `office3d/archetypes/`, `props.py`         | Every item by its archetype, the laptop                                                                 |
-| `office3d/shell.py`                        | The cutaway shell of any rectangular layout: floor, slab, walls, partitions, rugs, the entrance door    |
-| `office3d/sitters.py`, `contact_proof.py`  | Each seat's pose and keyboard, and the proof of its contacts in every clip it plays                     |
-| `office3d/walkways.py`                     | The walkable floor, the door, each seat's approach, the CTO's office and break room, the standing spots |
-| `office3d/figure.py`, `figure_motion.py`   | B's own figure at any head ratio, its outfits, its `walk`, `idle` and `raise_hand`                      |
-| `office3d/rig.py`, `seated_pose.py`        | Bone aiming, two-bone limbs, the seated poses and their typing and reading loops                        |
-| `office3d/seated_rest.py`, `clips.py`      | The resting pose on the thighs and its loops, and which seat plays which clip                           |
-| `style_b/zone.py`, `quaternius.py`         | The zone's layout and seats, the pinned Quaternius characters, imported and recoloured                  |
-| `godot/style_b/`                           | `zone.tscn`, `cast_sheet.tscn`, `office_view.tscn`, their scripts and the zone models                   |
+| File                                       | What                                                                                                                 |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `scripts/iso-art/blender/build.py`         | The office: `furniture`, `character`, `cto_office`, `break_room`, `machine_room`, `scale`, `catalogue` (godot-3d.md) |
+| `scripts/iso-art/blender/build_style_b.py` | Stages `zone`, `desk_set`, `cast`, and one JSON line of measurements                                                 |
+| `office3d/palette.py`                      | Every colour B uses                                                                                                  |
+| `office3d/ergonomics.py`                   | The desk, seat, keyboard and laptop numbers, shared by the models and the poses                                      |
+| `office3d/archetypes/`, `props.py`         | Every item by its archetype, the laptop                                                                              |
+| `office3d/shell.py`                        | The cutaway shell of any rectangular layout: floor, slab, walls, partitions, rugs, the entrance door                 |
+| `office3d/sitters.py`, `contact_proof.py`  | Each seat's pose and keyboard, and the proof of its contacts in every clip it plays                                  |
+| `office3d/walkways.py`                     | The walkable floor, the door, each seat's approach, the CTO's office and break room, the standing spots              |
+| `office3d/figure.py`, `figure_motion.py`   | B's own figure at any head ratio, its outfits, its `walk`, `idle` and `raise_hand`                                   |
+| `office3d/rig.py`, `seated_pose.py`        | Bone aiming, two-bone limbs, the seated poses and their typing and reading loops                                     |
+| `office3d/seated_rest.py`, `clips.py`      | The resting pose on the thighs and its loops, and which seat plays which clip                                        |
+| `style_b/zone.py`, `quaternius.py`         | The zone's layout and seats, the pinned Quaternius characters, imported and recoloured                               |
+| `godot/style_b/`                           | `zone.tscn`, `cast_sheet.tscn`, `office_view.tscn`, their scripts and the zone models                                |
 
 Two builds write byte-identical `.glb` files (checked by SHA-256 over two consecutive runs). `build_style_b.py` takes about 13 s, 11 of them the cast, and `build.py` about 9 s.
 

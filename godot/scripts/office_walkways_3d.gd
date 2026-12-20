@@ -48,7 +48,8 @@ static func of(room: OfficeRoom3D) -> OfficeWalkways3D:
 func _read(room: OfficeRoom3D) -> void:
 	region = Rect2i(room.origin, Vector2i(int(room.walkways.cols), int(room.walkways.rows)))
 	_zones = PackedStringArray(room.walkways.get("zones", []))
-	cto_seat_id = room.walkways.get("cto_seat", "")
+	var cto_seat: String = room.walkways.get("cto_seat", "")
+	cto_seat_id = room.key_prefix + cto_seat if not cto_seat.is_empty() else ""
 	var walkable: Array = room.walkways.walkable
 	for grid in [_grid, _grid_outside_cto_office]:
 		grid.region = region
