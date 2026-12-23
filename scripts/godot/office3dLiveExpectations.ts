@@ -14,7 +14,14 @@
  */
 import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
 import type { OfficeLayout } from '../../webview-ui/src/office/types.js';
-import type { FrameBounds, OfficeScene3D, SceneRoom3D, Seat3D } from './office3dExpectations.js';
+import type {
+  Doorway3D,
+  Entrance3D,
+  FrameBounds,
+  OfficeScene3D,
+  SceneRoom3D,
+  Seat3D,
+} from './office3dExpectations.js';
 
 /** A seat with a keyboard before it, the 3D room's marker says. */
 export const WORKSTATION_POSE = 'desk';
@@ -135,7 +142,8 @@ export interface LiveRoom3D {
   /** The text its plaque shows, "" for a room with none. */
   plaque: string;
   colour: Rgb;
-  door: { wall: [number, number]; entry: [number, number] };
+  doorways: Doorway3D[];
+  entrance: Entrance3D;
   /** One string of `0` and `1` per row of the room, from its origin. */
   walkable: string[];
   /** One string per row of the room, from its origin: `C`, `B` or `-`. */
@@ -234,6 +242,17 @@ export function walkableIn(room: LiveRoom3D): TileSet {
   return walkable;
 }
 
+/** Every tile a character may walk on: the rooms' free floor and the wall tile of every open doorway, the only way from one room into the next. */
+function walkableOffice(state: LiveState3D): TileSet {
+  const walkable: TileSet = new Set();
+  for (const room of state.rooms) {
+    for (const tile of walkableIn(room)) walkable.add(tile);
+    for (const doorway of room.doorways)
+      if (doorway.open) walkable.add(tileKey(doorway.wall[0], doorway.wall[1]));
+  }
+  return walkable;
+}
+
 /** The open machine rooms, of `machine` when given. */
 export function machineRooms(state: LiveState3D, machine?: string): LiveRoom3D[] {
   return state.rooms.filter(
@@ -241,10 +260,10 @@ export function machineRooms(state: LiveState3D, machine?: string): LiveRoom3D[]
   );
 }
 
-/** Every step of `trail` to a neighbouring walkable tile of its room, a
- * diagonal one past two walkable tiles, from the entry of the door of the room
- * its place is in to the tile its seat is approached from or to its standing
- * spot. */
+/** Every step of `trail` to a neighbouring walkable tile of the office, a
+ * diagonal one past two walkable tiles, so from room to room only through an
+ * open doorway, from the tile inside the entrance of the room its place is in
+ * to the tile its seat is approached from or to its standing spot. */
 export function trailFailures(
   character: LiveCharacter3D,
   state: LiveState3D,
@@ -256,10 +275,12 @@ export function trailFailures(
   if (trail.length === 0) return [`${label}: walked no tile`];
   const room = state.rooms.find((candidate) => candidate.id === character.room);
   if (!room) return [`${label}: its room ${character.room} is not open`];
-  const walkable = walkableIn(room);
-  const [entryCol, entryRow] = room.door.entry;
-  if (trail[0][0] !== entryCol || trail[0][1] !== entryRow) {
-    failures.push(`${label}: came in at ${trail[0]}, not at its room's door ${room.door.entry}`);
+  const walkable = walkableOffice(state);
+  const [insideCol, insideRow] = room.entrance.inside;
+  if (trail[0][0] !== insideCol || trail[0][1] !== insideRow) {
+    failures.push(
+      `${label}: came in at ${trail[0]}, not inside its room's entrance ${room.entrance.inside}`,
+    );
   }
   for (const [index, [col, row]] of trail.entries()) {
     if (!walkable.has(tileKey(col, row)))

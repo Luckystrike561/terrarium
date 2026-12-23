@@ -13,9 +13,10 @@
  * Office: the real server launches the export into the 3D office
  * (TERRARIUM_GODOT_SCENE=office3d), on the LAN godot:check states its budget
  * for. Its first frame and every byte it fetched are measured against the
- * pixel client's numbers. It opens the CTO's office and the break room at the
- * hub and the server's own machine's room beside them, every module the same
- * size, and each room's module, rebuilt from the placements it published,
+ * pixel client's numbers. It opens the CTO's office at the centre, the break
+ * room east of it, the server's own machine's room south of it and a landing
+ * on each of its other sides, one floor plan of modules the same size, and
+ * each room's module, rebuilt from the placements it published,
  * must hold every item as the manifest's variant of its frame turned to its
  * orientation, have every one of the current client's seats posed by what
  * stands before it (a workstation only where a drawn-up chair faces a
@@ -23,7 +24,7 @@
  * rooms, and be what its kind is: a machine room five workstations with a PC
  * and a kitchen corner, the CTO's office nothing an agent at work may take.
  * It must hold one model per manifest item and frame the office at zoom 1
- * centred on the hub, the frame within the office where the office is larger.
+ * centred on the CTO's office, the frame within the office where the office is larger.
  * The CTO must type at its desk before any agent comes in. Then its /ws runs
  * through the check's proxy and the live agents are taken through
  * `office3dLive.ts`. On a page of its own, whose view was never moved,
@@ -34,8 +35,10 @@
  * antialiased edges, as direction B's reference render is, not at the
  * 640 × 360 frame scaled up. The office full of agents, one hovered, is saved
  * as docs/architecture/img/office3d.png, six agents in the six work states as
- * office3d-icons-zoom1.png, -zoom2.png and -zoom3.png, and the view dragged
- * to two machine plaques and the break room as office3d-machines.png. Before
+ * office3d-icons-zoom1.png, -zoom2.png and -zoom3.png, the floor plan of
+ * three machines as office3d-plan.png, the view dragged to the machine with a
+ * second room as office3d-plan-overflow.png and to two machine plaques and
+ * the break room as office3d-machines.png. Before
  * any agent comes in, the office must hold nothing that decides what covers
  * what other than the depth buffer, its glass aside, and its empty frame must
  * be the same, byte for byte, as each frame-time browser's.
@@ -126,7 +129,12 @@ import {
   seatPoseFailures,
   WORKSTATION_POSE,
 } from './office3dLiveExpectations.js';
-import { MACHINES_IMAGE, showMachines } from './office3dMachines.js';
+import {
+  MACHINES_IMAGE,
+  PLAN_IMAGE,
+  PLAN_OVERFLOW_IMAGE,
+  showMachines,
+} from './office3dMachines.js';
 import {
   bypassFailures,
   checkOcclusion,
@@ -558,7 +566,11 @@ function roomSummary(scene: OfficeScene3D): object {
       size: room.size,
       placements: room.placements.length,
       seats: room.seats.length,
-      door: room.door,
+      doorways: room.doorways
+        .filter((doorway) => doorway.open)
+        .map((doorway) => doorway.side)
+        .join(' '),
+      entrance: room.entrance,
       standingSpots: room.standing.length,
     })),
     placements: scene.rooms.reduce((sum, room) => sum + room.placements.length, 0),
@@ -1022,7 +1034,9 @@ async function main(): Promise<void> {
       OFFICE_IMAGE,
       ...ROSTER_SIZES.map((size) => path.join(IMAGE_DIR, rosterImage(size))),
       ...ICON_ZOOMS.map((zoom) => path.join(IMAGE_DIR, iconImage(zoom))),
-      path.join(IMAGE_DIR, MACHINES_IMAGE),
+      ...[PLAN_IMAGE, PLAN_OVERFLOW_IMAGE, MACHINES_IMAGE].map((image) =>
+        path.join(IMAGE_DIR, image),
+      ),
       SCALE_IMAGE,
       CATALOGUE_IMAGE,
       OCCLUSION_IMAGE,

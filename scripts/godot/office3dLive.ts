@@ -6,11 +6,13 @@
  * the CTO's office, its PC on, and it never becomes one of the characters.
  * Then:
  *
- * - twenty agents join on the server's own machine and come in at their
- *   rooms' doors, which fill four machine rooms of five workstations, walk
- *   the free floor of their room without cutting a corner of furniture to
- *   the tile their seat is approached from, and sit down at a workstation
- *   each, typing, each workstation's PC on, the camera never under zoom 1;
+ * - twenty agents join on the server's own machine and come in through the
+ *   doorway of their room on the CTO's office's side, which fill four
+ *   machine rooms of five workstations, walk the free floor of the office
+ *   from room to room only through open doorways and without cutting a
+ *   corner of furniture to the tile their seat is approached from, and sit
+ *   down at a workstation each, typing, each workstation's PC on, the
+ *   camera never under zoom 1;
  * - six of them, seated side by side, think, type and read at their
  *   workstations, wait for input and are done and walk to the break room,
  *   and are blocked on a permission and walk to the CTO's office: each plays
@@ -19,9 +21,10 @@
  *   2 and 3 around where the six sat, each icon the same size in the frame
  *   at every zoom;
  * - agents join until the machine needs one more room than it has open: the
- *   room opens empty, and agents at work join on until three outnumber the
- *   workstations of the first four rooms, who come in at the new room's own
- *   door and type at its workstations, the camera at zoom 1 throughout;
+ *   room opens empty, joined to the floor plan by a doorway, and agents at
+ *   work join on until three outnumber the workstations of the first four
+ *   rooms, who come in through the new room's entrance and type at its
+ *   workstations, the camera at zoom 1 throughout;
  * - those three and enough others leave for the roster to fit four rooms
  *   again, and the rooms nobody is in close;
  * - quota meters stand as jars on the break room's coffee machine, a hovered
@@ -52,7 +55,7 @@ import type { Page } from '@playwright/test';
 
 import type { OfficeManifest } from '../../core/src/assets/officeManifest.js';
 import { CHARACTER_HIT_HALF_WIDTH } from '../../webview-ui/src/constants.js';
-import { type OfficeScene3D, viewFailures } from './office3dExpectations.js';
+import { floorPlanFailures, type OfficeScene3D, viewFailures } from './office3dExpectations.js';
 import {
   type Activity,
   CLIPS,
@@ -86,7 +89,7 @@ export const DESKS_PER_ROOM = 5;
 const EXTRA_ROOM_AGENTS = 3;
 const READING_TOOL = 'Read';
 const WORKING_TOOL = 'Edit';
-/** Walking in from the door to the farthest seat at 1.5 m a second, sitting, with room to spare. */
+/** Walking in from an entrance to the farthest seat at 1.5 m a second, sitting, with room to spare. */
 export const SETTLE_TIMEOUT_MS = 90_000;
 const CHANGE_TIMEOUT_MS = 5_000;
 const POLL_MS = 100;
@@ -254,7 +257,7 @@ async function withScreensAgreeing(run: LiveRun, state: LiveState3D): Promise<Li
 }
 
 /**
- * Twenty agents in at the doors of their rooms and seated, typing, and the
+ * Twenty agents in through the entrances of their rooms and seated, typing, and the
  * triangles the office then draws: all on the server's own machine, which
  * fills four rooms, or five on each of `machines`, a room each.
  */
@@ -543,8 +546,9 @@ function pointOffCharacters(
  * One agent joins and the machine needs one room more than it has open: the
  * room opens, empty, as the agent takes a free workstation of the rooms
  * before it. Then agents at work join until EXTRA_ROOM_AGENTS outnumber the
- * workstations of those rooms: they come in at the new room's own door and
- * type at its workstations, the camera at zoom 1 throughout.
+ * workstations of those rooms: they come in through the new room's entrance
+ * and type at its workstations, the camera at zoom 1 throughout, the new room
+ * one floor plan with the others.
  */
 export async function growTheOffice(
   run: LiveRun,
@@ -580,6 +584,7 @@ export async function growTheOffice(
     failures.push('an agent sits in the room that opened while workstations are free before it');
   failures.push(
     ...viewFailures('one room more', viewOf(state), run.frame, state.rooms, { fitted: false }),
+    ...floorPlanFailures(state.rooms),
   );
   if (state.zoom !== 1) failures.push(`one room more, at zoom ${state.zoom}`);
   const joining = Array.from(

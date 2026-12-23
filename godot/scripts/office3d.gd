@@ -36,12 +36,13 @@ const BOOT_HOOK := "__terrariumOffice3dBoot"
 
 const FURNITURE_MODEL := "res://models/furniture.glb"
 const CHARACTER_MODEL := "res://models/character.glb"
-## What the first frame needs: the library, the three modules and the figure.
+## What the first frame needs: the library, the four modules and the figure.
 const FIRST_FRAME_MODELS: Array[String] = [
 	FURNITURE_MODEL,
 	OfficeRooms3D.CTO_OFFICE_MODEL,
 	OfficeRooms3D.BREAK_ROOM_MODEL,
 	OfficeRooms3D.MACHINE_ROOM_MODEL,
+	OfficeRooms3D.LANDING_MODEL,
 	CHARACTER_MODEL,
 ]
 ## The modules' load time is noted under this name.
@@ -154,7 +155,7 @@ func _publish_scene(library: FurnitureLibrary3D, worker: Node3D) -> void:
 	var bodies := Character3D.bodies_of(worker)
 	var rooms := []
 	for room in _building.rooms.rooms:
-		rooms.append(_room_scene(room, _building.rooms.walkways_of(room.id)))
+		rooms.append(_room_scene(room, _building.rooms))
 	var scene := {
 		"rooms": rooms,
 		"libraryItems": library.item_ids(),
@@ -171,7 +172,8 @@ func _publish_scene(library: FurnitureLibrary3D, worker: Node3D) -> void:
 
 
 ## What one open room holds, every tile in the office's grid.
-static func _room_scene(room: OfficeRoom3D, walkways: OfficeWalkways3D) -> Dictionary:
+static func _room_scene(room: OfficeRoom3D, office_rooms: OfficeRooms3D) -> Dictionary:
+	var walkways := office_rooms.walkways_of(room.id)
 	var placements := []
 	for index in room.placements.size():
 		var placement: Dictionary = room.placements[index].duplicate()
@@ -204,7 +206,8 @@ static func _room_scene(room: OfficeRoom3D, walkways: OfficeWalkways3D) -> Dicti
 		"size": [walkways.region.size.x, walkways.region.size.y],
 		"placements": placements,
 		"seats": seats,
-		"door": {"wall": [walkways.wall.x, walkways.wall.y], "entry": [walkways.entry.x, walkways.entry.y]},
+		"doorways": LiveCheckHook3D.doorways_of(room),
+		"entrance": LiveCheckHook3D.entrance_of(office_rooms.entrance_of(room.id)),
 		"standing": standing,
 		"zones": room.walkways.get("zones", []),
 		"ctoSeat": walkways.cto_seat_id,

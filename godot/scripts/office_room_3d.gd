@@ -2,21 +2,25 @@ class_name OfficeRoom3D
 extends Node3D
 
 ## A room Blender generated from a layout: its shell (floor, slab, walls,
-## glass, rugs, the entrance door) with a copy of every furniture item the
-## layout places, each set at its marker in the state the layout gives it,
-## and the laptop of every workstation no PC serves. The markers' glTF
-## extras say what goes where: `uid` marks a placed item (uid, frame, item,
-## orientation, state, col, row), `seat` a seat (seat, col, row, facing,
-## pose, keyboard, area, reserved, approach) at its sitter's root on the
-## floor, `prop` a sitter's laptop (prop, seat), the Door marker the face of
-## the entrance door (wall, entry) and the Walkways marker where characters
-## walk (cols, rows, walkable, zones, standing, cto_seat).
+## glass, rugs, its two doorways each built closed and open) with a copy of
+## every furniture item the layout places, each set at its marker in the
+## state the layout gives it, and the laptop of every workstation no PC
+## serves. The markers' glTF extras say what goes where: `uid` marks a placed
+## item (uid, frame, item, orientation, state, col, row), `seat` a seat
+## (seat, col, row, facing, pose, keyboard, area, reserved, approach) at its
+## sitter's root on the floor, `prop` a sitter's laptop (prop, seat),
+## `doorway` one of its doorways at the middle of its opening (doorway,
+## wall, front, behind, closed, open: the side, its tiles and the names of
+## its two meshes) and the Walkways marker where characters walk (cols,
+## rows, walkable, zones, standing, cto_seat).
 ##
 ## A room opened at an origin tile stands that many tiles along the office's
-## grid, and everything it reports (tiles, seats' roots, the door) is in the
-## office's grid and space. A room opened with a key prefix names its seats,
-## their keyboards, its placements and the CTO's seat with it, so the copies
-## of one model opened side by side never share a name.
+## grid, and everything it reports (tiles, seats' roots, its doorways) is in
+## the office's grid and space. A room opened with a key prefix names its
+## seats, their keyboards, its placements and the CTO's seat with it, so the
+## copies of one model opened side by side never share a name. A doorway
+## stands closed, a stretch of wall, until the office opens it onto the room
+## beside.
 ##
 ## A machine room belongs to one machine and carries its marks: the plaque
 ## on its back wall and the band round its plinth, in the machine's colour.
@@ -24,8 +28,10 @@ extends Node3D
 const PLACEMENT_KEY := "uid"
 const SEAT_KEY := "seat"
 const PROP_KEY := "prop"
-const DOOR := "Door"
+const DOORWAY_KEY := "doorway"
 const WALKWAYS := "Walkways"
+const WEST := "west"
+const NORTH := "north"
 ## A seat with a keyboard before it; any other seat is a lounge seat.
 const WORKSTATION_POSE := "desk"
 ## The shell's meshes the marks stand on.
@@ -35,7 +41,7 @@ const SLAB := "slab"
 
 ## Its id among the office's rooms, kept while it is open, never reused.
 var id := 0
-## The module it is a copy of: `cto_office`, `break_room` or `machine_room`.
+## The module it is a copy of: `cto_office`, `break_room`, `machine_room` or `landing`.
 var model := ""
 ## The office tile its own tile (0, 0) stands on.
 var origin := Vector2i.ZERO
@@ -54,9 +60,8 @@ var models: Array[Node3D] = []
 var seats: Array[Seat] = []
 ## Every laptop placed for a sitter, by seat id.
 var props: Dictionary[String, Node3D] = {}
-## The Door marker's extras, empty when the room has none, and its transform in the office's space.
-var door: Dictionary = {}
-var door_transform := Transform3D.IDENTITY
+## Its doorways by side, `west` and `north`, in the office's grid.
+var doorways: Dictionary[String, Doorway] = {}
 ## The Walkways marker's extras, empty when the room has none.
 var walkways: Dictionary = {}
 var _shell: Node3D
@@ -80,7 +85,7 @@ class Seat:
 	var area: String
 	## In the CTO's office.
 	var is_reserved: bool
-	## Whether the door reaches the tile it is sat down on from.
+	## Whether the doorways reach the tile it is sat down on from.
 	var has_approach: bool
 	var approach: Vector2i
 	## The sitter's root, on the floor under the seat point, turned to the sitter's facing.
@@ -88,6 +93,27 @@ class Seat:
 
 	func is_workstation() -> bool:
 		return pose == WORKSTATION_POSE
+
+
+## A doorway in one of the room's two back walls, onto the room beside it there.
+class Doorway:
+	## `west` or `north`.
+	var side: String
+	## The wall tile its opening stands on.
+	var wall: Vector2i
+	## The floor tile before it in this room.
+	var front: Vector2i
+	## The floor tile behind it, in the room beside.
+	var behind: Vector2i
+	var is_open := false
+	var _closed: Node3D
+	var _opened: Node3D
+
+	## Shows the opening, its leaf and the floor joining the room beside, or the stretch of wall it is cut from.
+	func stand(open: bool) -> void:
+		is_open = open
+		_closed.visible = not open
+		_opened.visible = open
 
 
 ## Null, with the reason logged, when the room cannot be read or places an
@@ -140,9 +166,12 @@ func _read_markers(shell: Node3D, library: FurnitureLibrary3D) -> bool:
 			props[key_prefix + extras.seat] = prop
 		elif extras.has(SEAT_KEY):
 			seats.append(_seat_of(extras, marker.transform))
-		elif marker.name == DOOR:
-			door = extras
-			door_transform = _in_office(marker.transform)
+		elif extras.has(DOORWAY_KEY):
+			var doorway := _doorway_of(extras, shell)
+			if doorway == null:
+				push_error("[Godot] the room's %s doorway names meshes its shell lacks" % extras.doorway)
+				return false
+			doorways[doorway.side] = doorway
 		elif marker.name == WALKWAYS:
 			walkways = extras
 	return true
@@ -165,6 +194,24 @@ func _seat_of(extras: Dictionary, marker: Transform3D) -> Seat:
 		seat.approach = origin + Vector2i(int(approach[0]), int(approach[1]))
 	seat.transform = _in_office(marker)
 	return seat
+
+
+func _doorway_of(extras: Dictionary, shell: Node3D) -> Doorway:
+	var doorway := Doorway.new()
+	doorway.side = extras.doorway
+	doorway.wall = origin + _tile(extras.wall)
+	doorway.front = origin + _tile(extras.front)
+	doorway.behind = origin + _tile(extras.behind)
+	doorway._closed = shell.find_child(extras.closed, true, false) as Node3D
+	doorway._opened = shell.find_child(extras.open, true, false) as Node3D
+	if doorway._closed == null or doorway._opened == null:
+		return null
+	doorway.stand(false)
+	return doorway
+
+
+static func _tile(value: Variant) -> Vector2i:
+	return Vector2i(int(value[0]), int(value[1]))
 
 
 ## A transform in the room's own space, in the office's.
