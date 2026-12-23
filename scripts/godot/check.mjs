@@ -93,8 +93,10 @@ const GODOT_WHEEL_GESTURE_GAP_MS = 150;
 /** A trackpad swipe: many small wheel events in quick succession. */
 const WHEEL_BURST_EVENTS = 10;
 const WHEEL_BURST_DELTA_PX = 10;
-/** How many times a burst the check itself held up for a gesture gap is sent. */
+/** How many times a burst that may have reached Godot as two gestures is sent. */
 const WHEEL_BURST_ATTEMPTS = 3;
+/** The page global the burst's wheel and frame times are recorded in. */
+const WHEEL_BURST_PROBE = '__terrariumWheelBurst';
 /** The page every check draws the office in: twice its 640 × 360 frame, so every frame pixel is a 2 × 2 block. */
 const WIDE_SCREEN = screenOf({ width: 1280, height: 720 });
 /**
@@ -591,17 +593,17 @@ async function checkZoomSteps(page, screen, reference, layout, prefix = '') {
 
 /**
  * Sends a trackpad swipe's burst of small wheel events, which must zoom one
- * step, not one per event. A burst the check held up for a whole gesture gap
- * between two events (a pause of the browser or of the check itself, either
- * of which holds up the event's acknowledgement) is no burst: the view is
- * wheeled back out and the burst sent again.
+ * step, not one per event. A burst that may have reached Godot with a whole
+ * gesture gap between two events (a pause of the browser, of the check or a
+ * long frame) is no burst: the view is wheeled back out and the burst sent
+ * again.
  */
 async function checkWheelBurst(page, screen, layout, anchor, prefix) {
   for (let attempt = 1; ; attempt++) {
     await page.waitForTimeout(GODOT_WHEEL_GESTURE_GAP_MS);
     const before = await readView(page);
     await page.mouse.move(anchor.x, anchor.y);
-    const widestGapMs = await sendWheelBurst(page);
+    const burst = await sendWheelBurst(page);
     const expected = zoomedView(layout, screen, before, anchor, before.zoom + 1);
     try {
       await settledView(page, (v) => v.zoom !== before.zoom, `${prefix}wheel burst`);
@@ -611,29 +613,61 @@ async function checkWheelBurst(page, screen, layout, anchor, prefix) {
     await page.waitForTimeout(GODOT_WHEEL_GESTURE_GAP_MS * 2);
     const view = await readView(page);
     if (sameView(view, expected)) return [];
-    if (widestGapMs < GODOT_WHEEL_GESTURE_GAP_MS || attempt === WHEEL_BURST_ATTEMPTS) {
+    const godotGapMs = burst.wheelGapMs + burst.frameMs;
+    if (godotGapMs < GODOT_WHEEL_GESTURE_GAP_MS || attempt === WHEEL_BURST_ATTEMPTS) {
       return [
-        `${prefix}wheel burst: ${WHEEL_BURST_EVENTS} events at most ${widestGapMs} ms apart from ${JSON.stringify(before)} gave ${JSON.stringify(view)}, expected one step to ${JSON.stringify(expected)}`,
+        `${prefix}wheel burst: ${WHEEL_BURST_EVENTS} events at most ${burst.wheelGapMs} ms apart, frames at most ${burst.frameMs} ms, from ${JSON.stringify(before)} gave ${JSON.stringify(view)}, expected one step to ${JSON.stringify(expected)}`,
       ];
     }
     console.log(
-      `[godot:check] ${prefix}wheel burst held up ${widestGapMs} ms between two events, sent again`,
+      `[godot:check] ${prefix}wheel burst held up: ${burst.wheelGapMs} ms between two events and frames of up to ${burst.frameMs} ms, sent again`,
     );
     await wheelOutTo(page, before.zoom);
   }
 }
 
-/** Sends WHEEL_BURST_EVENTS small wheel events one after another: the widest gap between two, in ms. */
+/**
+ * Sends WHEEL_BURST_EVENTS small wheel events one after another: the widest
+ * gap between two as the page got them, and the longest frame meanwhile.
+ * Godot stamps an event on the frame that handles it, up to a frame after the
+ * page got it, so it may see two events that much further apart.
+ */
 async function sendWheelBurst(page) {
-  let widestGapMs = 0;
-  let last = null;
+  await page.evaluate((key) => {
+    const probe = { wheels: [], frames: [], recording: true };
+    const onWheel = (event) => probe.wheels.push(event.timeStamp);
+    const onFrame = (time) => {
+      probe.frames.push(time);
+      if (probe.recording) requestAnimationFrame(onFrame);
+    };
+    probe.stop = () => {
+      probe.recording = false;
+      removeEventListener('wheel', onWheel, true);
+    };
+    addEventListener('wheel', onWheel, true);
+    requestAnimationFrame(onFrame);
+    globalThis[key] = probe;
+  }, WHEEL_BURST_PROBE);
   for (let i = 0; i < WHEEL_BURST_EVENTS; i++) {
     await page.mouse.wheel(0, -WHEEL_BURST_DELTA_PX);
-    const now = Date.now();
-    if (last !== null) widestGapMs = Math.max(widestGapMs, now - last);
-    last = now;
   }
-  return widestGapMs;
+  return page.evaluate(
+    (key) =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => {
+          const probe = globalThis[key];
+          probe.stop();
+          delete globalThis[key];
+          const widest = (times) =>
+            times.slice(1).reduce((most, time, i) => Math.max(most, time - times[i]), 0);
+          resolve({
+            wheelGapMs: Math.round(widest(probe.wheels)),
+            frameMs: Math.round(widest(probe.frames)),
+          });
+        });
+      }),
+    WHEEL_BURST_PROBE,
+  );
 }
 
 /** Wheels out one notch at a time, each a gesture of its own, until the view is at `zoom`. */
