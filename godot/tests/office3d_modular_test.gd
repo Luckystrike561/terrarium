@@ -21,7 +21,9 @@ extends Node
 ## - every machine room carries a plaque with its machine's name, the next
 ##   ones numbered, renamed live, and its colour is stable;
 ## - the camera stays at zoom 1 or more, centred on the CTO's office, and
-##   scrolls over an office larger than the frame;
+##   scrolls over an office larger than the frame, and in a frame of any
+##   shape a window gives it puts every point where the 32 x 16 projection
+##   does;
 ## - the machine room holds DESKS_PER_ROOM workstations and a kitchen corner.
 
 const FURNITURE_MODEL := "res://models/furniture.glb"
@@ -38,6 +40,10 @@ const MACHINES := [
 	{"id": WORK, "name": "work"},
 ]
 const KITCHEN_ITEMS: Array[String] = ["FRIDGE", "KITCHEN_COUNTER", "SMALL_TABLE"]
+## The frames aspect expand gives 16:9, 16:10, 4:3 and 21:9 windows.
+const FRAME_SHAPES: Array[Vector2i] = [Vector2i(640, 360), Vector2i(640, 400), Vector2i(640, 480), Vector2i(853, 360)]
+## How far, in frame px, the camera's own projection may land from frame_point's.
+const PROJECTION_TOLERANCE_PX := 0.01
 
 var _library: FurnitureLibrary3D
 
@@ -360,7 +366,8 @@ func test_rooms_never_overlap_and_never_move() -> PackedStringArray:
 
 
 func test_camera_stays_readable_and_scrolls() -> PackedStringArray:
-	var office := _open_office()
+	var host := _frame_host(FRAME_SHAPES[0])
+	var office := _open_office(host)
 	var failures := PackedStringArray()
 	if office.camera.zoom < OfficeCamera3D.ZOOM_MIN:
 		failures.append("the hub alone is framed at zoom %.3f" % office.camera.zoom)
@@ -386,7 +393,30 @@ func test_camera_stays_readable_and_scrolls() -> PackedStringArray:
 	_apply(office, [_created(100, "machine-0")])
 	if office.camera.origin_px != origin:
 		failures.append("a room opening moved the view the user scrolled from %s to %s" % [origin, office.camera.origin_px])
-	office.free()
+	host.free()
+	return failures
+
+
+func test_camera_fits_every_frame_shape() -> PackedStringArray:
+	var failures := PackedStringArray()
+	for shape in FRAME_SHAPES:
+		var host := _frame_host(shape)
+		var office := _open_office(host)
+		var frame := Vector2(shape)
+		for point in office.building.corners():
+			var drawn := office.camera.unproject_position(point)
+			var expected := office.camera.frame_point(point)
+			if drawn.distance_to(expected) > PROJECTION_TOLERANCE_PX:
+				failures.append("%s frame: %s is drawn at %s, not on the grid at %s" % [shape, point, drawn, expected])
+				break
+		var office_rect := _frame_rect(office, office.building.corners())
+		for axis: int in [Vector2.AXIS_X, Vector2.AXIS_Y]:
+			if office_rect.size[axis] <= frame[axis]:
+				if absf(office_rect.get_center()[axis] - frame[axis] / 2) > 1.0:
+					failures.append("%s frame: the office fits on axis %d but is not centred in it" % [shape, axis])
+			elif office_rect.position[axis] > 0.5 or office_rect.end[axis] < frame[axis] - 0.5:
+				failures.append("%s frame: the office spans %s, leaving the frame bare on axis %d" % [shape, office_rect, axis])
+		host.free()
 	return failures
 
 
@@ -414,7 +444,16 @@ func test_machine_room_has_its_desks_and_a_kitchen_corner() -> PackedStringArray
 	return failures
 
 
-func _open_office() -> Office:
+## A viewport of `size` frame px to open an office in, whatever the window's
+## shape gives the tree's own.
+func _frame_host(size: Vector2i) -> SubViewport:
+	var host := SubViewport.new()
+	host.size = size
+	add_child(host)
+	return host
+
+
+func _open_office(parent: Node = self) -> Office:
 	var office := Office.new()
 	office.camera = OfficeCamera3D.new()
 	office.add_child(office.camera)
@@ -422,7 +461,7 @@ func _open_office() -> Office:
 	random.seed = SEED
 	office.building = OfficeBuilding3D.open(_library, GltfModel.instantiate(CHARACTER_MODEL), random)
 	office.add_child(office.building)
-	add_child(office)
+	parent.add_child(office)
 	office.building.live.seat_cto()
 	office.camera.fit(office.building.corners(), office.building.focus())
 	office.building.changed.connect(func() -> void: office.camera.fit(office.building.corners(), office.building.focus()))

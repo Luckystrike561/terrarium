@@ -35,7 +35,7 @@ func _ready() -> void:
 	_camera.set_view(zoom, Vector2i(int(frame.x / 2), int(frame.y / 2) - TILES * ISO_TILE_HEIGHT_PX * zoom / 2))
 	await RenderingServer.frame_post_draw
 	if OS.has_feature("web"):
-		var view := {"zoom": _camera.zoom, "zoomMin": OfficeCamera3D.ZOOM_MIN, "zoomMax": OfficeCamera3D.ZOOM_MAX, "elevationDeg": _camera.elevation_deg, "originX": _camera.origin_px.x, "originY": _camera.origin_px.y, "tiles": TILES}
+		var view := {"zoom": _camera.zoom, "zoomMin": OfficeCamera3D.ZOOM_MIN, "zoomMax": OfficeCamera3D.ZOOM_MAX, "elevationDeg": _camera.elevation_deg, "originX": _camera.origin_px.x, "originY": _camera.origin_px.y, "tiles": TILES, "frameWidth": int(frame.x), "frameHeight": int(frame.y)}
 		JavaScriptBridge.eval("window.%s = %s" % [VIEW_HOOK, JSON.stringify(view)])
 
 
