@@ -7,11 +7,12 @@
  * the CTO's office, the rest of the idle ones in the break room, only agents
  * at work at a workstation of their own machine's rooms), opens exactly the
  * machine rooms the roster needs (a room for every five agents, one at
- * least), holds the camera at zoom 1 on the hub, every overlay in the frame,
+ * least), every room one floor plan with the CTO's office, holds the camera
+ * at zoom 1 on the CTO's office, every overlay in the frame,
  * and is saved as docs/architecture/img/office3d-roster-<n>.png. Then every
  * agent leaves before the next roster joins.
  */
-import { viewFailures } from './office3dExpectations.js';
+import { floorPlanFailures, viewFailures } from './office3dExpectations.js';
 import {
   type LiveRun,
   readLive3D,
@@ -94,6 +95,7 @@ async function proveRoster(
     ...placeFailures(state, run.scene),
     ...ctoFailures(state, run.scene),
     ...viewFailures('the open rooms', viewOf(state), run.frame, state.rooms, { fitted: true }),
+    ...floorPlanFailures(state.rooms),
     ...overlayFailures('the fitted view', state, run.frame),
   ];
   for (const [index, id] of ids.entries()) {

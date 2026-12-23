@@ -1,7 +1,7 @@
 """Builds the 3D office's models in direction B and exports them as glTF for
 the Godot client.
 
-    blender -b --factory-startup -P scripts/iso-art/blender/build.py -- [--stages furniture,character,cto_office,break_room,machine_room,scale,catalogue]
+    blender -b --factory-startup -P scripts/iso-art/blender/build.py -- [--stages furniture,character,cto_office,break_room,machine_room,landing,scale,catalogue]
 
 `furniture` builds every item of the office manifest by its archetype and
 the laptop a workstation with no PC calls for, bakes their occlusion one by
@@ -11,16 +11,17 @@ one, saves sources/furniture.blend and exports godot/models/furniture.glb.
 (`type`) and reading with its hands on it (`read`), and its rest, hands on
 its thighs (`sit`) or one raised (`sit_raise_hand`), names the agents'
 outfits and the CTO's, saves sources/character.blend and exports
-godot/models/character.glb. `cto_office`, `break_room` and `machine_room`
-each generate one module of the modular office (`office3d/modules.py`)
-from the manifest: they build its shell, refuse a shell whose parts
-overlap, lay out where characters walk and set the entrance door on the
-wall, seat a sitter on every seat and prove its soles on its floor, its
-thighs on its seat's cushion and a workstation's hands on its keys, on
-every frame of every seated clip the seat plays, bake the shell with every
-item and laptop standing in it, and export godot/models/<stage>.glb with
-the markers that place the furniture, the seats, their laptops, the door
-and the walkways: the module's layout is its source, so it has no .blend.
+godot/models/character.glb. `cto_office`, `break_room`, `machine_room` and
+`landing` each generate one module of the modular office
+(`office3d/modules.py`) from the manifest: they build its shell with its
+two doorways closed and open, refuse a shell whose parts overlap either
+way, lay out where characters walk, seat a sitter on every seat and prove
+its soles on its floor, its thighs on its seat's cushion and a
+workstation's hands on its keys, on every frame of every seated clip the
+seat plays, bake the shell with every item and laptop standing in it, and
+export godot/models/<stage>.glb with the markers that place the furniture,
+the seats, their laptops, the doorways and the walkways: the module's
+layout is its source, so it has no .blend.
 `scale` and `catalogue` do the same, with no one living in them, for the
 scale check's and the catalogue's layouts into scale.glb and
 catalogue.glb. Prints each stage's timings, counts, sizes and proofs as one
@@ -54,13 +55,13 @@ from office3d.manifest import OfficeManifest, load_manifest  # noqa: E402
 from office3d.markers import add_plan_markers, add_seat_markers, placement_matrix  # noqa: E402
 from office3d.materials import Palette  # noqa: E402
 from office3d.meshes import MeshBuilder  # noqa: E402
-from office3d.modules import break_room_layout, cto_office_layout, machine_room_layout  # noqa: E402
+from office3d.modules import break_room_layout, cto_office_layout, landing_layout, machine_room_layout  # noqa: E402
 from office3d.occlusion import OcclusionBake, bake_occlusion  # noqa: E402
 from office3d.overlaps import overlapping_parts  # noqa: E402
 from office3d.placements import OfficePlan, plan_office  # noqa: E402
 from office3d.seated_pose import CONTACT_TOLERANCE, VertexGroups, bake_reading_loop, bake_typing_loop, millimetres, solve_seated_pose, standing_sole_gap_mm  # noqa: E402
 from office3d.seated_rest import RestLoop, bake_raising_loop, bake_sitting_loop, solve_resting_pose  # noqa: E402
-from office3d.shell import build_shell, entrance_face  # noqa: E402
+from office3d.shell import CLOSED, OPEN, Shell, build_shell, doorway_frame  # noqa: E402
 from office3d.showcase import catalogue_layout, scale_check_layout  # noqa: E402
 from office3d.sitters import DESK_POSE, Sitter, plan_sitters  # noqa: E402
 from office3d.walkways import Walkways, plan_walkways  # noqa: E402
@@ -73,7 +74,7 @@ MANIFEST_PATH = ASSETS_DIR / "office-manifest.json"
 SOURCES_DIR = SCRIPT_DIR / "sources"
 CHARACTER_SOURCE = SOURCES_DIR / "character.blend"
 MODELS_DIR = REPO_ROOT / "godot/models"
-STAGES = ("furniture", "character", "cto_office", "break_room", "machine_room", "scale", "catalogue")
+STAGES = ("furniture", "character", "cto_office", "break_room", "machine_room", "landing", "scale", "catalogue")
 
 FURNITURE_BAKE = OcclusionBake(distance_units=0.35, strength=0.65)
 """Direction B's contact occlusion: soft, short, no sun's shadow, so nothing goes crisp or black."""
@@ -191,6 +192,10 @@ def stage_machine_room(manifest: OfficeManifest) -> dict[str, object]:
     return _furnished_room(manifest, machine_room_layout(manifest), "machine_room", lived_in=True)
 
 
+def stage_landing(manifest: OfficeManifest) -> dict[str, object]:
+    return _furnished_room(manifest, landing_layout(manifest), "landing", lived_in=True)
+
+
 def stage_scale(manifest: OfficeManifest) -> dict[str, object]:
     return _furnished_room(manifest, scale_check_layout(manifest), "scale", lived_in=False)
 
@@ -207,16 +212,18 @@ def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str, l
     """Generates the shell of `layout`, checks it, bakes it with the layout's
     furniture (and, `lived_in`, its workstations' laptops) standing in it,
     and exports it with its markers as godot/models/<name>.glb. A room
-    `lived_in` also has its walkways laid out, its entrance door on the wall
-    and every sitter's contacts proved, and carries the markers of its seats,
-    door and walkways."""
+    `lived_in` is a module of the office: it also has its walkways laid out
+    and its two doorways cut, built closed and open, the shell checked and
+    baked once with every doorway closed and once with every one open, and
+    every sitter's contacts proved, and carries the markers of its seats,
+    doorways and walkways."""
     reset_scene()
     palette = Palette()
     plan = plan_office(manifest, layout)
     sitters = plan_sitters(plan)
     walkways = plan_walkways(layout, plan) if lived_in else None
-    shell = build_shell(layout, _occluder_rects(plan), palette, entrance=walkways.door if walkways is not None else None)
-    overlaps = overlapping_parts(shell.solids)
+    shell = build_shell(layout, _occluder_rects(plan), palette, doorways=walkways.doorways if walkways is not None else ())
+    overlaps = [pair for way in (CLOSED, OPEN) for pair in overlapping_parts([*shell.solids, *shell.standing(way)])]
     if overlaps:
         raise RuntimeError(f"{len(overlaps)} overlapping parts in the shell, first {overlaps[0]}")
     library = build_library(manifest, palette)
@@ -226,20 +233,18 @@ def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str, l
     for entry in library:
         for obj in [*entry.meshes, entry.root]:
             bpy.data.objects.remove(obj)
-    for glass in shell.glass:
-        glass.hide_render = True
-    bake_seconds = bake_occlusion(shell.baked, ROOM_BAKE)
-    for glass in shell.glass:
-        glass.hide_render = False
+    bake_seconds = _bake_shell(shell)
     for obj in [copy for copies in [*placed.values(), *props.values()] for copy in copies]:
         bpy.data.objects.remove(obj)
     markers = add_plan_markers(plan)
     if walkways is not None:
-        markers += add_seat_markers(layout, sitters, walkways, entrance_face(layout, walkways.door))
+        faces = {doorway.side: doorway_frame(layout, doorway).origin for doorway in walkways.doorways}
+        names = {parts.doorway.side: (parts.closed.name, parts.opened.name) for parts in shell.doorways}
+        markers += add_seat_markers(layout, sitters, walkways, faces, names)
     started = time.perf_counter()
     path = MODELS_DIR / f"{name}.glb"
     export_glb(path)
-    triangles = {part.name: triangle_count(part) for part in shell.parts}
+    triangles = {part.name: triangle_count(part) for part in [*shell.parts, *shell.standing(CLOSED), *shell.standing(OPEN)]}
     return {
         "placements": len(plan.items),
         "seats": len(plan.seats),
@@ -247,11 +252,34 @@ def _furnished_room(manifest: OfficeManifest, layout: OfficeLayout, name: str, l
         "overlapping_parts": len(overlaps),
         "triangles": sum(triangles.values()),
         "triangles_by_part": triangles,
-        **({"walkways": _walkways_summary(sitters, walkways), "contacts": _contact_summary(contacts)} if walkways is not None else {}),
+        **({"walkways": _walkways_summary(sitters, walkways)} if walkways is not None else {}),
+        **({"contacts": _contact_summary(contacts)} if contacts else {}),
         "occlusion_bake_s": round(bake_seconds, 2),
         "export_s": round(time.perf_counter() - started, 2),
         "bytes": path.stat().st_size,
     }
+
+
+def _bake_shell(shell: Shell) -> float:
+    """Bakes the shell's occlusion with every doorway closed, then the open
+    doorways' parts with every one open, the glass out of both, and returns
+    the seconds taken: a doorway's two ways fill the same space, so only one
+    of them stands while a bake sees it."""
+    for part in [*shell.glass, *shell.standing(OPEN)]:
+        part.hide_render = True
+    seconds = bake_occlusion([*shell.baked, *shell.standing(CLOSED)], ROOM_BAKE)
+    opened = shell.standing(OPEN)
+    if opened:
+        for part in shell.standing(CLOSED):
+            part.hide_render = True
+        for part in opened:
+            part.hide_render = False
+        seconds += bake_occlusion(opened, ROOM_BAKE)
+        for part in shell.standing(CLOSED):
+            part.hide_render = False
+    for part in shell.glass:
+        part.hide_render = False
+    return seconds
 
 
 def _occluder_rects(plan: OfficePlan) -> list[tuple[float, float, float, float]]:
@@ -301,7 +329,8 @@ def _keyboards(sitters: list[Sitter], placed: dict[str, list[bpy.types.Object]],
 def _walkways_summary(sitters: list[Sitter], walkways: Walkways) -> dict[str, object]:
     agent_seats = [sitter for sitter in sitters if sitter.seat.id not in walkways.reserved_seats]
     return {
-        "door": {"wall": list(walkways.door.wall), "entry": list(walkways.door.entry)},
+        "doorways": {doorway.side: {"wall": list(doorway.wall), "front": list(doorway.front)} for doorway in walkways.doorways},
+        "doorway_meets": [list(tile) for tile in walkways.meets],
         "walkable_tiles": len(walkways.walkable),
         "standing_spots": len(walkways.standing),
         "reserved_seats": sorted(walkways.reserved_seats),
@@ -353,6 +382,7 @@ STAGE_RUNNERS: dict[str, Callable[[OfficeManifest], dict[str, object]]] = {
     "cto_office": stage_cto_office,
     "break_room": stage_break_room,
     "machine_room": stage_machine_room,
+    "landing": stage_landing,
     "scale": stage_scale,
     "catalogue": stage_catalogue,
 }

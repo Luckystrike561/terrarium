@@ -32,7 +32,7 @@ from .materials import Palette
 from .meshes import NO_BEVEL, Bevel, MeshBuilder, Placement, Vec3
 from .placements import CARPET_TOP, GLASS_FRAME_THICKNESS
 from .units import height_m
-from .walkways import Door
+from .walkways import NORTH, WEST, Doorway
 
 WALL_THICKNESS = 0.15
 WALL_HEIGHT = height_m(40)
@@ -65,21 +65,25 @@ DOOR_THICKNESS = 0.04
 DOOR_GAP = 0.03
 DOOR_OPEN_RAD = 1.75
 """An open door turned a little past square into the room behind the glass."""
-ENTRANCE_LEAF_WIDTH = 0.9
-ENTRANCE_LEAF_HEIGHT = 1.85
+LEAF_WIDTH = 0.9
+LEAF_HEIGHT = 1.85
 """Under the 1.99 m wall with its casing's head on top: the manifest's walls leave no room for a taller door."""
-ENTRANCE_LEAF_DEPTH = 0.03
-ENTRANCE_CASING = 0.05
-ENTRANCE_CASING_DEPTH = 0.04
-"""The charcoal casing stands proud of the oak leaf, as a frame stands round a door set in the wall."""
-ENTRANCE_GROOVES = (0.35, 0.7)
+LEAF_DEPTH = 0.03
+LEAF_STANDOFF = 0.02
+"""The open leaf rests this far off the wall's face, clear of the baseboard."""
+CASING = 0.05
+CASING_DEPTH = 0.04
+"""The charcoal casing stands proud of the wall round the opening, as a frame stands round a door set in the wall."""
+LEAF_GROOVES = (0.35, 0.7)
 """Heights of the leaf's two grooves, as shares of its height, as the zone's door has them."""
-ENTRANCE_GROOVE = (0.004, 0.012)
+LEAF_GROOVE = (0.004, 0.012)
 """A groove's depth proud of the leaf and its height."""
-ENTRANCE_HANDLE = (0.12, 0.03, 0.02)
-ENTRANCE_HANDLE_HEIGHT = 1.0
-ENTRANCE_HANDLE_INSET = 0.1
-"""The handle's outer end this far in from the leaf's edge."""
+LEAF_HANDLE = (0.12, 0.03, 0.02)
+LEAF_HANDLE_HEIGHT = 1.0
+LEAF_HANDLE_INSET = 0.1
+"""The handle's outer end this far in from the leaf's free edge."""
+CLOSED = "closed"
+OPEN = "open"
 
 RUG_FIELD_RISE = 0.002
 RUG_THICKNESS = CARPET_TOP - RUG_FIELD_RISE
@@ -144,6 +148,19 @@ class NearCells:
 
 
 @dataclass(frozen=True, slots=True)
+class DoorwayParts:
+    """A doorway's two ways of standing, only one of which the scene shows:
+    `closed`, the stretch of wall it is cut from, and `opened`, the opening
+    in its charcoal casing with the walnut leaf swung back flat against the
+    wall, the floor behind the wall that joins the module beside, and the
+    wall that carries the line of that module's back wall on to this one's."""
+
+    doorway: Doorway
+    closed: bpy.types.Object
+    opened: bpy.types.Object
+
+
+@dataclass(frozen=True, slots=True)
 class Shell:
     floor: bpy.types.Object
     slab: bpy.types.Object
@@ -153,9 +170,11 @@ class Shell:
     highlights: bpy.types.Object
     """The panes' diagonal streaks, apart from the panes: two on one pane lie side by side and their bounds would meet."""
     rugs: bpy.types.Object | None
+    doorways: tuple[DoorwayParts, ...] = ()
 
     @property
     def parts(self) -> list[bpy.types.Object]:
+        """Every part always shown."""
         return [part for part in (self.floor, self.slab, self.walls, self.frames, self.panes, self.highlights, self.rugs) if part is not None and part.data.polygons]
 
     @property
@@ -165,13 +184,17 @@ class Shell:
 
     @property
     def baked(self) -> list[bpy.types.Object]:
-        """What the occlusion bake writes into: everything but the glass."""
+        """What the occlusion bake writes into: every part always shown but the glass."""
         return [part for part in self.parts if part not in self.glass]
 
     @property
     def solids(self) -> list[bpy.types.Object]:
-        """The parts no two of which may share any volume."""
+        """The parts always shown no two of which may share any volume."""
         return [part for part in self.parts if part not in (self.floor, self.slab, self.highlights)]
+
+    def standing(self, way: str) -> list[bpy.types.Object]:
+        """Every doorway's part for `way`: CLOSED or OPEN."""
+        return [parts.closed if way == CLOSED else parts.opened for parts in self.doorways]
 
 
 def floor_rect(layout: OfficeLayout) -> FloorRect:
@@ -195,12 +218,13 @@ def build_shell(
     occluders: Sequence[tuple[float, float, float, float]],
     colors: Palette,
     door_leaves: bool = False,
-    entrance: Door | None = None,
+    doorways: Sequence[Doorway] = (),
 ) -> Shell:
     """The shell of `layout`. `occluders` are the grid rectangles (col and row
     from, col and row to) of whatever stands on the floor, near which the
     floor is cut finely; `door_leaves` stands an open door in every opening
-    of a partition, and `entrance` a closed door on the solid wall."""
+    of a partition, and each of `doorways` is cut from the solid wall it
+    stands on and built both ways it may stand (DoorwayParts)."""
     rect = floor_rect(layout)
     room = _room_rect(rect)
     runs = partition_runs(layout)
@@ -208,15 +232,29 @@ def build_shell(
     for run in runs:
         _add_glass_run(frames, panes, highlights, run, door_leaves)
     rugs = _rugs(layout)
+    openings = {doorway.side: _opening(doorway_frame(layout, doorway)) for doorway in doorways}
     return Shell(
         floor=_floor(room, _near_cells(rect, room, list(occluders), runs)).to_object("floor", colors),
         slab=_slab(rect).to_object("slab", colors),
-        walls=_walls(rect, room, runs, entrance_frame(layout, entrance) if entrance is not None else None).to_object("walls", colors),
+        walls=_walls(rect, room, runs, openings).to_object("walls", colors),
         frames=frames.to_object("partition_frames", colors),
         panes=panes.to_object("partition_glass", colors),
         highlights=highlights.to_object("partition_highlights", colors),
         rugs=rugs.to_object("rugs", colors) if rugs is not None else None,
+        doorways=tuple(
+            DoorwayParts(
+                doorway,
+                _closed_doorway(doorway_frame(layout, doorway)).to_object(doorway_part_name(doorway, CLOSED), colors),
+                _open_doorway(rect, room, doorway, doorway_frame(layout, doorway)).to_object(doorway_part_name(doorway, OPEN), colors),
+            )
+            for doorway in doorways
+        ),
     )
+
+
+def doorway_part_name(doorway: Doorway, way: str) -> str:
+    """The mesh the Godot scene shows or hides for `doorway` standing `way`: `doorway_west_open`."""
+    return f"doorway_{doorway.side}_{way}"
 
 
 def _room_rect(rect: FloorRect) -> FloorRect:
@@ -224,19 +262,20 @@ def _room_rect(rect: FloorRect) -> FloorRect:
     return FloorRect(math.ceil(rect.col_min - EPSILON), rect.col_max, math.ceil(rect.row_min - EPSILON), rect.row_max)
 
 
-def entrance_frame(layout: OfficeLayout, door: Door) -> WallFrame:
-    """The room face of the wall the entrance door stands on, centred on its wall tile."""
+def doorway_frame(layout: OfficeLayout, doorway: Doorway) -> WallFrame:
+    """The room face of the wall a doorway is cut in, centred on its wall tile, `along` toward its leaf."""
     room = _room_rect(floor_rect(layout))
-    col, row = door.wall
-    if door.inward == (0, 1):
+    col, row = doorway.wall
+    if doorway.side == NORTH:
         return WallFrame(Vector((col + 0.5, -room.row_min, 0.0)), Vector((1.0, 0.0, 0.0)), Vector((0.0, -1.0, 0.0)))
     return WallFrame(Vector((room.col_min, -(row + 0.5), 0.0)), Vector((0.0, -1.0, 0.0)), Vector((1.0, 0.0, 0.0)))
 
 
-def entrance_face(layout: OfficeLayout, door: Door) -> Vector:
-    """The floor point at the middle of the entrance door's leaf, where an agent comes in and goes out."""
-    frame = entrance_frame(layout, door)
-    return frame.origin + frame.inward * ENTRANCE_LEAF_DEPTH
+def _opening(frame: WallFrame) -> tuple[float, float]:
+    """The stretch of the wall's face a doorway takes, from and to along its line: x for a north wall, row for a west wall."""
+    if frame.along.x != 0:
+        return (frame.origin.x - 0.5, frame.origin.x + 0.5)
+    return (-frame.origin.y - 0.5, -frame.origin.y + 0.5)
 
 
 def _has_back_wall(layout: OfficeLayout, row_min: int, col_min: int, col_max: int) -> bool:
@@ -348,8 +387,9 @@ def _near_cells(rect: FloorRect, room: FloorRect, occluders: list[tuple[float, f
     return NearCells(mask, rect.col_min, rect.row_min)
 
 
-def _floor(room: FloorRect, near: NearCells) -> MeshBuilder:
-    builder = MeshBuilder()
+def _floor(room: FloorRect, near: NearCells, builder: MeshBuilder | None = None) -> MeshBuilder:
+    """Walnut planks over `room`, into `builder` when given."""
+    builder = builder if builder is not None else MeshBuilder()
     strips = round((room.row_max - room.row_min) / PLANK_WIDTH)
     width = (room.row_max - room.row_min) / strips
     for strip in range(strips):
@@ -404,39 +444,37 @@ def _slab(rect: FloorRect) -> MeshBuilder:
     return builder
 
 
-def _walls(rect: FloorRect, room: FloorRect, runs: list[GlassRun], entrance: WallFrame | None) -> MeshBuilder:
+def _walls(rect: FloorRect, room: FloorRect, runs: list[GlassRun], openings: dict[str, tuple[float, float]]) -> MeshBuilder:
     """The back wall along the room's -row edge and the side wall along its
     -col edge, whichever the layout has, the side wall reaching into the
     corner: their room faces cut for the bake, their cut tops and open ends
     in the shade, a baseboard on each room face, broken where a partition
-    meets it, and the entrance door on its face. Faces the camera never sees
-    are not built."""
+    meets it, and the stretch `openings` gives each wall left out for its
+    doorway. Faces the camera never sees are not built."""
     builder = MeshBuilder()
     height, bands = WALL_HEIGHT, WALL_BANDS - 1
-    door_reach = ENTRANCE_LEAF_WIDTH / 2 + ENTRANCE_CASING
     if room.row_min > rect.row_min:
         face, back = -room.row_min, -rect.row_min
-        builder.add_quad_grid([(room.col_min, face, 0), (rect.col_max, face, 0), (rect.col_max, face, height), (room.col_min, face, height)], palette.WALL, round((rect.col_max - room.col_min) / WALL_CELL), bands)
-        builder.add_quad_grid([(rect.col_min, face, height), (rect.col_max, face, height), (rect.col_max, back, height), (rect.col_min, back, height)], palette.WALL_SHADE, 0)
+        cut = [openings[NORTH]] if NORTH in openings else []
+        for low, high in _broken(room.col_min, rect.col_max, cut):
+            builder.add_quad_grid([(low, face, 0), (high, face, 0), (high, face, height), (low, face, height)], palette.WALL, round((high - low) / WALL_CELL), bands)
+        for low, high in _broken(rect.col_min, rect.col_max, cut):
+            builder.add_quad_grid([(low, face, height), (high, face, height), (high, back, height), (low, back, height)], palette.WALL_SHADE, 0)
         builder.add_quad_grid([(rect.col_max, face, 0), (rect.col_max, back, 0), (rect.col_max, back, height), (rect.col_max, face, height)], palette.WALL_SHADE, 0, bands)
         gaps = [(line - FRAME / 2, line + FRAME / 2) for line in (run.line for run in runs if run.along == ROWS and abs(run.start - room.row_min) < EPSILON)]
-        if entrance is not None and entrance.along.x != 0:
-            gaps.append((entrance.origin.x - door_reach, entrance.origin.x + door_reach))
         start = room.col_min + (BASEBOARD_DEPTH if room.col_min > rect.col_min else 0.0)
-        for low, high in _broken(start, rect.col_max, gaps):
+        for low, high in _broken(start, rect.col_max, gaps + cut):
             _baseboard(builder, (low, face - BASEBOARD_DEPTH), (high, face))
     if room.col_min > rect.col_min:
         face, back = room.col_min, rect.col_min
-        builder.add_quad_grid([(face, -rect.row_max, 0), (face, -room.row_min, 0), (face, -room.row_min, height), (face, -rect.row_max, height)], palette.WALL, round((rect.row_max - room.row_min) / WALL_CELL), bands)
-        builder.add_quad_grid([(back, -rect.row_max, height), (face, -rect.row_max, height), (face, -room.row_min, height), (back, -room.row_min, height)], palette.WALL_SHADE, 0)
+        cut = [openings[WEST]] if WEST in openings else []
+        for low, high in _broken(room.row_min, rect.row_max, cut):
+            builder.add_quad_grid([(face, -high, 0), (face, -low, 0), (face, -low, height), (face, -high, height)], palette.WALL, round((high - low) / WALL_CELL), bands)
+            builder.add_quad_grid([(back, -high, height), (face, -high, height), (face, -low, height), (back, -low, height)], palette.WALL_SHADE, 0)
         builder.add_quad_grid([(back, -rect.row_max, 0), (face, -rect.row_max, 0), (face, -rect.row_max, height), (back, -rect.row_max, height)], palette.WALL_SHADE, 0, bands)
         gaps = [(line - FRAME / 2, line + FRAME / 2) for line in (run.line for run in runs if run.along == COLS and abs(run.start - room.col_min) < EPSILON)]
-        if entrance is not None and entrance.along.y != 0:
-            gaps.append((-entrance.origin.y - door_reach, -entrance.origin.y + door_reach))
-        for low, high in _broken(room.row_min, rect.row_max, gaps):
+        for low, high in _broken(room.row_min, rect.row_max, gaps + cut):
             _baseboard(builder, (face, -high), (face + BASEBOARD_DEPTH, -low))
-    if entrance is not None:
-        _entrance(builder, entrance)
     return builder
 
 
@@ -450,24 +488,113 @@ def _broken(start: float, end: float, gaps: list[tuple[float, float]]) -> list[t
     return [(a, b) for a, b in stretches if b - a > EPSILON]
 
 
-def _entrance(builder: MeshBuilder, frame: WallFrame) -> None:
-    """A closed oak leaf with two grooves and a handle, in a charcoal casing
-    standing proud of it, on the wall's room face."""
-    half = ENTRANCE_LEAF_WIDTH / 2
-    leaf, casing = ENTRANCE_LEAF_DEPTH, ENTRANCE_CASING_DEPTH
-    _on_wall(builder, frame, (-half, half), (0.0, leaf), (0.0, ENTRANCE_LEAF_HEIGHT), palette.OAK, SMALL_CHAMFER, (2, 4))
-    groove_depth, groove_height = ENTRANCE_GROOVE
-    for share in ENTRANCE_GROOVES:
-        z = ENTRANCE_LEAF_HEIGHT * share
-        _on_wall(builder, frame, (-half + 0.06, half - 0.06), (leaf, leaf + groove_depth), (z - groove_height / 2, z + groove_height / 2), palette.OAK_SHADE, NO_BEVEL)
-    handle_length, handle_depth, handle_height = ENTRANCE_HANDLE
-    handle_end = half - ENTRANCE_HANDLE_INSET
-    handle_z = (ENTRANCE_HANDLE_HEIGHT - handle_height / 2, ENTRANCE_HANDLE_HEIGHT + handle_height / 2)
-    _on_wall(builder, frame, (handle_end - handle_length, handle_end), (leaf, leaf + handle_depth), handle_z, palette.CHARCOAL, FINE_CHAMFER)
-    for low, high in ((-half - ENTRANCE_CASING, -half), (half, half + ENTRANCE_CASING)):
-        _on_wall(builder, frame, (low, high), (0.0, casing), (0.0, ENTRANCE_LEAF_HEIGHT), palette.CHARCOAL, FINE_CHAMFER)
-    head = (ENTRANCE_LEAF_HEIGHT, ENTRANCE_LEAF_HEIGHT + ENTRANCE_CASING)
-    _on_wall(builder, frame, (-half - ENTRANCE_CASING, half + ENTRANCE_CASING), (0.0, casing), head, palette.CHARCOAL, FINE_CHAMFER)
+def _closed_doorway(frame: WallFrame) -> MeshBuilder:
+    """The stretch of wall a doorway is cut from: its face, its cut top and its baseboard, as the rest of the wall has them."""
+    builder = MeshBuilder()
+    _face_quad(builder, frame, (-0.5, 0.5), (0.0, WALL_HEIGHT), palette.WALL, WALL_BANDS - 1)
+    _top_quad(builder, frame, (-0.5, 0.5))
+    _on_wall(builder, frame, (-0.5, 0.5), (0.0, BASEBOARD_DEPTH), (0.0, BASEBOARD_HEIGHT), palette.BASEBOARD, NO_BEVEL, (round(1 / WALL_CELL) - 1, 0))
+    return builder
+
+
+def _open_doorway(rect: FloorRect, room: FloorRect, doorway: Doorway, frame: WallFrame) -> MeshBuilder:
+    """The opening cut through the wall, its lintel, its visible jamb and the
+    floor across its sill, the charcoal casing round it, the walnut leaf swung
+    back flat against the wall beside it, the floor behind the wall that
+    joins the module beside, and the stretch of wall that carries that
+    module's back wall on to this one's corner."""
+    builder = MeshBuilder()
+    half = LEAF_WIDTH / 2
+    _face_quad(builder, frame, (-0.5, 0.5), (LEAF_HEIGHT + CASING, WALL_HEIGHT), palette.WALL, 0)
+    _top_quad(builder, frame, (-0.5, 0.5))
+    _quad_facing(builder, [_on_frame(frame, -half, out, z) for out, z in ((-WALL_THICKNESS, 0.0), (0.0, 0.0), (0.0, LEAF_HEIGHT), (-WALL_THICKNESS, LEAF_HEIGHT))], frame.along, palette.WALL_SHADE, 0, 0)
+    _quad_facing(builder, [_on_frame(frame, along, out, 0.0) for along, out in ((-half, -WALL_THICKNESS), (half, -WALL_THICKNESS), (half, 0.0), (-half, 0.0))], Vector((0.0, 0.0, 1.0)), palette.FLOOR, 0, 0)
+    for low, high in ((-0.5, -half), (half, 0.5)):
+        _on_wall(builder, frame, (low, high), (0.0, CASING_DEPTH), (0.0, LEAF_HEIGHT), palette.CHARCOAL, FINE_CHAMFER)
+    _on_wall(builder, frame, (-0.5, 0.5), (0.0, CASING_DEPTH), (LEAF_HEIGHT, LEAF_HEIGHT + CASING), palette.CHARCOAL, FINE_CHAMFER)
+    _leaf(builder, frame, 0.5 + DOOR_GAP)
+    _joining_floor(builder, rect, room, doorway)
+    _joining_wall(builder, rect, room, doorway)
+    return builder
+
+
+def _leaf(builder: MeshBuilder, frame: WallFrame, hinge: float) -> None:
+    """The walnut leaf, hinged at `hinge` along the wall, swung back flat against it, with two grooves and a handle at its free edge."""
+    leaf = (LEAF_STANDOFF, LEAF_STANDOFF + LEAF_DEPTH)
+    free_edge = hinge + LEAF_WIDTH
+    _on_wall(builder, frame, (hinge, free_edge), leaf, (0.0, LEAF_HEIGHT), palette.DOOR, SMALL_CHAMFER, (2, 4))
+    groove_depth, groove_height = LEAF_GROOVE
+    for share in LEAF_GROOVES:
+        z = LEAF_HEIGHT * share
+        _on_wall(builder, frame, (hinge + 0.06, free_edge - 0.06), (leaf[1], leaf[1] + groove_depth), (z - groove_height / 2, z + groove_height / 2), palette.DOOR_SHADE, NO_BEVEL)
+    handle_length, handle_depth, handle_height = LEAF_HANDLE
+    handle_end = free_edge - LEAF_HANDLE_INSET
+    handle_z = (LEAF_HANDLE_HEIGHT - handle_height / 2, LEAF_HANDLE_HEIGHT + handle_height / 2)
+    _on_wall(builder, frame, (handle_end - handle_length, handle_end), (leaf[1], leaf[1] + handle_depth), handle_z, palette.CHARCOAL, FINE_CHAMFER)
+
+
+def _joining_floor(builder: MeshBuilder, rect: FloorRect, room: FloorRect, doorway: Doorway) -> None:
+    """The planks and slab behind the wall, from the module's grid edge to
+    the wall's back: the floor of the module beside runs on over it to this
+    wall, with the slab's face under its open end."""
+    edge = 0.0
+    top, bottom = -SLAB_SINK, -SLAB_DEPTH
+    if doorway.side == WEST:
+        planks = FloorRect(edge, rect.col_min, room.row_min, room.row_max)
+        x0, x1, y0, y1 = edge, rect.col_min, -rect.row_max, -rect.row_min
+        builder.add_quad_grid([(x0, y0, bottom), (x1, y0, bottom), (x1, y0, top), (x0, y0, top)], palette.SLAB_EDGE, 0, 1)
+    else:
+        planks = FloorRect(room.col_min, room.col_max, edge, rect.row_min)
+        x0, x1, y0, y1 = rect.col_min, rect.col_max, -rect.row_min, edge
+        builder.add_quad_grid([(x1, y0, bottom), (x1, y1, bottom), (x1, y1, top), (x1, y0, top)], palette.SLAB_EDGE, 0, 1)
+    builder.add_quad_grid([(x0, y0, top), (x1, y0, top), (x1, y1, top), (x0, y1, top)], palette.SLAB_EDGE, 0)
+    cells = NearCells(np.zeros((1, 1), dtype=bool), planks.col_min, planks.row_min)
+    _floor(planks, cells, builder)
+
+
+def _joining_wall(builder: MeshBuilder, rect: FloorRect, room: FloorRect, doorway: Doorway) -> None:
+    """The stretch of the other back wall across the module's grid edge,
+    behind this wall's corner: with a module west, its north wall runs on
+    west over the floor behind the side wall to meet the north wall of the
+    module beside, and with a module north, its west wall runs on north to
+    meet the west wall of that one."""
+    height, edge = WALL_HEIGHT, 0.0
+    if doorway.side == WEST:
+        face, back = -room.row_min, -rect.row_min
+        builder.add_quad_grid([(edge, face, 0), (rect.col_min, face, 0), (rect.col_min, face, height), (edge, face, height)], palette.WALL, round((rect.col_min - edge) / WALL_CELL), WALL_BANDS - 1)
+        builder.add_quad_grid([(edge, face, height), (rect.col_min, face, height), (rect.col_min, back, height), (edge, back, height)], palette.WALL_SHADE, 0)
+        _baseboard(builder, (edge, face - BASEBOARD_DEPTH), (rect.col_min, face))
+    else:
+        face, back = room.col_min, rect.col_min
+        builder.add_quad_grid([(face, -rect.row_min, 0), (face, edge, 0), (face, edge, height), (face, -rect.row_min, height)], palette.WALL, round((rect.row_min - edge) / WALL_CELL), WALL_BANDS - 1)
+        builder.add_quad_grid([(back, -rect.row_min, height), (face, -rect.row_min, height), (face, edge, height), (back, edge, height)], palette.WALL_SHADE, 0)
+        _baseboard(builder, (face, -rect.row_min), (face + BASEBOARD_DEPTH, edge))
+
+
+def _on_frame(frame: WallFrame, along: float, out: float, z: float) -> Vec3:
+    """A point `along` the wall from the frame's origin, `out` from its face into the room and `z` up."""
+    point = frame.origin + frame.along * along + frame.inward * out
+    return (point.x, point.y, z)
+
+
+def _face_quad(builder: MeshBuilder, frame: WallFrame, along: tuple[float, float], z: tuple[float, float], color: str, bands: int) -> None:
+    """A stretch of the wall's room face, cut every WALL_CELL along it for the bake."""
+    corners = [_on_frame(frame, a, 0.0, h) for a, h in ((along[0], z[0]), (along[1], z[0]), (along[1], z[1]), (along[0], z[1]))]
+    _quad_facing(builder, corners, frame.inward, color, round((along[1] - along[0]) / WALL_CELL), bands)
+
+
+def _top_quad(builder: MeshBuilder, frame: WallFrame, along: tuple[float, float]) -> None:
+    """The wall's cut top over a stretch of it, in the shade."""
+    corners = [_on_frame(frame, a, out, WALL_HEIGHT) for a, out in ((along[0], -WALL_THICKNESS), (along[1], -WALL_THICKNESS), (along[1], 0.0), (along[0], 0.0))]
+    _quad_facing(builder, corners, Vector((0.0, 0.0, 1.0)), palette.WALL_SHADE, 0, 0)
+
+
+def _quad_facing(builder: MeshBuilder, corners: list[Vec3], normal: Vector, color: str, cuts: int, cuts_v: int) -> None:
+    """A flat quad turned to face `normal`: its corners reversed when they run clockwise seen from that side."""
+    a, b, d = (Vector(corner) for corner in (corners[0], corners[1], corners[3]))
+    if (b - a).cross(d - a).dot(normal) < 0:
+        corners = [corners[1], corners[0], corners[3], corners[2]]
+    builder.add_quad_grid(corners, color, cuts, cuts_v)
 
 
 def _on_wall(

@@ -44,7 +44,7 @@ export interface Seat3D {
   area: string;
   /** In the CTO's office: never given to an agent. */
   reserved: boolean;
-  /** The tile it is sat down on from, null when the door reaches none. */
+  /** The tile it is sat down on from, null when the doorways reach none. */
   approach: [number, number] | null;
   /** Height of the sitter's root: the floor under the seat, or a rug's top. */
   rootHeight: number;
@@ -60,7 +60,26 @@ export interface FrameBounds {
   bottom: number;
 }
 
-export type RoomModel3D = 'cto_office' | 'break_room' | 'machine_room';
+export type RoomModel3D = 'cto_office' | 'break_room' | 'machine_room' | 'landing';
+
+/** One of a room's two doorways, its tiles in the office's grid. */
+export interface Doorway3D {
+  /** The back wall it is cut in. */
+  side: 'west' | 'north';
+  wall: [number, number];
+  /** The floor tile before it in its room. */
+  front: [number, number];
+  /** The floor tile behind it, in the room beside. */
+  behind: [number, number];
+  /** Whether it stands open onto a room beside, or closed into its wall. */
+  open: boolean;
+}
+
+/** Where a room is entered from the CTO's office's side: a doorway's wall tile and the room's floor tile before it. */
+export interface Entrance3D {
+  wall: [number, number];
+  inside: [number, number];
+}
 
 /** One open room as `office3d.gd`'s SCENE_HOOK publishes it: placements and zones in the module's own tiles, the rest in the office's. */
 export interface SceneRoom3D {
@@ -73,9 +92,9 @@ export interface SceneRoom3D {
   size: [number, number];
   placements: PlacedModel3D[];
   seats: Seat3D[];
-  /** The wall tile the entrance door stands on and the floor tile before it. */
-  door: { wall: [number, number]; entry: [number, number] };
-  /** Where agents stand, nearest the door first: the CTO's office's and the break room's spots among them. */
+  doorways: Doorway3D[];
+  entrance: Entrance3D;
+  /** Where agents stand, nearest a doorway first: the CTO's office's and the break room's spots among them. */
   standing: Array<[number, number]>;
   /** One string per row, a character per tile: `C` the CTO's office, `B` the break room, `-` neither. */
   zones: string[];
@@ -242,7 +261,7 @@ export function placementFailures(room: SceneRoom3D, manifest: OfficeManifest): 
 /** The current client's seats of the module exactly (in the office's tiles,
  * named after the room), each turned to its facing, its sitter's root on the
  * floor or a rug, reserved exactly when the current client keeps it for the
- * CTO, and approached from a tile the door reaches unless reserved. */
+ * CTO, and approached from a tile the doorways reach unless reserved. */
 export function seatFailures(
   room: SceneRoom3D,
   layout: OfficeLayout,
@@ -286,7 +305,7 @@ export function seatFailures(
       );
     }
     if (!seat.reserved && seat.approach === null)
-      failures.push(`seat ${seat.id}: the door reaches no tile beside it`);
+      failures.push(`seat ${seat.id}: the doorways reach no tile beside it`);
   }
   return failures;
 }
@@ -310,11 +329,13 @@ const MODULE_ZONES: Record<RoomModel3D, string> = {
   cto_office: 'C',
   break_room: 'B',
   machine_room: '-',
+  landing: '-',
 };
 
 /** What each kind of module must be: a machine room five workstations with a
  * PC each and a kitchen corner, the CTO's office nothing an agent at work may
- * take, the break room a coffee machine, and who holds the CTO's seat. */
+ * take, the break room a coffee machine, a landing no seat at all, and who
+ * holds the CTO's seat. */
 export function moduleFailures(room: SceneRoom3D, layout: OfficeLayout): string[] {
   const failures: string[] = [];
   const items = room.placements.map((placement) => placement.item);
@@ -350,29 +371,42 @@ export function moduleFailures(room: SceneRoom3D, layout: OfficeLayout): string[
     for (const item of MACHINE_ROOM_ITEMS)
       if (!items.includes(item)) failures.push(`the kitchen corner has no ${item}`);
   }
-  failures.push(...doorFailures(room));
+  if (room.model === 'landing' && room.seats.length > 0)
+    failures.push(`a landing has ${room.seats.length} seats`);
+  failures.push(...doorwayFailures(room));
   return failures;
 }
 
-/** The door a wall tile of the module's back walls, its entry the floor tile before it. */
-function doorFailures(room: SceneRoom3D): string[] {
-  const [wallCol, wallRow] = [
-    room.door.wall[0] - room.origin[0],
-    room.door.wall[1] - room.origin[1],
-  ];
-  const [entryCol, entryRow] = [
-    room.door.entry[0] - room.origin[0],
-    room.door.entry[1] - room.origin[1],
-  ];
+/** A doorway in the middle of each of the module's two back walls, its
+ * front the floor tile before it and its behind the tile past the wall in
+ * the module beside. */
+function doorwayFailures(room: SceneRoom3D): string[] {
+  const middle = [Math.floor(room.size[0] / 2), Math.floor(room.size[1] / 2)];
+  const expected: Record<string, Array<[number, number]>> = {
+    west: [
+      [0, middle[1]],
+      [1, middle[1]],
+      [-1, middle[1]],
+    ],
+    north: [
+      [middle[0], 0],
+      [middle[0], 1],
+      [middle[0], -1],
+    ],
+  };
   const failures: string[] = [];
-  if (wallCol !== 0 && wallRow !== 0)
-    failures.push(`the door stands at module tile ${wallCol},${wallRow}, not on a back wall`);
-  if (Math.abs(entryCol - wallCol) + Math.abs(entryRow - wallRow) !== 1)
-    failures.push(
-      `the door's entry ${entryCol},${entryRow} is not beside its wall ${wallCol},${wallRow}`,
-    );
-  if (entryCol < 1 || entryRow < 1 || entryCol >= room.size[0] || entryRow >= room.size[1])
-    failures.push(`the door's entry ${entryCol},${entryRow} is not floor of the module`);
+  if (room.doorways.length !== 2) failures.push(`${room.doorways.length} doorways, not 2`);
+  for (const doorway of room.doorways) {
+    const tiles = expected[doorway.side];
+    const actual = [doorway.wall, doorway.front, doorway.behind].map(([col, row]) => [
+      col - room.origin[0],
+      row - room.origin[1],
+    ]);
+    if (actual.join(';') !== tiles?.join(';'))
+      failures.push(
+        `the ${doorway.side} doorway's wall, front and behind are ${actual.join(' ')} in the module`,
+      );
+  }
   return failures;
 }
 
@@ -423,15 +457,17 @@ export function zoneFailures(room: SceneRoom3D, layout: OfficeLayout): string[] 
   return failures;
 }
 
-/** The first frame opens the CTO's office and the break room, both unowned,
- * and the server's own machine's room, every module the same size, on the
- * grid's cells (a module and its two tiles of gap apart). */
+/** The first frame opens the CTO's office at the centre, the break room east
+ * of it, the server's own machine's room south of it and a landing on each
+ * of its other two sides, every module the same size and one floor plan. */
 export function openingFailures(scene: OfficeScene3D): string[] {
   const failures: string[] = [];
   const expected: Array<[RoomModel3D, string, [number, number]]> = [
     ['cto_office', '', [0, 0]],
     ['break_room', '', [CELL_PITCH[0], 0]],
-    ['machine_room', LOCAL_MACHINE, [CELL_PITCH[0], CELL_PITCH[1]]],
+    ['machine_room', LOCAL_MACHINE, [0, CELL_PITCH[1]]],
+    ['landing', '', [0, -CELL_PITCH[1]]],
+    ['landing', '', [-CELL_PITCH[0], 0]],
   ];
   if (scene.rooms.length !== expected.length)
     failures.push(`${scene.rooms.length} rooms open at the first frame, not ${expected.length}`);
@@ -444,31 +480,93 @@ export function openingFailures(scene: OfficeScene3D): string[] {
       );
     if (room.origin.join() !== origin.join())
       failures.push(`room ${index} starts at ${room.origin}, not ${origin}`);
-    if (room.size.join() !== scene.rooms[0].size.join())
-      failures.push(
-        `room ${index} is ${room.size.join(' × ')}, not ${scene.rooms[0].size.join(' × ')}`,
-      );
+    if (room.size.join() !== CELL_PITCH.join())
+      failures.push(`room ${index} is ${room.size.join(' × ')}, not ${CELL_PITCH.join(' × ')}`);
   });
+  return [...failures, ...floorPlanFailures(scene.rooms)];
+}
+
+/** A room as far as the floor plan goes: where its cell starts, its size and its doorways. */
+interface PlanRoom {
+  id: number;
+  model: string;
+  origin: [number, number];
+  size: [number, number];
+  doorways: Doorway3D[];
+}
+
+/**
+ * One floor plan: rooms side by side on the grid's cells, never two on one,
+ * each doorway open exactly where a room stands beyond it so none opens onto
+ * the void, an open door in each of the CTO's office's four walls, and every
+ * room reached from the CTO's office through open doorways.
+ */
+export function floorPlanFailures(rooms: readonly PlanRoom[]): string[] {
+  const failures: string[] = [];
+  const byCell = new Map(
+    rooms.map((room) => [
+      `${room.origin[0] / room.size[0]},${room.origin[1] / room.size[1]}`,
+      room,
+    ]),
+  );
+  if (byCell.size !== rooms.length) failures.push('two rooms share a cell');
+  const beside = (room: PlanRoom, [dc, dr]: [number, number]) =>
+    byCell.get(`${room.origin[0] / room.size[0] + dc},${room.origin[1] / room.size[1] + dr}`);
+  const isOpen = (room: PlanRoom | undefined, side: Doorway3D['side']) =>
+    room?.doorways.some((doorway) => doorway.side === side && doorway.open) ?? false;
+  for (const room of rooms) {
+    if (room.origin[0] % room.size[0] !== 0 || room.origin[1] % room.size[1] !== 0)
+      failures.push(`room ${room.id} starts at ${room.origin}, off the grid's cells`);
+    for (const doorway of room.doorways)
+      if (doorway.open !== (beside(room, BEYOND[doorway.side]) !== undefined))
+        failures.push(
+          `room ${room.id}'s ${doorway.side} doorway ${doorway.open ? 'opens onto the void' : 'stays closed with a room beyond it'}`,
+        );
+  }
+  const cto = rooms.find((room) => room.model === 'cto_office');
+  if (!cto) return [...failures, 'no CTO office'];
+  const doors: Record<string, boolean> = {
+    west: isOpen(cto, 'west'),
+    north: isOpen(cto, 'north'),
+    east: isOpen(beside(cto, [1, 0]), 'west'),
+    south: isOpen(beside(cto, [0, 1]), 'north'),
+  };
+  for (const [wall, open] of Object.entries(doors))
+    if (!open) failures.push(`the CTO's office has no open door in its ${wall} wall`);
+  const reached = new Set([cto.id]);
+  const queue = [cto];
+  for (let room = queue.shift(); room; room = queue.shift()) {
+    const next = [
+      isOpen(room, 'west') ? beside(room, BEYOND.west) : undefined,
+      isOpen(room, 'north') ? beside(room, BEYOND.north) : undefined,
+      isOpen(beside(room, [1, 0]), 'west') ? beside(room, [1, 0]) : undefined,
+      isOpen(beside(room, [0, 1]), 'north') ? beside(room, [0, 1]) : undefined,
+    ];
+    for (const through of next)
+      if (through && !reached.has(through.id)) {
+        reached.add(through.id);
+        queue.push(through);
+      }
+  }
+  for (const room of rooms)
+    if (!reached.has(room.id))
+      failures.push(`room ${room.id}, a ${room.model}, is not reached through doorways`);
   return failures;
 }
 
-/** Tiles from one cell of the grid to the next: the module's size and its gap. */
-const CELL_PITCH: [number, number] = [12, 10];
+/** The cell a doorway in each back wall leads into. */
+const BEYOND: Record<Doorway3D['side'], [number, number]> = { west: [-1, 0], north: [0, -1] };
+/** Tiles from one cell of the grid to the next: the module's size, as rooms share their walls. */
+const CELL_PITCH: [number, number] = [10, 8];
 const LOCAL_MACHINE = 'local';
 const FRAME_CENTRE_TOLERANCE_PX = 1;
 
-/** The middle of the hub's floor, in office tiles: where the camera looks first. */
+/** The middle of the CTO's office, in office tiles: where the camera looks first. */
 export function hubMiddle(
   rooms: ReadonlyArray<{ model: string; origin: [number, number]; size: [number, number] }>,
 ): [number, number] {
-  const hub = rooms.filter((room) => room.model !== 'machine_room');
-  const [minCol, minRow, maxCol, maxRow] = [
-    Math.min(...hub.map((room) => room.origin[0])),
-    Math.min(...hub.map((room) => room.origin[1])),
-    Math.max(...hub.map((room) => room.origin[0] + room.size[0])),
-    Math.max(...hub.map((room) => room.origin[1] + room.size[1])),
-  ];
-  return [(minCol + maxCol) / 2, (minRow + maxRow) / 2];
+  const cto = rooms.find((room) => room.model === 'cto_office')!;
+  return [cto.origin[0] + cto.size[0] / 2, cto.origin[1] + cto.size[1] / 2];
 }
 
 /** Where office tile (`col`, `row`), `heightM` metres up, lands in the frame: the 32 × 16 projection, a metre spanning cos(30)·32/√2 px at zoom 1. */

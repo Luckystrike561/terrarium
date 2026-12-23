@@ -18,6 +18,9 @@ SLAB_EDGE = FLOOR_SEAM
 
 OAK = "#c98e5d"
 OAK_SHADE = "#b77a49"
+DOOR = FLOOR
+DOOR_SHADE = FLOOR_SEAM
+"""The doorways' leaves: walnut, as the floor, grooved in its seams' brown, in their charcoal casings."""
 
 CHARCOAL = "#333537"
 GLASS = "#a9c7c3"

@@ -10,16 +10,18 @@ node's `extras` metadata:
   keyboard: the uid of the PC it types on, empty otherwise, area: the
   layout's area label of its tile, reserved: whether it is in the CTO's
   office, and approach: the [col, row] it is sat down on from, absent when
-  the door reaches no tile beside it),
+  the doorways reach no tile beside it),
 - `Prop-<seat id>`: the laptop a sitter at a desk types on when no PC
   serves it, at the sitter's root and facing (prop, seat),
-- `Door`: on the floor at the face of the room's door, turned into the
-  room (wall and entry: the [col, row] of the wall tile and of the floor
-  tile in front of it),
+- `Doorway-<side>`: one per doorway, on the floor at the middle of its
+  opening on the wall's room face, turned into the room (doorway: `west` or
+  `north`, wall, front and behind: the [col, row] of its wall tile, of the
+  floor tile before it and of the one behind it in the module beside,
+  closed and open: the names of the meshes it stands as either way),
 - `Walkways`: where characters walk (cols, rows, walkable: one string of
   `0` and `1` per row, zones: one string per row, `C` on a tile of the
   CTO's office, `B` on one of the break room, `-` on any other, standing:
-  the [col, row] of every standing spot, nearest the door first, and
+  the [col, row] of every standing spot, nearest a doorway first, and
   cto_seat: the CTO's own seat's id, empty when the layout has none).
 """
 
@@ -37,7 +39,7 @@ from .walkways import Walkways
 PLACE_PREFIX = "Place-"
 SEAT_PREFIX = "Seat-"
 PROP_PREFIX = "Prop-"
-DOOR = "Door"
+DOORWAY_PREFIX = "Doorway-"
 WALKWAYS = "Walkways"
 WALKABLE = "1"
 BLOCKED = "0"
@@ -63,8 +65,10 @@ def add_plan_markers(plan: OfficePlan) -> list[bpy.types.Object]:
     return markers
 
 
-def add_seat_markers(layout: OfficeLayout, sitters: list[Sitter], walkways: Walkways, door_face: Vector) -> list[bpy.types.Object]:
-    """Markers for every seat and laptop, the door at `door_face` and the walkways."""
+def add_seat_markers(layout: OfficeLayout, sitters: list[Sitter], walkways: Walkways, doorway_faces: dict[str, Vector], doorway_parts: dict[str, tuple[str, str]]) -> list[bpy.types.Object]:
+    """Markers for every seat and laptop, every doorway at its face in
+    `doorway_faces` naming its meshes in `doorway_parts` (closed, open), and
+    the walkways."""
     markers = []
     for sitter in sitters:
         seat = sitter.seat
@@ -83,9 +87,11 @@ def add_seat_markers(layout: OfficeLayout, sitters: list[Sitter], walkways: Walk
         markers.append(_marker(SEAT_PREFIX + seat.id, sitter.root, seat.yaw_deg, extras))
         if sitter.prop is not None:
             markers.append(_marker(PROP_PREFIX + seat.id, sitter.root, seat.yaw_deg, {"prop": sitter.prop, "seat": seat.id}))
-    door = walkways.door
-    door_yaw = math.degrees(math.atan2(door.inward[0], door.inward[1]))
-    markers.append(_marker(DOOR, door_face, door_yaw, {"wall": list(door.wall), "entry": list(door.entry)}))
+    for doorway in walkways.doorways:
+        yaw = math.degrees(math.atan2(doorway.inward[0], doorway.inward[1]))
+        closed, opened = doorway_parts[doorway.side]
+        extras = {"doorway": doorway.side, "wall": list(doorway.wall), "front": list(doorway.front), "behind": list(doorway.behind), "closed": closed, "open": opened}
+        markers.append(_marker(DOORWAY_PREFIX + doorway.side, doorway_faces[doorway.side], yaw, extras))
     rows = ["".join(WALKABLE if (col, row) in walkways.walkable else BLOCKED for col in range(layout.cols)) for row in range(layout.rows)]
     zones = ["".join(_zone(walkways, (col, row)) for col in range(layout.cols)) for row in range(layout.rows)]
     extras = {

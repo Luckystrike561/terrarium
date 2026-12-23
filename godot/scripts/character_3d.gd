@@ -319,6 +319,11 @@ func step_under_way() -> Vector2i:
 	return _route[0] if not _route.is_empty() else tile
 
 
+## The tiles its walk has still to reach, the step under way first.
+func route_left() -> Array[Vector2i]:
+	return _route
+
+
 ## Fades from invisible to whole, then emits `faded`.
 func fade_in() -> void:
 	_opacity_target = 1.0

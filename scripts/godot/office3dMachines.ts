@@ -6,13 +6,23 @@
  * five of them and one at least, named by its plaque (`omarchy`, then
  * `omarchy 2`) in the machine's colour, the agents at work sit only at
  * workstations of their own machine's rooms, and the idle ones wait in the
- * break room every machine shares. The view is then dragged, as a user would,
- * until two machine plaques and the break room with its idle agents are in
- * the frame at zoom 1, and saved as office3d-machines.png. Then the agents
- * leave, the server lists its own machine alone again, and the rooms of the
- * others close.
+ * break room every machine shares. Every room is one floor plan with the
+ * CTO's office, which then has a room beyond each of its four doors: the
+ * view the camera fitted, at zoom 1, is saved as office3d-plan.png. The view
+ * is then dragged, as a user would, until both of omarchy's rooms are in the
+ * frame, its second joined to its first by a doorway, saved as
+ * office3d-plan-overflow.png, and until two machine plaques and the break
+ * room with its idle agents are, saved as office3d-machines.png. Then the
+ * agents leave, the server lists its own machine alone again, and the rooms
+ * of the others close.
  */
-import { type FrameBounds, framePoint, viewFailures } from './office3dExpectations.js';
+import {
+  type Doorway3D,
+  floorPlanFailures,
+  type FrameBounds,
+  framePoint,
+  viewFailures,
+} from './office3dExpectations.js';
 import {
   dragView,
   floorsMessage,
@@ -37,7 +47,11 @@ import {
   WORKSTATION_POSE,
 } from './office3dLiveExpectations.js';
 
+export const PLAN_IMAGE = 'office3d-plan.png';
+export const PLAN_OVERFLOW_IMAGE = 'office3d-plan-overflow.png';
 export const MACHINES_IMAGE = 'office3d-machines.png';
+/** The machine whose agents need a second room. */
+const OVERFLOWING_MACHINE = 'machine-omarchy';
 
 interface MachineSpec {
   id: string;
@@ -61,15 +75,17 @@ const PLAQUE_ROW = 0.5;
 const PLAQUE_HEIGHT_M = 2.4;
 /** The break room's middle tile. */
 const BREAK_ROOM_MIDDLE: [number, number] = [5, 4];
-/** Frame px to spare around the plaques, the break room and its agents once panned. */
+/** Frame px to spare around what a panned view must show. */
 const PAN_MARGIN_PX = 12;
+/** A doorway's opening, floor to lintel. */
+const DOORWAY_HEIGHT_M = 1.85;
 const PAN_ATTEMPTS = 4;
 /** Half the plaque's board, in tiles along the back wall. */
 const PLAQUE_HALF_WIDTH_TILES = 2;
 const PLAQUE_NAME = (name: string, ordinal: number) =>
   ordinal === 1 ? name : `${name} ${ordinal}`;
 
-/** Three machines with their agents, the view panned to two plaques and the break room, then the local machine alone again. */
+/** Three machines with their agents, the floor plan they make saved as it was fitted and panned to the overflowing machine's rooms, the view then panned to two plaques and the break room, then the local machine alone again. */
 export async function showMachines(run: LiveRun): Promise<string[]> {
   const ids = new Map<string, number[]>();
   let next = FIRST_MACHINE_AGENT_ID;
@@ -106,8 +122,23 @@ export async function showMachines(run: LiveRun): Promise<string[]> {
     return [`machines: ${(error as Error).message}`];
   }
   const failures = machineFailures(state, ids);
-  failures.push(...placeFailures(state, run.scene), ...ctoFailures(state, run.scene));
-  const panned = await panToPlaques(run, state);
+  failures.push(
+    ...placeFailures(state, run.scene),
+    ...ctoFailures(state, run.scene),
+    ...floorPlanFailures(state.rooms),
+    ...viewFailures('the floor plan', viewOf(state), run.frame, state.rooms, { fitted: true }),
+  );
+  if (state.zoom !== 1) failures.push(`the floor plan, at zoom ${state.zoom}`);
+  const overflowing = machineRooms(state, OVERFLOWING_MACHINE);
+  if (overflowing.length > 1 && joiningDoorways(overflowing).length === 0)
+    failures.push("no doorway joins the overflowing machine's rooms");
+  await run.page.mouse.move(1, 1);
+  await run.shoot(PLAN_IMAGE);
+  const overflow = await panTo(run, state, overflowPoints, "the overflowing machine's rooms");
+  failures.push(...overflow.failures);
+  await run.page.mouse.move(1, 1);
+  await run.shoot(PLAN_OVERFLOW_IMAGE);
+  const panned = await panTo(run, overflow.state, pointsToShow, 'the plaques and the break room');
   failures.push(...panned.failures);
   await run.page.mouse.move(1, 1);
   await run.shoot(MACHINES_IMAGE);
@@ -189,19 +220,19 @@ function machineFailures(state: LiveState3D, ids: Map<string, number[]>): string
 type Point = [number, number];
 
 /**
- * Drags the view, left button held, until the break room's middle and its
- * idle agents and two machine plaques, the nearest to the break room, lie in
- * the frame, and says where they lie in the end.
+ * Drags the view, left button held, until what `pointsOf` names lies in the
+ * frame, at least once, and says where it lies in the end.
  */
-async function panToPlaques(
+async function panTo(
   run: LiveRun,
   first: LiveState3D,
+  pointsOf: (state: LiveState3D) => Point[],
+  what: string,
 ): Promise<{ state: LiveState3D; failures: string[] }> {
   let state = first;
   let residual: Point = [0, 0];
   for (let attempt = 0; attempt <= PAN_ATTEMPTS; attempt++) {
-    const points = pointsToShow(state);
-    const box = boundsOf(points);
+    const box = boundsOf(pointsOf(state));
     const centre: Point = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
     residual = [run.frame.width / 2 - centre[0], run.frame.height / 2 - centre[1]];
     const inFrame =
@@ -212,9 +243,9 @@ async function panToPlaques(
     if (attempt > 0 && inFrame)
       return {
         state,
-        failures: viewFailures('machines panned', viewOf(state), run.frame, state.rooms, {
+        failures: viewFailures(`panned to ${what}`, viewOf(state), run.frame, state.rooms, {
           fitted: false,
-        }).concat(state.zoom === 1 ? [] : [`panned at zoom ${state.zoom}`]),
+        }).concat(state.zoom === 1 ? [] : [`panned to ${what} at zoom ${state.zoom}`]),
       };
     if (attempt === PAN_ATTEMPTS) break;
     await dragView(run, residual[0], residual[1]);
@@ -222,8 +253,42 @@ async function panToPlaques(
   }
   return {
     state,
-    failures: [`the plaques and the break room never fit the frame, ${residual} px from centred`],
+    failures: [`${what} never fit the frame, ${residual} px from centred`],
   };
+}
+
+/**
+ * The middle of every room of the overflowing machine and the doorways
+ * joining them, sill to lintel, in frame px. Not their corners nor their
+ * plaques: the scroll stops at the office's edge, and these rooms stand on
+ * it.
+ */
+function overflowPoints(state: LiveState3D): Point[] {
+  const view = { zoom: state.zoom, origin: state.origin };
+  const rooms = machineRooms(state, OVERFLOWING_MACHINE);
+  return [
+    ...rooms.map(({ origin, size }) =>
+      framePoint(view, origin[0] + size[0] / 2, origin[1] + size[1] / 2),
+    ),
+    ...joiningDoorways(rooms).flatMap(({ wall: [col, row] }) =>
+      [0, DOORWAY_HEIGHT_M].map((height) => framePoint(view, col + 0.5, row + 0.5, height)),
+    ),
+  ];
+}
+
+/** The open doorways from one of `rooms` into another of them. */
+function joiningDoorways(rooms: LiveRoom3D[]): Doorway3D[] {
+  const holds = ([col, row]: [number, number]) =>
+    rooms.some(
+      ({ origin, size }) =>
+        col >= origin[0] &&
+        col < origin[0] + size[0] &&
+        row >= origin[1] &&
+        row < origin[1] + size[1],
+    );
+  return rooms.flatMap((room) =>
+    room.doorways.filter((doorway) => doorway.open && holds(doorway.behind)),
+  );
 }
 
 /** The break room's middle, the feet and heads of its idle agents and the two nearest plaques of different machines (or rooms), in frame px. */

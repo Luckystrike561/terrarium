@@ -1,16 +1,19 @@
-"""Where the office's characters walk and where they come in: the floor
-nothing stands on, the room's door, the tile each seat is sat down on
-from, the CTO's office and the break room, and the spots agents stand on.
+"""Where the office's characters walk and where they cross into the next
+room: the floor nothing stands on, the module's two doorways, the tile each
+seat is sat down on from, the CTO's office and the break room, and the
+spots agents stand on.
 
 A step goes to any of the eight neighbouring tiles, a diagonal one only
 when both tiles beside it are walkable, so no step cuts a corner of
 furniture: the Godot scene's A* takes the same steps.
 
-The door is a closed oak door on the room's solid wall, on a wall tile no
-wall item hangs on, framed by wall on both sides and opening onto free
-floor outside the CTO's office, or onto any free floor in a room that is
-the CTO's office whole: of those, the one from which the walks to every
-agent seat are shortest in total. Agents come in and leave there.
+A module has a doorway in the middle of each of its two back walls: on its
+west wall, onto the module west of it, and on its north wall, onto the one
+north of it. The module east of it and the one south of it reach it through
+their own, so the middle tile of each of its four sides is where a doorway
+meets its floor, and each must be free floor the others reach. The Godot
+scene opens a doorway where a module stands beside it and closes it into
+wall where none does, so no door ever opens onto the void.
 
 A room is every floor tile reachable from one of its tiles without
 stepping through a doorway, furniture ignored, as the current client bounds
@@ -22,10 +25,11 @@ A seat is sat down on from its approach tile: the walkable neighbour
 behind it, else beside it, else in front of it, else diagonally behind it,
 inside the CTO's office for a seat in it and outside it for any other.
 
-Agents stand on the standing spots: free floor no seat is approached from,
-outside every doorway, nearest the door first, so the agent that waits
-longest stands where a freed seat is reached first. The Godot scene tells
-the spots of the CTO's office and of the break room from the others.
+Agents stand on the standing spots: free floor no seat is approached from
+and no doorway meets, outside every doorway of the layout, nearest a
+doorway first, so the agent that waits longest stands where a freed seat is
+reached first. The Godot scene tells the spots of the CTO's office and of
+the break room from the others.
 """
 
 import heapq
@@ -46,6 +50,8 @@ BREAK_ROOM_ITEM = "COFFEE_MACHINE"
 """The break room's: its room is where agents with nothing to do wait."""
 MAX_DOOR_WIDTH = 2
 """The widest gap in a wall line that is still a doorway, as the current client reads one."""
+WEST = "west"
+NORTH = "north"
 
 
 class WalkwaysError(ValueError):
@@ -53,22 +59,34 @@ class WalkwaysError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class Door:
+class Doorway:
+    side: str
+    """The back wall it is cut in: `west` or `north`."""
     wall: Tile
-    """The solid wall tile the door stands on."""
-    entry: Tile
-    """The floor tile in front of it, where an agent's walk in starts and its walk out ends."""
+    """The wall tile the opening stands on."""
+    front: Tile
+    """The floor tile in front of it, in the module."""
+    behind: Tile
+    """The floor tile behind it, in the module beside this one: off the module's grid."""
     inward: Tile
-    """The grid step from the wall into the room."""
+    """The grid step from the wall into the module."""
+    leaf: Tile
+    """The wall tile beside it the open leaf rests against, along the wall away from the corner."""
+
+    @property
+    def along(self) -> Tile:
+        return (self.inward[1], self.inward[0])
 
 
 @dataclass(frozen=True, slots=True)
 class Walkways:
     walkable: frozenset[Tile]
-    """Floor tiles nothing stands on that the door reaches."""
-    door: Door
+    """Floor tiles nothing stands on that every doorway reaches."""
+    doorways: tuple[Doorway, ...]
+    meets: tuple[Tile, ...]
+    """The middle tile of each side of the module's floor, where a doorway meets it: its own two doorways' and its neighbours'."""
     approaches: dict[str, Tile]
-    """Seat id → the tile it is sat down on from, for every seat the door reaches."""
+    """Seat id → the tile it is sat down on from, for every seat the doorways reach."""
     reserved_seats: frozenset[str]
     """The seats of the CTO's office, never given to an agent at work."""
     cto_seat: str | None
@@ -76,12 +94,27 @@ class Walkways:
     cto_office: frozenset[Tile]
     break_room: frozenset[Tile]
     standing: tuple[Tile, ...]
-    """Where agents stand, nearest the door first."""
+    """Where agents stand, nearest a doorway first."""
+
+
+def module_doorways(layout: OfficeLayout) -> tuple[Doorway, ...]:
+    """The doorway in the middle of the module's west wall and the one in the middle of its north wall."""
+    middle_row, middle_col = layout.rows // 2, layout.cols // 2
+    return (
+        Doorway(WEST, (0, middle_row), (1, middle_row), (-1, middle_row), (1, 0), (0, middle_row + 1)),
+        Doorway(NORTH, (middle_col, 0), (middle_col, 1), (middle_col, -1), (0, 1), (middle_col + 1, 0)),
+    )
 
 
 def plan_walkways(layout: OfficeLayout, plan: OfficePlan) -> Walkways:
+    doorways = module_doorways(layout)
+    _require_doorways_clear(plan, doorways)
     free = _free_floor(layout, plan)
     reachable = _largest_region(free)
+    meets = (*(doorway.front for doorway in doorways), (layout.cols - 1, layout.rows // 2), (layout.cols // 2, layout.rows - 1))
+    unreached = [tile for tile in meets if tile not in reachable]
+    if unreached:
+        raise WalkwaysError(f"the doorways meet the floor at {unreached}, which the module's walkable floor does not reach")
     cto_seat = _first_seat_of(plan, CTO_CHAIR_ITEM)
     cto_office = _room_around(layout, (cto_seat.col, cto_seat.row)) if cto_seat is not None else set()
     break_room = _room_of_first(layout, plan, BREAK_ROOM_ITEM)
@@ -89,15 +122,14 @@ def plan_walkways(layout: OfficeLayout, plan: OfficePlan) -> Walkways:
     approaches = {
         seat.id: tile for seat in plan.seats if (tile := _approach(seat.col, seat.row, seat.facing, reachable, cto_office, seat.id in reserved_seats)) is not None
     }
-    agent_approaches = [tile for seat_id, tile in approaches.items() if seat_id not in reserved_seats]
-    door = _door(layout, plan, reachable, cto_office, agent_approaches)
-    from_door = path_lengths(reachable, door.entry)
-    taken = set(approaches.values()) | {door.entry}
+    from_doorways = [path_lengths(reachable, tile) for tile in meets]
+    taken = set(approaches.values()) | set(meets)
     spots = [tile for tile in reachable if tile not in taken and not _is_doorway(layout, *tile)]
-    spots.sort(key=lambda tile: (from_door[tile], tile[1], tile[0]))
+    spots.sort(key=lambda tile: (min(lengths[tile] for lengths in from_doorways), tile[1], tile[0]))
     return Walkways(
         walkable=frozenset(reachable),
-        door=door,
+        doorways=doorways,
+        meets=meets,
         approaches=approaches,
         reserved_seats=reserved_seats,
         cto_seat=cto_seat.id if cto_seat is not None else None,
@@ -105,6 +137,17 @@ def plan_walkways(layout: OfficeLayout, plan: OfficePlan) -> Walkways:
         break_room=frozenset(break_room),
         standing=tuple(spots),
     )
+
+
+def _require_doorways_clear(plan: OfficePlan, doorways: tuple[Doorway, ...]) -> None:
+    """Stops the build when a wall item hangs where a doorway or its open leaf goes, or a floor item stands before the leaf."""
+    hung = {tile: placed.uid for placed in plan.items if placed.item.placement == WALL_PLACEMENT for tile in placed.tiles}
+    standing = {tile: placed.uid for placed in plan.items if placed.item.placement not in (WALL_PLACEMENT, SURFACE_PLACEMENT) for tile in placed.tiles}
+    for doorway in doorways:
+        leaf_floor = (doorway.leaf[0] + doorway.inward[0], doorway.leaf[1] + doorway.inward[1])
+        for tile, taken in ((doorway.wall, hung), (doorway.leaf, hung), (leaf_floor, standing)):
+            if tile in taken:
+                raise WalkwaysError(f"{taken[tile]} stands at {tile}, where the {doorway.side} doorway or its open leaf goes")
 
 
 def path_lengths(walkable: set[Tile] | frozenset[Tile], start: Tile) -> dict[Tile, float]:
@@ -200,34 +243,3 @@ def _is_doorway(layout: OfficeLayout, col: int, row: int) -> bool:
         if before + after + 1 <= MAX_DOOR_WIDTH:
             return True
     return False
-
-
-def _door(layout: OfficeLayout, plan: OfficePlan, reachable: set[Tile], cto_office: set[Tile], approaches: list[Tile]) -> Door:
-    hung = {tile for placed in plan.items if placed.item.placement == WALL_PLACEMENT for tile in placed.tiles}
-    has_outside = not reachable <= cto_office
-    best: tuple[float, int, int, Door] | None = None
-    for row in range(layout.rows):
-        for col in range(layout.cols):
-            door = _door_at(layout, col, row)
-            if door is None or (col, row) in hung or door.entry not in reachable or (door.entry in cto_office and has_outside):
-                continue
-            lengths = path_lengths(reachable, door.entry)
-            total = sum(lengths.get(tile, math.inf) for tile in approaches)
-            if best is None or total < best[0]:
-                best = (total, row, col, door)
-    if best is None or math.isinf(best[0]):
-        raise WalkwaysError("no wall tile of the room's solid walls can take a door that reaches every agent seat")
-    return best[3]
-
-
-def _door_at(layout: OfficeLayout, col: int, row: int) -> Door | None:
-    """A door on the solid wall tile (col, row), framed on both sides by solid wall with floor before it, so never against a corner, or None."""
-    for inward in ((0, 1), (1, 0)):
-        behind = (col - inward[0], row - inward[1])
-        along = (inward[1], inward[0])
-        if not (layout.is_solid_wall(col, row) and layout.is_open(*behind)):
-            continue
-        sides = [(col + along[0], row + along[1]), (col - along[0], row - along[1])]
-        if all(layout.is_solid_wall(*side) and layout.is_open(side[0] - inward[0], side[1] - inward[1]) and layout.is_floor(side[0] + inward[0], side[1] + inward[1]) for side in sides):
-            return Door((col, row), (col + inward[0], row + inward[1]), inward)
-    return None

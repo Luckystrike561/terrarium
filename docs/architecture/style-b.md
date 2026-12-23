@@ -175,9 +175,9 @@ godot --path godot res://style_b/zone.tscn -- --capture=$PWD/docs/media/art-dire
 | `office3d/palette.py`                      | Every colour B uses                                                                                                  |
 | `office3d/ergonomics.py`                   | The desk, seat, keyboard and laptop numbers, shared by the models and the poses                                      |
 | `office3d/archetypes/`, `props.py`         | Every item by its archetype, the laptop                                                                              |
-| `office3d/shell.py`                        | The cutaway shell of any rectangular layout: floor, slab, walls, partitions, rugs, the entrance door                 |
+| `office3d/shell.py`                        | The cutaway shell of any rectangular layout: floor, slab, walls, partitions, rugs, each doorway closed and open      |
 | `office3d/sitters.py`, `contact_proof.py`  | Each seat's pose and keyboard, and the proof of its contacts in every clip it plays                                  |
-| `office3d/walkways.py`                     | The walkable floor, the door, each seat's approach, the CTO's office and break room, the standing spots              |
+| `office3d/walkways.py`                     | The walkable floor, the two doorways, each seat's approach, the CTO's office and break room, the standing spots      |
 | `office3d/figure.py`, `figure_motion.py`   | B's own figure at any head ratio, its outfits, its `walk`, `idle` and `raise_hand`                                   |
 | `office3d/rig.py`, `seated_pose.py`        | Bone aiming, two-bone limbs, the seated poses and their typing and reading loops                                     |
 | `office3d/seated_rest.py`, `clips.py`      | The resting pose on the thighs and its loops, and which seat plays which clip                                        |

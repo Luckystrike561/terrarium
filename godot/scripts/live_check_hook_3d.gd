@@ -4,10 +4,10 @@ extends RefCounted
 ## The 3D scene's check's view of the live office, read when the check asks:
 ## a page function that writes, synchronously, how many agents the roster
 ## holds, the machines (name, colour, rooms), every open room (module,
-## machine, cell, tiles, plaque, door, walkable tiles, zones, desks), every
-## agent's character (machine, room, zone, seat, standing spot, tile,
-## posture, body, clip, the tiles it walked, where its feet and the top of
-## its head land in the frame), the CTO, the characters on their way out,
+## machine, cell, tiles, plaque, doorways, entrance, walkable tiles, zones,
+## desks), every agent's character (machine, room, zone, seat, standing
+## spot, tile, posture, body, clip, the tiles it walked, where its feet and
+## the top of its head land in the frame), the CTO, the characters on their way out,
 ## where the office lands in the frame, the triangles drawn, the
 ## workstation PCs' states, and every overlay drawn (work icons, the label,
 ## the jars), geometry in frame px, with the work icons' colours. Read on
@@ -88,12 +88,32 @@ func _open_rooms() -> Array:
 			"size": [region.size.x, region.size.y],
 			"plaque": room.plaque_text(),
 			"colour": _channels(room.mark_colour()),
-			"door": {"wall": [walkways.wall.x, walkways.wall.y], "entry": [walkways.entry.x, walkways.entry.y]},
+			"doorways": doorways_of(room),
+			"entrance": entrance_of(_building.rooms.entrance_of(room.id)),
 			"walkable": room.walkways.walkable,
 			"zones": room.walkways.get("zones", []),
 			"desks": _building.seating.desks_in(room.id),
 		})
 	return rooms
+
+
+## A room's two doorways, each side's tiles and whether it stands open.
+static func doorways_of(room: OfficeRoom3D) -> Array:
+	var doorways := []
+	for side: String in room.doorways:
+		var doorway: OfficeRoom3D.Doorway = room.doorways[side]
+		doorways.append({
+			"side": side,
+			"wall": [doorway.wall.x, doorway.wall.y],
+			"front": [doorway.front.x, doorway.front.y],
+			"behind": [doorway.behind.x, doorway.behind.y],
+			"open": doorway.is_open,
+		})
+	return doorways
+
+
+static func entrance_of(entrance: OfficeRooms3D.Entrance) -> Dictionary:
+	return {"wall": [entrance.wall.x, entrance.wall.y], "inside": [entrance.inside.x, entrance.inside.y]}
 
 
 func _cto(cto: Character3D) -> Variant:

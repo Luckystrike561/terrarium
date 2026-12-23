@@ -8,8 +8,9 @@ extends Node
 ##   included, and is never an agent: no agent is given its seat and the
 ##   office draws exactly one character per agent of the roster;
 ## - only an agent with a permission request is placed in the CTO's office,
-##   no other character ever steps into it, and an agent leaves it on the
-##   very state change that answers its request;
+##   no other character steps into it unless the way to its place lies
+##   through it, the office having no way round it open, and an agent leaves
+##   it on the very state change that answers its request;
 ## - an agent that is done or waits for input waits in the break room and
 ##   never on a workstation, and only an agent at work holds one, in a room
 ##   of its own machine;
@@ -151,8 +152,9 @@ func test_rooms_open_for_the_roster_and_close_once_empty() -> PackedStringArray:
 	office.free()
 	var crowded := _open_office()
 	_apply(crowded, _roster(400, ["work"]))
-	if crowded.rooms.rooms.size() - 2 != OfficeRooms3D.MAX_MACHINE_ROOMS:
-		failures.append("400 agents opened %d machine rooms, %d at the most" % [crowded.rooms.rooms.size() - 2, OfficeRooms3D.MAX_MACHINE_ROOMS])
+	var machine_rooms := crowded.rooms.rooms.filter(func(room: OfficeRoom3D) -> bool: return not room.machine_id.is_empty()).size()
+	if machine_rooms != OfficeRooms3D.MAX_MACHINE_ROOMS:
+		failures.append("400 agents opened %d machine rooms, %d at the most" % [machine_rooms, OfficeRooms3D.MAX_MACHINE_ROOMS])
 	failures.append_array(_rule_failures(crowded, "400 at work"))
 	crowded.free()
 	return failures
@@ -160,27 +162,31 @@ func test_rooms_open_for_the_roster_and_close_once_empty() -> PackedStringArray:
 
 func test_routes_keep_out_of_the_cto_office() -> PackedStringArray:
 	var failures := PackedStringArray()
-	var room := OfficeRoom3D.new()
-	room.door = {"wall": [0, 0], "entry": [0, 1]}
-	room.walkways = {
-		"cols": 5,
-		"rows": 3,
-		"walkable": ["11111", "11111", "11111"],
-		"zones": ["--C--", "--C--", "-----"],
-		"standing": [],
-		"cto_seat": "",
-	}
-	var walkways := OfficeWalkways3D.of(room)
-	room.free()
-	var passing := walkways.route(Vector2i(0, 0), Vector2i(4, 0))
-	if passing.is_empty() or passing.back() != Vector2i(4, 0):
-		failures.append("no route around the CTO's office: %s" % [passing])
-	for step in passing:
-		if walkways.zone_of(step) == OfficeWalkways3D.Zone.CTO_OFFICE:
+	var office := _open_office()
+	var rooms := office.rooms
+	var south := rooms.room_in(OfficeRooms3D.CTO_OFFICE_CELL + OfficeRooms3D.SOUTH)
+	var from := rooms.walkways_of(south.id).standing[0]
+	var to := rooms.walkways_of(rooms.break_room().id).spots_in(OfficeWalkways3D.Zone.BREAK_ROOM)[0]
+	var through := rooms.route(from, to)
+	if through.is_empty() or through.back() != to:
+		failures.append("no route from the room south of the CTO's office to the break room east of it: %s" % [through])
+	elif not through.any(func(step: Vector2i) -> bool: return rooms.zone_at(step) == OfficeWalkways3D.Zone.CTO_OFFICE):
+		failures.append("the only way from the south room to the break room does not cross the CTO's office")
+	_apply(office, _roster(4 * OfficeRooms3D.DESKS_PER_ROOM + 1, ["work"]))
+	if rooms.room_in(OfficeRooms3D.CTO_OFFICE_CELL + OfficeRooms3D.SOUTH + OfficeRooms3D.EAST) == null:
+		failures.append("five rooms of one machine leave the cell between the south room and the break room free")
+	var around := rooms.route(from, to)
+	if around.is_empty() or around.back() != to:
+		failures.append("no route around the CTO's office: %s" % [around])
+	for step in around:
+		if rooms.zone_at(step) == OfficeWalkways3D.Zone.CTO_OFFICE:
 			failures.append("a route passing by steps into the CTO's office at %s" % step)
-	var visiting := walkways.route(Vector2i(0, 0), Vector2i(2, 0))
-	if visiting.is_empty() or visiting.back() != Vector2i(2, 0):
+			break
+	var cto_spot := rooms.walkways_of(rooms.cto_office().id).spots_in(OfficeWalkways3D.Zone.CTO_OFFICE)[0]
+	var visiting := rooms.route(from, cto_spot)
+	if visiting.is_empty() or visiting.back() != cto_spot:
 		failures.append("no route into the CTO's office for an agent going there: %s" % [visiting])
+	office.free()
 	return failures
 
 
@@ -247,23 +253,31 @@ func _local_rooms(office: Office) -> int:
 
 ## Waits for every character to reach its place, failing for any character
 ## whose agent has no permission request on a tile of the CTO's office on
-## any frame on the way.
+## any frame on the way while a way round the CTO's office led from where
+## its walk began to where it goes.
 func _settle_watching_cto_office(office: Office, label: String) -> PackedStringArray:
 	var failures := PackedStringArray()
 	var trespassers := {}
+	var journeys := {}
 	var still := 0
 	for frame in MAX_SETTLE_FRAMES:
 		for placement in office.live.placements.values():
 			var agent: AgentRoster.Agent = office.live.roster.agents[placement.agent_id]
+			var journey: Array = journeys.get(placement.agent_id, [-1])
+			if journey[0] != placement.journey:
+				journey = [placement.journey, placement.character.tile, placement.place.destination()]
+				journeys[placement.agent_id] = journey
 			var is_asking := agent.wait == AgentRoster.Wait.PERMISSION_REQUEST
-			if not is_asking and _zone_at(office, placement.character.tile) == OfficeWalkways3D.Zone.CTO_OFFICE:
+			if is_asking or _zone_at(office, placement.character.tile) != OfficeWalkways3D.Zone.CTO_OFFICE:
+				continue
+			if _zone_at(office, journey[1]) != OfficeWalkways3D.Zone.CTO_OFFICE and not office.rooms._grid_outside_cto_office.get_id_path(journey[1], journey[2]).is_empty():
 				trespassers[placement.agent_id] = placement.character.tile
 		still = still + 1 if _is_still(office) else 0
 		if still >= STILL_FRAMES:
 			break
 		await get_tree().process_frame
 	for id: int in trespassers:
-		failures.append("%s: agent %d, with no permission request, stepped into the CTO's office at %s" % [label, id, trespassers[id]])
+		failures.append("%s: agent %d, with no permission request, stepped into the CTO's office at %s with a way round it open" % [label, id, trespassers[id]])
 	if still < STILL_FRAMES:
 		failures.append("%s: the office did not settle" % label)
 	return failures
@@ -282,7 +296,7 @@ func _settle(office: Office) -> bool:
 func _is_still(office: Office) -> bool:
 	if not office.live.leaving.is_empty():
 		return false
-	return not office.live.placements.values().any(func(placement: OfficeLive3D.Placement) -> bool: return placement.is_moving or placement.is_changing_rooms)
+	return not office.live.placements.values().any(func(placement: OfficeLive3D.Placement) -> bool: return placement.is_moving)
 
 
 func _zone_at(office: Office, tile: Vector2i) -> OfficeWalkways3D.Zone:
