@@ -6,9 +6,11 @@
  *
  * Proof: the export's grid proof scene renders a 3 × 3 checker through the 3D
  * office's camera at every zoom it offers, at the 30° elevation it uses and
- * at 26.565° for contrast. Every Godot frame pixel must be a uniform 2 × 2
- * block on screen, and at 30° every pixel's tile must be the one the office's
- * 32 × 16 projection puts there.
+ * at 26.565° for contrast in a 16:9 page, and at 30° in a 16:10 and a 4:3
+ * page, each twice the frame aspect `expand` gives its shape. Every page must
+ * draw that frame, every Godot frame pixel must be a uniform 2 × 2 block on
+ * screen, and at 30° every pixel's tile must be the one the office's 32 × 16
+ * projection puts there.
  *
  * Office: the real server launches the export into the 3D office
  * (TERRARIUM_GODOT_SCENE=office3d), on the LAN godot:check states its budget
@@ -32,8 +34,8 @@
  * `office3dRosters.ts`, each saved as docs/architecture/img/office3d-roster-<n>.png,
  * and three machines with their rooms, plaques and colours through
  * `office3dMachines.ts`. It must be drawn at the canvas's own pixels with
- * antialiased edges, as direction B's reference render is, not at the
- * 640 × 360 frame scaled up. The office full of agents, one hovered, is saved
+ * antialiased edges, as direction B's reference render is, not at its frame
+ * scaled up. The office full of agents, one hovered, is saved
  * as docs/architecture/img/office3d.png, six agents in the six work states as
  * office3d-icons-zoom1.png, -zoom2.png and -zoom3.png, the floor plan of
  * three machines as office3d-plan.png, the view dragged to the machine with a
@@ -42,6 +44,15 @@
  * any agent comes in, the office must hold nothing that decides what covers
  * what other than the depth buffer, its glass aside, and its empty frame must
  * be the same, byte for byte, as each frame-time browser's.
+ *
+ * Fill: on a tokened page of its own, loaded at 2560 × 1600 (16:10) with
+ * twenty agents seated, then resized to 1600 × 1200 (4:3), 1920 × 1080 (16:9)
+ * and 1440 × 900 (16:10, a frame pixel 2.25 page px), the page must draw the
+ * frame aspect `expand` gives each shape, the camera fit the office in it
+ * again, no edge of the canvas be a black bar, and the Connections button
+ * stand as far from the page's bottom-left corner as in the first. The
+ * first three are saved as office3d-2560x1600.png, office3d-1600x1200.png
+ * and office3d-1920x1080.png.
  *
  * Frame time: in a browser of its own that draws as fast as it can, the
  * office's frames are timed empty and with twenty agents seated at the
@@ -68,6 +79,7 @@
  * `npm run godot:export` first.
  */
 import { type ChildProcess, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -120,6 +132,7 @@ import {
   seatAgents,
   SETTLE_TIMEOUT_MS,
   shrinkTheOffice,
+  viewOf,
   waitForLive3D,
 } from './office3dLive.js';
 import {
@@ -144,6 +157,15 @@ import {
 import { proveRosters, ROSTER_SIZES, rosterImage } from './office3dRosters.js';
 import { loadReferenceOffice } from './officeReference.js';
 import { OmpSessions } from './ompSessions.js';
+import {
+  assertWholeStretch,
+  barFailures,
+  describeScreen,
+  publishedFrameFailures,
+  resizePage,
+  type Screen,
+  screenOf,
+} from './stretch.js';
 import { type Message, SERVER_TIMEOUT_MS, TransportProxy } from './transportProxy.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -182,13 +204,31 @@ const SNAPSHOT_MESSAGE = 'existingAgents';
 const ELEVATIONS_DEG = [30, 26.565];
 /** Every zoom `OfficeCamera3D` offers: the proof fails on one it leaves out. */
 const ZOOMS = [1, 2, 3, 4];
-/** The Godot project's fixed frame, shown at twice its size so integer scaling fills the canvas. */
-const GODOT_FRAME = { width: 640, height: 360 };
-const STRETCH = 2;
-const BROWSER_VIEWPORT = {
-  width: GODOT_FRAME.width * STRETCH,
-  height: GODOT_FRAME.height * STRETCH,
-};
+/** The page every run but the fill draws in: twice its 640 × 360 frame, so every frame pixel is a 2 × 2 block. */
+const WIDE_SCREEN = screenOf({ width: 1280, height: 720 });
+/** 16:10 and 4:3 pages the proof also runs in at 30°, twice the frames aspect `expand` heightens to their shapes. */
+const OTHER_PROOF_SCREENS = [
+  screenOf({ width: 1280, height: 800 }),
+  screenOf({ width: 1280, height: 960 }),
+];
+/**
+ * The pages the office must fill, the first loaded and each next one resized
+ * to, with the image each is saved as: 16:10, 4:3 and 16:9 at the sizes the
+ * screenshots show, and a 16:10 page no whole multiple of its frame.
+ */
+const FILL_SCREENS: Array<{ screen: Screen; image: string | null }> = [
+  { screen: screenOf({ width: 2560, height: 1600 }), image: 'office3d-2560x1600.png' },
+  { screen: screenOf({ width: 1600, height: 1200 }), image: 'office3d-1600x1200.png' },
+  { screen: screenOf({ width: 1920, height: 1080 }), image: 'office3d-1920x1080.png' },
+  { screen: screenOf({ width: 1440, height: 900 }), image: null },
+];
+/** The check's servers' token, so the fill page is tokened and shows the Connections button. */
+const CHECK_TOKEN = randomUUID();
+const CONNECTIONS_BUTTON = 'Connections';
+/** Hides the Connections button from a capture, to see what it covers. */
+const HIDE_BUTTONS_STYLE = 'button { visibility: hidden !important; }';
+/** OfficeLight3D's BACKDROP, which shows wherever no room is drawn. */
+const BACKDROP_RGB = [0xee, 0xf6, 0xc5];
 /**
  * A page whose launch arguments the check rewrites is fulfilled by
  * Playwright, and Chromium's local network access checks then refuse its
@@ -238,6 +278,8 @@ interface ProofResult {
   pixels: number;
   mismatchedPixels: number;
   blurredPixels: number;
+  /** The page and frame the proof ran in. */
+  screen: string;
 }
 
 /** The page globals the script reaches, typed here because scripts compile without the DOM library. */
@@ -250,6 +292,8 @@ interface OfficeView {
   zoom: number;
   originX: number;
   originY: number;
+  frameWidth: number;
+  frameHeight: number;
 }
 
 interface OpenedExport {
@@ -271,7 +315,13 @@ function freePort(): Promise<number> {
 
 async function startServer(port: number, home: string): Promise<ChildProcess> {
   const child = spawn(process.execPath, [CLI, '--port', String(port), '--provider', 'omp'], {
-    env: { ...process.env, HOME: home, USERPROFILE: home, TERRARIUM_GODOT_SCENE: 'office3d' },
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      TERRARIUM_GODOT_SCENE: 'office3d',
+      TERRARIUM_TOKEN: CHECK_TOKEN,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -347,6 +397,8 @@ interface OpenOptions {
   throttled?: boolean;
   /** Runs on the page before it navigates, as routing its /ws must. */
   prepare?: (page: Page) => Promise<void>;
+  /** The page's size, WIDE_SCREEN's unless given. */
+  screen?: Screen;
 }
 
 /**
@@ -357,9 +409,9 @@ async function openExport(
   browser: Browser,
   url: string,
   launchArguments: string[] | null,
-  { throttled = false, prepare }: OpenOptions = {},
+  { throttled = false, prepare, screen = WIDE_SCREEN }: OpenOptions = {},
 ): Promise<OpenedExport> {
-  const page = await browser.newPage({ viewport: BROWSER_VIEWPORT });
+  const page = await browser.newPage({ viewport: screen.viewport });
   const consoleProblems: string[] = [];
   page.on('console', (message) => {
     if (
@@ -408,43 +460,48 @@ function waitForHook<T>(page: Page, hook: string, timeout = HOOK_TIMEOUT_MS): Pr
     .then((handle) => handle.jsonValue() as Promise<T>);
 }
 
-/**
- * The canvas as captured and as Godot frame pixels, and how many frame pixels
- * were not one uniform block on screen.
- */
-async function captureFrame(
-  page: Page,
-): Promise<{ png: Buffer; frame: Frame; blurredPixels: number }> {
+/** Waits until the page drew two more frames. */
+async function nextFrames(page: Page): Promise<void> {
   await page.evaluate(() => {
     const globals = globalThis as unknown as PageGlobals;
     return new Promise((resolve) =>
       globals.requestAnimationFrame(() => globals.requestAnimationFrame(resolve)),
     );
   });
+}
+
+/**
+ * The canvas of a page of `screen`'s size as captured and as Godot frame
+ * pixels, and how many frame pixels were not one uniform block on screen.
+ */
+async function captureFrame(
+  page: Page,
+  screen: Screen,
+): Promise<{ png: Buffer; frame: Frame; blurredPixels: number }> {
+  assertWholeStretch(screen);
+  const { frame: size, stretch, viewport } = screen;
+  await nextFrames(page);
   const png = await page.locator('canvas').screenshot();
   const shot = PNG.sync.read(png);
-  if (shot.width !== BROWSER_VIEWPORT.width || shot.height !== BROWSER_VIEWPORT.height) {
+  if (shot.width !== viewport.width || shot.height !== viewport.height) {
     throw new Error(
-      `the canvas is ${shot.width} × ${shot.height}, not ${BROWSER_VIEWPORT.width} × ${BROWSER_VIEWPORT.height}`,
+      `the canvas is ${shot.width} × ${shot.height}, not ${viewport.width} × ${viewport.height}`,
     );
   }
-  const frame: Frame = {
-    ...GODOT_FRAME,
-    data: new Uint8Array(GODOT_FRAME.width * GODOT_FRAME.height * 4),
-  };
+  const frame: Frame = { ...size, data: new Uint8Array(size.width * size.height * 4) };
   let blurredPixels = 0;
-  for (let y = 0; y < GODOT_FRAME.height; y++) {
-    for (let x = 0; x < GODOT_FRAME.width; x++) {
-      const corner = (y * STRETCH * shot.width + x * STRETCH) * 4;
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const corner = (y * stretch * shot.width + x * stretch) * 4;
       let uniform = true;
-      for (let dy = 0; dy < STRETCH; dy++) {
-        for (let dx = 0; dx < STRETCH; dx++) {
-          const i = ((y * STRETCH + dy) * shot.width + x * STRETCH + dx) * 4;
+      for (let dy = 0; dy < stretch; dy++) {
+        for (let dx = 0; dx < stretch; dx++) {
+          const i = ((y * stretch + dy) * shot.width + x * stretch + dx) * 4;
           if ([0, 1, 2].some((k) => shot.data[i + k] !== shot.data[corner + k])) uniform = false;
         }
       }
       if (!uniform) blurredPixels++;
-      frame.data.set(shot.data.subarray(corner, corner + 4), (y * GODOT_FRAME.width + x) * 4);
+      frame.data.set(shot.data.subarray(corner, corner + 4), (y * size.width + x) * 4);
     }
   }
   return { png, frame, blurredPixels };
@@ -461,13 +518,13 @@ function frameFailures(label: string, frame: Frame, blurredPixels: number): stri
 /**
  * What the office's capture must be: drawn at the canvas's own pixels, as
  * direction B's reference render is, so frame pixels that are one uniform
- * block everywhere mean it was drawn at 640 × 360 and scaled up.
+ * block everywhere mean it was drawn at its frame and scaled up.
  */
 function windowDensityFailures(label: string, frame: Frame, blurredPixels: number): string[] {
   const failures = flatFrameFailures(label, frame);
   if (blurredPixels === 0)
     failures.push(
-      `${label}: drawn at the 640 × 360 frame and scaled up, not at the canvas's pixels`,
+      `${label}: drawn at the ${frame.width} × ${frame.height} frame and scaled up, not at the canvas's pixels`,
     );
   return failures;
 }
@@ -486,23 +543,28 @@ async function runProof(
   const failures: string[] = [];
   const rows: PNG[][] = [];
   const unproved = new Set<number>();
-  for (const elevationDeg of ELEVATIONS_DEG) {
+  const runs = [
+    ...ELEVATIONS_DEG.map((elevationDeg) => ({ screen: WIDE_SCREEN, elevationDeg })),
+    ...OTHER_PROOF_SCREENS.map((screen) => ({ screen, elevationDeg: ELEVATIONS_DEG[0] })),
+  ];
+  for (const { screen, elevationDeg } of runs) {
     const row: PNG[] = [];
     for (const zoom of ZOOMS) {
+      const name = `proof ${elevationDeg}° ${zoom}× in a ${describeScreen(screen)}`;
       const launch = [
         '--',
         '--scene=grid_proof3d',
         `--zoom=${zoom}`,
         `--elevation=${elevationDeg}`,
       ];
-      const { page, consoleProblems } = await openExport(browser, url, launch);
+      const { page, consoleProblems } = await openExport(browser, url, launch, { screen });
       const view = await waitForHook<ProofView>(page, PROOF_HOOK);
       for (let offered = view.zoomMin; offered <= view.zoomMax; offered++) {
         if (!ZOOMS.includes(offered)) unproved.add(offered);
       }
-      if (view.zoom !== zoom)
-        failures.push(`proof ${elevationDeg}° ${zoom}×: the camera drew zoom ${view.zoom}`);
-      const { frame, blurredPixels } = await captureFrame(page);
+      if (view.zoom !== zoom) failures.push(`${name}: the camera drew zoom ${view.zoom}`);
+      failures.push(...publishedFrameFailures(name, screen, view));
+      const { frame, blurredPixels } = await captureFrame(page, screen);
       const mismatched = mismatchedPixels(frame, view, PROOF_COLORS);
       row.push(proofPanel(frame, view, mismatched));
       results.push({
@@ -511,18 +573,13 @@ async function runProof(
         pixels: frame.width * frame.height,
         mismatchedPixels: mismatched.size,
         blurredPixels,
+        screen: describeScreen(screen),
       });
-      failures.push(
-        ...consoleProblems.map((problem) => `proof ${elevationDeg}° ${zoom}×: console ${problem}`),
-      );
+      failures.push(...consoleProblems.map((problem) => `${name}: console ${problem}`));
       if (blurredPixels > 0)
-        failures.push(
-          `proof ${elevationDeg}° ${zoom}×: ${blurredPixels} frame pixels not a uniform block`,
-        );
+        failures.push(`${name}: ${blurredPixels} frame pixels not a uniform block`);
       if (elevationDeg === ELEVATIONS_DEG[0] && mismatched.size > 0) {
-        failures.push(
-          `proof ${elevationDeg}° ${zoom}×: ${mismatched.size} pixels off the 32 × 16 grid`,
-        );
+        failures.push(`${name}: ${mismatched.size} pixels off the 32 × 16 grid`);
       }
       await page.close();
     }
@@ -587,17 +644,18 @@ function roomSummary(scene: OfficeScene3D): object {
   };
 }
 
-/** The live run's handles on a page whose scene hook is up: screenshots are saved when `saving`. */
+/** The live run's handles on a page of `screen`'s size whose scene hook is up: screenshots are saved when `saving`. */
 function liveRun(
   page: Page,
   proxy: TransportProxy,
   scene: OfficeScene3D,
   manifest: OfficeManifest,
   shotFailures: string[] | null,
+  screen: Screen,
 ): LiveRun {
   const save = async (file: string) => {
     if (shotFailures === null) return;
-    const { frame, blurredPixels, png } = await captureFrame(page);
+    const { frame, blurredPixels, png } = await captureFrame(page, screen);
     fs.writeFileSync(file, png);
     shotFailures.push(...windowDensityFailures(path.basename(file), frame, blurredPixels));
   };
@@ -606,8 +664,8 @@ function liveRun(
     proxy,
     scene,
     manifest,
-    frame: GODOT_FRAME,
-    stretch: STRETCH,
+    frame: screen.frame,
+    stretch: screen.stretch,
     screenshot: () => save(OFFICE_IMAGE),
     shoot: (fileName) => save(path.join(IMAGE_DIR, fileName)),
   };
@@ -631,7 +689,7 @@ async function runRostersAndMachines(
   await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
   await loadReferenceOffice(DIST_ROOT, null);
   const shotFailures: string[] = [];
-  const run = liveRun(page, proxy, scene, manifest, shotFailures);
+  const run = liveRun(page, proxy, scene, manifest, shotFailures, WIDE_SCREEN);
   const rosters = await proveRosters(run);
   const machines = await showMachines(run);
   await page.close();
@@ -669,7 +727,7 @@ async function runOffice(
   await loadReferenceOffice(DIST_ROOT, null);
   const emptyOffice = await captureEmptyOffice(page);
   const shotFailures: string[] = [];
-  const run = liveRun(page, proxy, scene, manifest, shotFailures);
+  const run = liveRun(page, proxy, scene, manifest, shotFailures, WIDE_SCREEN);
   const live = ctoFailures(await readLive3D(page), scene).map((f) => `before any agent: ${f}`);
   const seated = await seatAgents(run);
   live.push(...seated.failures, ...(await changeActivities(run, seated.ids)));
@@ -692,10 +750,11 @@ async function runOffice(
         origin: [fitted.originX, fitted.originY],
         bounds: scene.frameBounds,
       },
-      GODOT_FRAME,
+      WIDE_SCREEN.frame,
       scene.rooms,
       { fitted: true },
     ),
+    ...publishedFrameFailures('office3d', WIDE_SCREEN, fitted),
     ...bypassFailures('office3d', scene.depthBypasses, true),
     ...live.map((f) => `office3d: ${f}`),
     ...modular.failures,
@@ -749,7 +808,7 @@ async function runFrameTime(
     });
     const scene = await waitForHook<OfficeScene3D>(page, SCENE_HOOK);
     await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
-    const run = liveRun(page, proxy, scene, manifest, null);
+    const run = liveRun(page, proxy, scene, manifest, null, WIDE_SCREEN);
     const emptyOffice = await captureEmptyOffice(page);
     const empty = await measureFrames(page);
     run.proxy.send([floorsMessage(FRAME_TIME_MACHINES)]);
@@ -793,7 +852,7 @@ async function runScaleCheck(
 ): Promise<{ summary: object; failures: string[] }> {
   const { page, consoleProblems } = await openExport(browser, url, ['--', '--scene=scale_check3d']);
   const view = await waitForHook<ScaleCheck3D>(page, SCALE_HOOK);
-  const { frame, blurredPixels, png } = await captureFrame(page);
+  const { frame, blurredPixels, png } = await captureFrame(page, WIDE_SCREEN);
   fs.writeFileSync(SCALE_IMAGE, png);
   await page.close();
   return {
@@ -813,7 +872,7 @@ async function runCatalogue(
 ): Promise<{ summary: object; failures: string[] }> {
   const { page, consoleProblems } = await openExport(browser, url, ['--', '--scene=catalogue3d']);
   const catalogue = await waitForHook<Catalogue3D>(page, CATALOGUE_HOOK);
-  const { frame, blurredPixels, png } = await captureFrame(page);
+  const { frame, blurredPixels, png } = await captureFrame(page, WIDE_SCREEN);
   fs.writeFileSync(CATALOGUE_IMAGE, png);
   await page.close();
   return {
@@ -830,7 +889,7 @@ async function runCatalogue(
     failures: [
       ...consoleProblems.map((problem) => `catalogue: console ${problem}`),
       ...frameFailures('catalogue', frame, blurredPixels),
-      ...catalogueFailures(catalogue, manifest, GODOT_FRAME),
+      ...catalogueFailures(catalogue, manifest, WIDE_SCREEN.frame),
     ],
   };
 }
@@ -886,17 +945,17 @@ interface CanvasBox {
 }
 
 async function captureEmptyOffice(page: Page): Promise<EmptyOffice> {
-  const { png } = await captureFrame(page);
+  const { png } = await captureFrame(page, WIDE_SCREEN);
   const { cto } = await readLive3D(page);
   if (!cto) return { png, ctoBox: null };
   const [left, right] = [Math.min(cto.head[0], cto.feet[0]), Math.max(cto.head[0], cto.feet[0])];
   return {
     png,
     ctoBox: {
-      left: Math.floor((left - CTO_REACH_PX) * STRETCH),
-      top: Math.floor((cto.head[1] - CTO_REACH_PX) * STRETCH),
-      right: Math.ceil((right + CTO_REACH_PX) * STRETCH),
-      bottom: Math.ceil((cto.feet[1] + CTO_REACH_PX) * STRETCH),
+      left: Math.floor((left - CTO_REACH_PX) * WIDE_SCREEN.stretch),
+      top: Math.floor((cto.head[1] - CTO_REACH_PX) * WIDE_SCREEN.stretch),
+      right: Math.ceil((right + CTO_REACH_PX) * WIDE_SCREEN.stretch),
+      bottom: Math.ceil((cto.feet[1] + CTO_REACH_PX) * WIDE_SCREEN.stretch),
     },
   };
 }
@@ -929,6 +988,121 @@ function differingOutside(a: PNG, b: PNG, boxes: CanvasBox[]): number {
     }
   }
   return differing;
+}
+
+/**
+ * The office filling pages of every shape: loaded at the first of
+ * FILL_SCREENS with twenty agents seated, then resized to each next one. At
+ * each the page must draw the frame aspect `expand` gives it, the camera fit
+ * the office in it again, no canvas edge be a black bar and the Connections
+ * button stand as far from the page's bottom-left corner as in the first.
+ * How many office pixels the button covers is reported.
+ */
+async function runFill(
+  browser: Browser,
+  url: string,
+  manifest: OfficeManifest,
+): Promise<{ summary: object[]; failures: string[] }> {
+  const proxy = new TransportProxy();
+  const first = FILL_SCREENS[0].screen;
+  const { page, consoleProblems } = await openExport(browser, `${url}?token=${CHECK_TOKEN}`, null, {
+    screen: first,
+    prepare: (opened) => proxy.attach(opened),
+  });
+  const scene = await waitForHook<OfficeScene3D>(page, SCENE_HOOK);
+  await proxy.waitForFrame((message) => message.type === SNAPSHOT_MESSAGE, 0);
+  // Builds the current client's furniture catalog, which its seat and room rules read.
+  await loadReferenceOffice(DIST_ROOT, null);
+  const seated = await seatAgents(liveRun(page, proxy, scene, manifest, null, first));
+  const failures = [...consoleProblems.map((problem) => `console ${problem}`), ...seated.failures];
+  const summary: object[] = [];
+  let inset: [number, number] | null = null;
+  for (const { screen, image } of FILL_SCREENS) {
+    const label = describeScreen(screen);
+    if (screen !== first) await resizePage(page, screen);
+    const view = await viewInFrame(page, screen);
+    if (!view) {
+      const published = await page.evaluate(
+        (hook) => (globalThis as unknown as PageGlobals)[hook] as OfficeView,
+        OFFICE_HOOK,
+      );
+      failures.push(...publishedFrameFailures(label, screen, published));
+      continue;
+    }
+    const state = await readLive3D(page);
+    failures.push(
+      ...viewFailures(label, viewOf(state), screen.frame, state.rooms, { fitted: true }),
+    );
+    const png = await page.locator('canvas').screenshot();
+    failures.push(...barFailures(label, screen, PNG.sync.read(png)));
+    if (image) fs.writeFileSync(path.join(IMAGE_DIR, image), png);
+    const button = await page.getByRole('button', { name: CONNECTIONS_BUTTON }).boundingBox();
+    let coveredOfficePx: number | null = null;
+    if (!button) {
+      failures.push(`${label}: the tokened page shows no Connections button`);
+    } else {
+      const offset: [number, number] = [
+        button.x,
+        screen.viewport.height - button.y - button.height,
+      ];
+      inset ??= offset;
+      if (offset[0] !== inset[0] || offset[1] !== inset[1])
+        failures.push(
+          `${label}: the Connections button stands (${offset}) px from the page's bottom-left corner, not (${inset})`,
+        );
+      const bare = await page.locator('canvas').screenshot({ style: HIDE_BUTTONS_STYLE });
+      coveredOfficePx = officePixelsIn(PNG.sync.read(bare), button);
+    }
+    summary.push({
+      page: label,
+      stretch: screen.stretch,
+      zoom: state.zoom,
+      origin: state.origin,
+      frameBounds: state.frameBounds,
+      connectionsButton: button,
+      coveredOfficePx,
+      image,
+    });
+  }
+  await page.close();
+  return { summary, failures: failures.map((failure) => `fill: ${failure}`) };
+}
+
+/** The office's view once the page published the frame `screen` gives it and drew two more frames, or null. */
+async function viewInFrame(page: Page, screen: Screen): Promise<OfficeView | null> {
+  try {
+    const view = await page
+      .waitForFunction(
+        ({ hook, width, height }) => {
+          const published = (globalThis as unknown as PageGlobals)[hook] as OfficeView | undefined;
+          return published?.frameWidth === width && published.frameHeight === height
+            ? published
+            : null;
+        },
+        { hook: OFFICE_HOOK, ...screen.frame },
+        { timeout: HOOK_TIMEOUT_MS },
+      )
+      .then((handle) => handle.jsonValue() as Promise<OfficeView>);
+    await nextFrames(page);
+    return view;
+  } catch {
+    return null;
+  }
+}
+
+/** Pixels of `box` (page px) in `shot` that are not the backdrop: the office under it. */
+function officePixelsIn(
+  shot: PNG,
+  box: { x: number; y: number; width: number; height: number },
+): number {
+  let count = 0;
+  for (let y = Math.floor(box.y); y < Math.ceil(box.y + box.height); y++) {
+    for (let x = Math.floor(box.x); x < Math.ceil(box.x + box.width); x++) {
+      const i = (y * shot.width + x) * 4;
+      if (BACKDROP_RGB.some((value, k) => shot.data[i + k] !== value)) count++;
+    }
+  }
+  return count;
 }
 
 /**
@@ -1013,6 +1187,7 @@ async function main(): Promise<void> {
     const scale = await runScaleCheck(browser, url);
     const catalogue = await runCatalogue(browser, url, manifest);
     const occlusion = await runOcclusion(browser, url);
+    const fill = await runFill(browser, url, manifest);
     const boot = await runBoot(browser);
     console.log(
       JSON.stringify(
@@ -1023,6 +1198,7 @@ async function main(): Promise<void> {
           scale: scale.summary,
           catalogue: catalogue.summary,
           occlusion: occlusion.summary,
+          fill: fill.summary,
           boot: boot.summary,
         },
         null,
@@ -1040,6 +1216,7 @@ async function main(): Promise<void> {
       SCALE_IMAGE,
       CATALOGUE_IMAGE,
       OCCLUSION_IMAGE,
+      ...FILL_SCREENS.flatMap(({ image }) => (image ? [path.join(IMAGE_DIR, image)] : [])),
     ].map((image) => path.relative(REPO_ROOT, image));
     console.log(`[godot:office3d] wrote ${written.join(', ')}`);
     const failures = [
@@ -1050,6 +1227,7 @@ async function main(): Promise<void> {
       ...scale.failures,
       ...catalogue.failures,
       ...occlusion.failures,
+      ...fill.failures,
       ...repeatedOfficeFailures(office.emptyOffice, [
         frameTime.emptyOffice,
         frameTimeWithoutLod.emptyOffice,

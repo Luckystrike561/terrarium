@@ -18,6 +18,9 @@ export interface ProofView {
   originX: number;
   originY: number;
   tiles: number;
+  /** The frame the window's shape gave the scene. */
+  frameWidth: number;
+  frameHeight: number;
 }
 
 /** A Godot frame, one RGBA pixel per frame pixel, rows top to bottom. */

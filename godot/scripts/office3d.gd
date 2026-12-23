@@ -24,7 +24,8 @@ extends Node3D
 
 # Measured by the 3D scene's check: the first frame with the office on screen.
 const READY_MARK := "terrarium:office3d-ready"
-# Read by the 3D scene's check: the zoom and the origin's pixel, each time the view changes.
+# Read by the 3D scene's check: the zoom, the origin's pixel and the frame the
+# window's shape gave, each time the view changes.
 const VIEW_HOOK := "__terrariumOffice3d"
 # Read by the 3D scene's check once: what the office holds and where it sits on screen.
 const SCENE_HOOK := "__terrariumOffice3dScene"
@@ -147,7 +148,8 @@ func _end_boot(agents: int, characters: int) -> void:
 func _publish_view(zoom: float, origin_px: Vector2i) -> void:
 	if not OS.has_feature("web"):
 		return
-	var view := {"zoom": zoom, "originX": origin_px.x, "originY": origin_px.y}
+	var frame := Vector2i(get_viewport().get_visible_rect().size)
+	var view := {"zoom": zoom, "originX": origin_px.x, "originY": origin_px.y, "frameWidth": frame.x, "frameHeight": frame.y}
 	JavaScriptBridge.eval("window.%s = %s" % [VIEW_HOOK, JSON.stringify(view)])
 
 
@@ -215,17 +217,17 @@ static func _room_scene(room: OfficeRoom3D, office_rooms: OfficeRooms3D) -> Dict
 
 
 ## Draws the office at the window's own resolution with 4x MSAA, as direction
-## B's reference render is, instead of the 2D office's pixel-exact 640 x 360
-## frame scaled up: the frame stays 640 x 360 for the camera and the check, but
-## only canvas items are scaled to the window, by any factor, so the 3D scene
-## is rasterised at the window's pixels. A host viewport, as the desktop
-## capture's render target, keeps its own size and MSAA.
+## B's reference render is, instead of the 2D office's frame drawn at its own
+## pixels and scaled up: the frame, 640 x 360 widened or heightened to the
+## window's shape, stays the camera's and the check's, but only canvas items
+## are scaled to the window, so the 3D scene is rasterised at the window's
+## pixels. A host viewport, as the desktop capture's render target, keeps its
+## own size and MSAA.
 func _render_at_window_density() -> void:
 	var window := get_viewport() as Window
 	if window == null:
 		return
 	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
-	window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
 	window.msaa_3d = Viewport.MSAA_4X
 
 

@@ -6,7 +6,8 @@ extends Node2D
 
 # Measured by the web export budget check as the first frame with the office on screen.
 const FIRST_FRAME_MARK := "terrarium:first-frame"
-# Read by the web export check to compare the drawn office with the current client's.
+# Read by the web export check to compare the drawn office with the current
+# client's: the zoom, the map's origin and the frame the window's shape gave.
 const VIEW_HOOK := "__terrariumGodot"
 
 var _layout_document: Variant = null
@@ -58,5 +59,6 @@ func _ready() -> void:
 func _publish_view(zoom: int, offset: Vector2i) -> void:
 	if not OS.has_feature("web"):
 		return
-	var view := {"zoom": zoom, "offsetX": offset.x, "offsetY": offset.y}
+	var frame := Vector2i(get_viewport().get_visible_rect().size)
+	var view := {"zoom": zoom, "offsetX": offset.x, "offsetY": offset.y, "frameWidth": frame.x, "frameHeight": frame.y}
 	JavaScriptBridge.eval("window.%s = %s" % [VIEW_HOOK, JSON.stringify(view)])

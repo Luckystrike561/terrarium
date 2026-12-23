@@ -5,7 +5,9 @@ extends Node
 ## its world layer: the grid centred, then panned, both in whole pixels, at a
 ## whole-number zoom. Fits the office on load, zooms one step per wheel notch
 ## or trackpad swipe around the cursor, pans by dragging, and never pans past
-## the office edge.
+## the office edge. The frame takes the window's shape, so a window of
+## another shape fits the office again, unless the view was wheeled or
+## dragged since: then the view only stays on the office.
 
 signal view_changed(zoom: int, offset: Vector2i)
 
@@ -23,11 +25,16 @@ var _map: OfficeMap
 ## Viewport px the map is moved off its centred position, kept clamped.
 var _pan := Vector2.ZERO
 var _last_wheel_ms := -WHEEL_GESTURE_GAP_MS
+## Whether the view was wheeled or dragged since the office was last fitted.
+var _is_moved := false
+## The frame the view was last placed in.
+var _frame := Vector2.ZERO
 
 
 func attach(map: OfficeMap) -> void:
 	_map = map
 	fit()
+	get_viewport().size_changed.connect(_on_viewport_resized)
 
 
 ## The largest whole zoom at which the whole office shows, centred.
@@ -40,6 +47,16 @@ func fit() -> void:
 	_apply()
 
 
+func _on_viewport_resized() -> void:
+	if _canvas_size() == _frame:
+		return
+	if not _is_moved:
+		fit()
+		return
+	_pan = _clamped(_pan)
+	_apply()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if _map == null:
 		return
@@ -49,7 +66,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_wheel_at(-1, event.position)
 	elif event is InputEventMouseMotion and event.button_mask & PAN_BUTTONS:
-		_pan = _clamped(_pan + event.relative)
+		var pan := _clamped(_pan + event.relative)
+		_is_moved = _is_moved or pan != _pan
+		_pan = pan
 		_apply()
 
 
@@ -69,11 +88,13 @@ func _zoom_at(next_zoom: int, anchor: Vector2) -> void:
 		return
 	var point := (anchor - Vector2(_offset())) / zoom
 	zoom = next_zoom
+	_is_moved = true
 	_pan = _clamped(anchor - point * zoom - _base(zoom))
 	_apply()
 
 
 func _apply() -> void:
+	_frame = _canvas_size()
 	var offset := _offset()
 	_map.position = Vector2(offset)
 	_map.scale = Vector2(zoom, zoom)
