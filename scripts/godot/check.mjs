@@ -626,7 +626,6 @@ async function timeWheelEvents(page) {
   }, WHEEL_BURST_PROBE);
   for (let i = 0; i < WHEEL_BURST_EVENTS; i++) {
     await page.mouse.wheel(0, -WHEEL_BURST_DELTA_PX);
-    if (i === 3 || i === 6) await page.waitForTimeout(200);
   }
   return page.evaluate(
     (key) =>
