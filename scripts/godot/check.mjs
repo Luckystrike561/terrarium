@@ -47,6 +47,12 @@ import {
   screenOf,
 } from './stretch.js';
 import { TransportProxy } from './transportProxy.js';
+import {
+  checkWheelBurst,
+  GODOT_WHEEL_GESTURE_GAP_MS,
+  sameView,
+  warningLine,
+} from './wheelBurst.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 const DIST_ROOT = path.join(REPO_ROOT, 'dist');
@@ -88,13 +94,9 @@ const CLEAR_COLOR = [20, 22, 28, 255];
 /** The Godot camera's ZOOM_MIN and ZOOM_MAX. */
 const GODOT_ZOOM_MIN = 1;
 const GODOT_ZOOM_MAX = 4;
-/** The Godot camera's WHEEL_GESTURE_GAP_MS. */
-const GODOT_WHEEL_GESTURE_GAP_MS = 150;
 /** A trackpad swipe: many small wheel events in quick succession. */
 const WHEEL_BURST_EVENTS = 10;
 const WHEEL_BURST_DELTA_PX = 10;
-/** How many times a burst that may have reached Godot as two gestures is sent. */
-const WHEEL_BURST_ATTEMPTS = 3;
 /** The page global the burst's wheel and frame times are recorded in. */
 const WHEEL_BURST_PROBE = '__terrariumWheelBurst';
 /** The page every check draws the office in: twice its 640 × 360 frame, so every frame pixel is a 2 × 2 block. */
@@ -338,13 +340,6 @@ function viewIn(frame, zoom, { offsetX, offsetY }) {
   return { zoom, offsetX, offsetY, frameWidth: frame.width, frameHeight: frame.height };
 }
 
-const sameView = (a, b) =>
-  a.zoom === b.zoom &&
-  a.offsetX === b.offsetX &&
-  a.offsetY === b.offsetY &&
-  a.frameWidth === b.frameWidth &&
-  a.frameHeight === b.frameHeight;
-
 async function drag(page, screen, dx, dy) {
   const start = { x: screen.viewport.width / 2, y: screen.viewport.height / 2 };
   await page.mouse.move(start.x, start.y);
@@ -587,52 +582,33 @@ async function checkZoomSteps(page, screen, reference, layout, prefix = '') {
       );
     }
   }
-  failures.push(...(await checkWheelBurst(page, screen, layout, anchor, prefix)));
-  return failures;
+  const burst = await checkWheelBurst(describeScreen(screen), {
+    sendBurst: () => sendWheelBurst(page, anchor),
+    zoomedIn: (from) => zoomedView(layout, screen, from, anchor, from.zoom + 1),
+    wheelOutTo: (zoom) => wheelOutTo(page, zoom),
+  });
+  for (const warning of burst.warnings) {
+    console.log(warningLine(warning, process.env.GITHUB_ACTIONS === 'true'));
+  }
+  return [...failures, ...burst.failures];
 }
 
-/**
- * Sends a trackpad swipe's burst of small wheel events, which must zoom one
- * step, not one per event. A burst that may have reached Godot with a whole
- * gesture gap between two events (a pause of the browser, of the check or a
- * long frame) is no burst: the view is wheeled back out and the burst sent
- * again.
- */
-async function checkWheelBurst(page, screen, layout, anchor, prefix) {
-  for (let attempt = 1; ; attempt++) {
-    await page.waitForTimeout(GODOT_WHEEL_GESTURE_GAP_MS);
-    const before = await readView(page);
-    await page.mouse.move(anchor.x, anchor.y);
-    const burst = await sendWheelBurst(page);
-    const expected = zoomedView(layout, screen, before, anchor, before.zoom + 1);
-    try {
-      await settledView(page, (v) => v.zoom !== before.zoom, `${prefix}wheel burst`);
-    } catch (error) {
-      return [error.message];
-    }
-    await page.waitForTimeout(GODOT_WHEEL_GESTURE_GAP_MS * 2);
-    const view = await readView(page);
-    if (sameView(view, expected)) return [];
-    const godotGapMs = burst.wheelGapMs + burst.frameMs;
-    if (godotGapMs < GODOT_WHEEL_GESTURE_GAP_MS || attempt === WHEEL_BURST_ATTEMPTS) {
-      return [
-        `${prefix}wheel burst: ${WHEEL_BURST_EVENTS} events at most ${burst.wheelGapMs} ms apart, frames at most ${burst.frameMs} ms, from ${JSON.stringify(before)} gave ${JSON.stringify(view)}, expected one step to ${JSON.stringify(expected)}`,
-      ];
-    }
-    console.log(
-      `[godot:check] ${prefix}wheel burst held up: ${burst.wheelGapMs} ms between two events and frames of up to ${burst.frameMs} ms, sent again`,
-    );
-    await wheelOutTo(page, before.zoom);
-  }
+/** Sends a burst with the cursor on `anchor` and waits for every step it zooms. */
+async function sendWheelBurst(page, anchor) {
+  await page.waitForTimeout(GODOT_WHEEL_GESTURE_GAP_MS);
+  const before = await readView(page);
+  await page.mouse.move(anchor.x, anchor.y);
+  const times = await timeWheelEvents(page);
+  await settledView(page, (v) => v.zoom !== before.zoom, 'never zoomed');
+  await page.waitForTimeout(GODOT_WHEEL_GESTURE_GAP_MS * 2);
+  return { ...times, before, after: await readView(page) };
 }
 
 /**
  * Sends WHEEL_BURST_EVENTS small wheel events one after another: the widest
  * gap between two as the page got them, and the longest frame meanwhile.
- * Godot stamps an event on the frame that handles it, up to a frame after the
- * page got it, so it may see two events that much further apart.
  */
-async function sendWheelBurst(page) {
+async function timeWheelEvents(page) {
   await page.evaluate((key) => {
     const probe = { wheels: [], frames: [], recording: true };
     const onWheel = (event) => probe.wheels.push(event.timeStamp);

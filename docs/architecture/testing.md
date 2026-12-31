@@ -25,6 +25,7 @@ Four tiers, each with its own framework. The commands are in `CLAUDE.md` and `CO
 | `httpServerWs.test.ts`                | The `/ws` gate: same-origin connection, `?token=` privilege                                                                                                                                 |
 | `httpServerClients.test.ts`           | Office client routes: `/pixi/`, `/godot/`, the `TERRARIUM_CLIENT` root, precompressed export, 404s, no start without an export, the page `TERRARIUM_GODOT_SCENE` launches into the 3D scene |
 | `mockClaudeRunner.test.ts`            | E2E scenario runner sanity                                                                                                                                                                  |
+| `godotWheelBurst.test.ts`             | `godot:check`'s verdict on a wheel burst: pass, failure or a warning that it was too slow to measure                                                                                        |
 
 `server/__tests__/fakeHerdr.ts` is a fake herdr socket server shared by the herdr suites. `fakeHermes.ts` writes a Hermes database the way Hermes does, for the local and the SSH Hermes suites, and `fakeRemoteAgent.ts` is an agent module reading `hermesDesktop` connections whose links a test drives. `hermesSsh.test.ts` runs the real remote reader through the stand-in `ssh` below, against a real database in the fake remote home.
 
