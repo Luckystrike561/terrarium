@@ -599,8 +599,6 @@ async function sendWheelBurst(page, anchor) {
   const before = await readView(page);
   await page.mouse.move(anchor.x, anchor.y);
   const times = await timeWheelEvents(page);
-  await page.waitForTimeout(250);
-  await page.mouse.wheel(0, -WHEEL_BURST_DELTA_PX);
   await settledView(page, (v) => v.zoom !== before.zoom, 'never zoomed');
   await page.waitForTimeout(GODOT_WHEEL_GESTURE_GAP_MS * 2);
   return { ...times, before, after: await readView(page) };
