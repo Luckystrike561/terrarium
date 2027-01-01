@@ -16,23 +16,16 @@ permissions:
 
 jobs:
   e2e-tests:
-    name: Measure ${{ matrix.setup }} take ${{ matrix.take }}
+    name: Run the end-to-end tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        setup:
-          - --shard=1/2 --workers=2
-          - --shard=2/2 --workers=2
-          - --workers=4
-        take:
+        shard:
           - 1
           - 2
           - 3
-          - 4
-          - 5
-          - 6
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,12 +46,12 @@ jobs:
         run: npm run build
 
       - name: Run this job's share of the end-to-end tests
-        run: npm run e2e -- ${{ matrix.setup }}
+        run: npm run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Upload the report and the videos
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-measure-${{ strategy.job-index }}
+          name: e2e-report-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: playwright-report/e2e
           if-no-files-found: ignore
