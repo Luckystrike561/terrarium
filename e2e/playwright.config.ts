@@ -1,4 +1,4 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, type ReporterDescription } from '@playwright/test';
 import path from 'path';
 
 import { namespaceE2EPath } from './run-config';
@@ -8,6 +8,10 @@ process.env['ALLURE_LABEL_epic'] ??= 'e2e';
 const artifactsDir = namespaceE2EPath(path.join(__dirname, '../test-results/e2e'));
 const allureResultsDir = namespaceE2EPath(path.join(__dirname, '../allure-results/e2e'));
 const htmlReportDir = namespaceE2EPath(path.join(__dirname, '../playwright-report/e2e'));
+const githubSummaryPath = process.env['GITHUB_STEP_SUMMARY'];
+const retrySummaryReporters: ReporterDescription[] = githubSummaryPath
+  ? [['./retry-summary-reporter.ts', { summaryPath: githubSummaryPath }]]
+  : [];
 
 export default defineConfig({
   testDir: path.join(__dirname, 'tests'),
@@ -29,6 +33,7 @@ export default defineConfig({
         resultsDir: allureResultsDir,
       },
     ],
+    ...retrySummaryReporters,
   ],
   outputDir: artifactsDir,
   use: {
