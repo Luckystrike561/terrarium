@@ -127,6 +127,6 @@ test('a panel too small for 1x scrolls but never past the office edge', () => {
       width,
       height,
     );
-    assert.ok(rect.left > 0 && rect.right >= width, `pan ${JSON.stringify(pan)} exposes an edge`);
+    assert.ok(rect.left <= 0 && rect.right >= width, `pan ${JSON.stringify(pan)} exposes an edge`);
   }
 });
