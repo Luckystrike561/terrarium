@@ -281,4 +281,34 @@ describe('ClaudeRunningModule: discovery -> bridge pipeline', () => {
       }),
     });
   });
+
+  it('a teammate first adopted as a plain session stays gone after its session ends', async () => {
+    runningModule = startClaudeModule(host);
+    const bumpedMtime = new Date(Date.now() + 10_000);
+    fs.utimesSync(file1, bumpedMtime, bumpedMtime);
+    await vi.advanceTimersByTimeAsync(EXTERNAL_SCAN_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(EXTERNAL_SCAN_INTERVAL_MS);
+    fs.writeFileSync(file2, jsonl([{ type: 'system', subtype: 'init' }]));
+    await vi.advanceTimersByTimeAsync(EXTERNAL_SCAN_INTERVAL_MS);
+    const userMessage = { type: 'user', message: { role: 'user', content: 'ok' } };
+    fs.appendFileSync(file1, jsonl([{ ...userMessage, teamName: 'team-x' }]));
+    fs.appendFileSync(file2, jsonl([{ ...userMessage, teamName: 'team-x', agentName: 'scout' }]));
+    await vi.advanceTimersByTimeAsync(EXTERNAL_SCAN_INTERVAL_MS);
+
+    runningModule.receiveHook?.({
+      hook_event_name: 'SessionEnd',
+      session_id: SESSION_2,
+      reason: 'exit',
+    });
+    await vi.advanceTimersByTimeAsync(EXTERNAL_SCAN_INTERVAL_MS);
+
+    const lifecycle = recorded
+      .filter((r) => r.event.kind === 'sessionStart' || r.event.kind === 'sessionEnd')
+      .map((r) => [r.sessionId, r.event.kind]);
+    expect(lifecycle).toEqual([
+      ['claude-1', 'sessionStart'],
+      ['claude-2', 'sessionStart'],
+      ['claude-2', 'sessionEnd'],
+    ]);
+  });
 });

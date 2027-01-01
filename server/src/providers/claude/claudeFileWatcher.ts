@@ -306,6 +306,9 @@ export function scanForTeammateFiles(
     for (const a of agents.values()) {
       if (pathsMatch(a.jsonlFile, file)) {
         alreadyTracked = true;
+        // The external scanner can adopt a teammate's session before its team
+        // tags land. Once that session ends, its transcript is still here.
+        knownTeammateFiles.add(file);
         break;
       }
     }
