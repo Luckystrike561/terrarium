@@ -69,13 +69,13 @@ export function statusBadgeOrigin(ch: Placed, width: number, height: number) {
   };
 }
 
-/** Runs a finished turn's bubble down. An agent queued at the CTO door for input keeps its bubble until the queue clears. */
+/** Runs a finished turn's bubble down in real time, however slow the frames. An agent queued at the CTO door for input keeps its bubble until the queue clears. */
 export function tickSpeechBubble(
   ch: BubbleState & Pick<Character, 'ctoQueueSlot'>,
-  dt: number,
+  elapsedSec: number,
 ): void {
   if (ch.bubbleType !== 'waiting' || (ch.ctoQueueSlot && ch.waitingAwaitingInput)) return;
-  ch.bubbleTimer -= dt;
+  ch.bubbleTimer -= elapsedSec;
   if (ch.bubbleTimer <= 0) {
     ch.bubbleType = null;
     ch.bubbleTimer = 0;

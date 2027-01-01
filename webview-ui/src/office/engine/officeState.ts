@@ -448,7 +448,7 @@ export class OfficeState {
     setAgentInfo(id, name, task, this.characters);
   }
 
-  update(dt: number): void {
+  update(dt: number, elapsedSec = dt): void {
     // Furniture animation cycling
     const prevFrame = Math.floor(this.furnitureAnimTimer / FURNITURE_FRAME_DURATION_SEC);
     this.furnitureAnimTimer += dt;
@@ -488,7 +488,7 @@ export class OfficeState {
         ),
       );
 
-      tickSpeechBubble(ch, dt);
+      tickSpeechBubble(ch, elapsedSec);
     }
     // Remove characters that finished despawn
     for (const id of toDelete) {

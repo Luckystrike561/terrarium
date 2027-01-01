@@ -186,8 +186,8 @@ export class Building {
     for (const floor of this.floors) floor.office.removeAllSubagents(parentAgentId);
   }
 
-  update(dt: number): void {
-    for (const floor of this.floors) floor.office.update(dt);
+  update(dt: number, elapsedSec = dt): void {
+    for (const floor of this.floors) floor.office.update(dt, elapsedSec);
   }
 
   /** The `saveAgentSeats` payload of every floor. Seat ids repeat across floors, which is fine: each agent's seat is
