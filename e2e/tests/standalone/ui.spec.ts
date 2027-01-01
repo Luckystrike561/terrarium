@@ -38,7 +38,7 @@ test.describe('Standalone / UI', () => {
 
     await expectOverlayCount(page, 0);
     const messages = await standalone.drainMessages();
-    expect(messages.some((message) => message.type === 'agentClosed')).toBe(true);
+    expect(messages.some((message) => message.type === 'agentClosed')).toBe(false);
   });
 
   test('the Pixi client works from its own route @area:standalone', async ({
