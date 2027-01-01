@@ -35,7 +35,7 @@ test.describe('Carpet', () => {
       const log = (window as TestHooksWindow).__terrariumTestHooks?.messageLog ?? [];
       return log.some((m) => m.type === 'carpetTilesLoaded');
     });
-    expect(test.info().retry, 'deliberate first-attempt failure').toBe(1);
+    narrator.check('carpetTilesLoaded message received — sprites are ready');
   });
 
   test.describe('seeded carpet tiles', () => {
