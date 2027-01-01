@@ -116,7 +116,7 @@ test('rejects a tarball changed after its metadata was created', () => {
     fs.writeFileSync(tarballPath, 'tampered tarball');
     assert.throws(
       () => validateTarballIntegrity(tarballPath, verifiedIntegrity),
-      /deliberately wrong message/,
+      /integrity changed after verification/,
     );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
