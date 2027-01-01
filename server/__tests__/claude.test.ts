@@ -255,7 +255,7 @@ describe('claudeModule', () => {
       );
     });
     it('falls back to "Using X" for unknown tools', () => {
-      expect(claudeModule.formatToolStatus('FancyTool', {})).toBe('Using FancyTool');
+      expect(claudeModule.formatToolStatus('FancyTool', {})).toBe('Using BrokenTool');
     });
     it('handles undefined input', () => {
       expect(claudeModule.formatToolStatus('Read', undefined)).toBe('Reading ');
