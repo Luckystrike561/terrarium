@@ -185,7 +185,7 @@ godot/                               Godot 4 client (office, characters, live ag
   web-export.sha256                  Committed checksums of the files the export writes, the models included (siblings excluded), which must reproduce byte for byte
 
 e2e/                                 Playwright, Chromium only
-  playwright.config.ts, global-setup.ts, run-config.ts
+  playwright.config.ts, global-setup.ts, run-config.ts, retry-summary-reporter.ts
   fixtures/                          standalone.ts, mock-claude(.cmd), mock-claude-runner.cjs, fake-ssh.cjs (runs remote commands here, stdin and output streamed)
   helpers/                           mock-claude.ts, office.ts, hooks.ts, standalone.ts, lifecycle.ts, team.ts, herdr.ts, hermes.ts, intro.ts, …
   tests/claude/hooks-on/             basic, consent, clear-resume, subagent-and-teammate-spawns, teammate-routing-and-dismissal, cross-cutting-invariants, teams
@@ -323,7 +323,7 @@ npm run godot:test         # the Godot client's GDScript suites, headless with t
 
 ## Checks
 
-No workflow runs the full checks. `.github/workflows/` holds `docker.yml` (builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/luckystrike561/terrarium`: `latest` on every push to `master`, `X.Y.Z` on each published release), `pages.yml` (builds the website on every push and pull request, deploys it to GitHub Pages from `master`), `assets.yml` (validates the office manifest against the sprite sheets, fails if regenerating the art changes anything committed, and runs the corrupted-sheet tests on every push and pull request), `unit-tests.yml` (builds, then runs `npm test` on every pull request and every push to `master`) and `godot.yml` (exports the Godot client, fails if `godot/web-export.sha256` changes, runs `godot:test` and `godot:check` and uploads the export, on every push and pull request). Run the checks locally before pushing:
+No workflow runs the full checks. `.github/workflows/` holds `docker.yml` (builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/luckystrike561/terrarium`: `latest` on every push to `master`, `X.Y.Z` on each published release), `pages.yml` (builds the website on every push and pull request, deploys it to GitHub Pages from `master`), `assets.yml` (validates the office manifest against the sprite sheets, fails if regenerating the art changes anything committed, and runs the corrupted-sheet tests on every push and pull request), `unit-tests.yml` (builds, then runs `npm test` on every pull request and every push to `master`), `e2e-tests.yml` (builds, then runs the whole Playwright suite on every pull request and every push to `master`, lists the retried tests on the run's summary page and uploads the report and videos when a test fails) and `godot.yml` (exports the Godot client, fails if `godot/web-export.sha256` changes, runs `godot:test` and `godot:check` and uploads the export, on every push and pull request). Run the checks locally before pushing:
 
 ```bash
 npm run lint && npm run check-types && npm run asyncapi:validate && npm run assets:validate
