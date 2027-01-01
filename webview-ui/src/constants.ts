@@ -157,7 +157,10 @@ export const WHATS_NEW_AUTO_CLOSE_MS = 20000;
 export const WHATS_NEW_FADE_MS = 1000;
 
 // ── Game Logic ───────────────────────────────────────────────
+/** Longest step the simulation takes at once. */
 export const MAX_DELTA_TIME_SEC = 0.1;
+/** Most time one frame catches up on, so a tab back from the background does not fast-forward. */
+export const MAX_FRAME_CATCH_UP_SEC = 1;
 export const WAITING_BUBBLE_DURATION_SEC = 2.0;
 export const DISMISS_BUBBLE_FAST_FADE_SEC = 0.3;
 export const INACTIVE_SEAT_TIMER_MIN_SEC = 3.0;

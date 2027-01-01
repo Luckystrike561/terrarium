@@ -11,7 +11,7 @@ Game state lives in the imperative `Building` class (`office/engine/building.ts`
 - **World layer.** World-space sprites (tiles, furniture, characters, pets, bubbles, badges) live in one `worldLayer` container, positioned and scaled once per frame (`position = (offsetX, offsetY)`, `scale = zoom`) and built in local, unscaled iso pixel coordinates. Each floor is one child container of it, raised by the floor's elevation. Area labels and floor names render in device-pixel space directly, since their minimum font size is deliberately constant in device pixels.
 - **Textures.** `office/sprites/textureCache.ts` turns `SpriteData` into one `PIXI.Texture` per sprite, regardless of zoom.
 - **CSP.** `pixi.js/unsafe-eval` is imported before any renderer is created, so a CSP without `unsafe-eval` never blocks Pixi's uniform-buffer sync path.
-- **Game loop.** `office/engine/gameLoop.ts` is a rAF loop with a delta-time cap of 0.1 s, decoupled from the render target.
+- **Game loop.** `office/engine/gameLoop.ts` is a rAF loop, decoupled from the render target. `simulationSteps.ts` splits a slow frame's time into steps of at most 0.1 s, so the office keeps real time at a low frame rate, and a frame catches up on at most 1 s, so a tab back from the background does not fast-forward.
 
 ### Backdrop
 

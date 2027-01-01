@@ -1,4 +1,4 @@
-import { MAX_DELTA_TIME_SEC } from '../../constants.js';
+import { advanceInSteps } from './simulationSteps.js';
 
 /** @internal */
 export interface GameLoopCallbacks {
@@ -13,10 +13,10 @@ export function startGameLoop(callbacks: GameLoopCallbacks): () => void {
 
   const frame = (time: number) => {
     if (stopped) return;
-    const dt = lastTime === 0 ? 0 : Math.min((time - lastTime) / 1000, MAX_DELTA_TIME_SEC);
+    const elapsedSec = lastTime === 0 ? 0 : (time - lastTime) / 1000;
     lastTime = time;
 
-    callbacks.update(dt);
+    advanceInSteps(elapsedSec, callbacks.update);
     callbacks.render();
 
     rafId = requestAnimationFrame(frame);
