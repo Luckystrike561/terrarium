@@ -128,8 +128,8 @@ export function OfficeCanvas({ building, onClick, onZoomChange, panRef }: Office
     });
 
     const stop = startGameLoop({
-      update: (dt) => {
-        frameParamsRef.current.building.update(dt);
+      update: (dt, elapsedSec) => {
+        frameParamsRef.current.building.update(dt, elapsedSec);
       },
       render: () => {
         const { building } = frameParamsRef.current;
